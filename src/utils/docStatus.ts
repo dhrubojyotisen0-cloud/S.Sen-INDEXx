@@ -325,7 +325,14 @@ export async function prepareDocImages(file: File): Promise<{
           ctx.fillStyle = '#ffffff';
           ctx.fillRect(0, 0, canvas.width, canvas.height);
           ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const out = canvas.toDataURL('image/jpeg', quality);
+          const qualities = [quality, 0.62, 0.48, 0.36];
+          let out = canvas.toDataURL('image/jpeg', qualities[0]);
+          if (maxWidth <= 800 && out.length > 165000) {
+            for (let i = 1; i < qualities.length; i++) {
+              out = canvas.toDataURL('image/jpeg', qualities[i]);
+              if (out.length <= 165000) break;
+            }
+          }
           URL.revokeObjectURL(url);
           resolve(out);
         } catch {
@@ -344,7 +351,7 @@ export async function prepareDocImages(file: File): Promise<{
 
   const [ocrDataUrl, thumbDataUrl] = await Promise.all([
     renderScaled(960, 0.8),
-    renderScaled(780, 0.78),
+    renderScaled(720, 0.72),
   ]);
 
   return { ocrDataUrl, thumbDataUrl };

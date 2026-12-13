@@ -1,0 +1,136 @@
+{
+  "entities": {
+    "FleetWorkspace": {
+      "title": "FleetWorkspace",
+      "description": "Shared fleet configuration, targets, active vehicles, quick entry presets, and driver list.",
+      "type": "object",
+      "properties": {
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "ownerUid": { "type": "string", "maxLength": 128 },
+        "target": { "type": "number" },
+        "veh": { "type": "array" },
+        "drList": { "type": "array" },
+        "qf": { "type": "object" },
+        "seeded": { "type": "boolean" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["fleetId", "ownerUid", "target", "veh", "drList", "qf", "seeded", "createdAt", "updatedAt", "updatedBy"]
+    },
+    "FleetMember": {
+      "title": "FleetMember",
+      "description": "Workspace membership record linking an authenticated user UID to their role without exposing PII.",
+      "type": "object",
+      "properties": {
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "displayName": { "type": "string", "maxLength": 80 },
+        "role": { "type": "string", "enum": ["operator", "admin"] },
+        "joinedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["fleetId", "uid", "displayName", "role", "joinedAt"]
+    },
+    "IncomeMonth": {
+      "title": "IncomeMonth",
+      "description": "Daily income entries keyed by day|vehicle for a single YYYY-MM calendar month.",
+      "type": "object",
+      "properties": {
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "ym": { "type": "string", "pattern": "^[0-9]{4}-[0-9]{2}$" },
+        "entries": { "type": "object" },
+        "updatedAt": { "type": "string", "format": "date-time" },
+        "updatedBy": { "type": "string", "maxLength": 128 }
+      },
+      "required": ["fleetId", "ym", "entries", "updatedAt", "updatedBy"]
+    },
+    "MaintenanceRecord": {
+      "title": "MaintenanceRecord",
+      "description": "Engine oil and garage maintenance entry for a fleet vehicle.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "v": { "type": "string", "maxLength": 32 },
+        "d": { "type": "string", "maxLength": 16 },
+        "p": { "type": "number" },
+        "c": { "type": "number" },
+        "b": { "type": "string", "maxLength": 80 },
+        "l": { "type": "number" },
+        "g": { "type": "string", "maxLength": 80 },
+        "k": { "type": "number" },
+        "y": { "type": "string", "enum": ["Yes", "No"] },
+        "ph": { "type": "string", "maxLength": 200000 },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fleetId", "v", "d", "p", "c", "b", "l", "g", "k", "y", "ph", "createdBy", "createdAt", "updatedAt"]
+    },
+    "DueEntryRecord": {
+      "title": "DueEntryRecord",
+      "description": "Driver due or recovery ledger entry requiring admin approval before counting toward totals.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "driver": { "type": "string", "maxLength": 60 },
+        "d": { "type": "string", "maxLength": 16 },
+        "du": { "type": "number" },
+        "re": { "type": "number" },
+        "r": { "type": "string", "maxLength": 300 },
+        "ok": { "type": "boolean" },
+        "createdBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fleetId", "driver", "d", "du", "re", "r", "ok", "createdBy", "createdAt", "updatedAt"]
+    },
+    "VehicleDoc": {
+      "title": "VehicleDoc",
+      "description": "Scanned mParivahan registration and expiry documents per vehicle plate.",
+      "type": "object",
+      "properties": {
+        "plateKey": { "type": "string", "maxLength": 40 },
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "vehicle": { "type": "string", "maxLength": 40 },
+        "detectedNumber": { "type": "string", "maxLength": 40 },
+        "vehicleClass": { "type": "string", "maxLength": 80 },
+        "registrationDate": { "type": "string", "maxLength": 30 },
+        "updatedDate": { "type": "string", "maxLength": 20 },
+        "screenshot": { "type": "string", "maxLength": 200000 },
+        "items": { "type": "array" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plateKey", "fleetId", "vehicle", "updatedDate", "items", "updatedBy", "createdAt", "updatedAt"]
+    }
+  },
+  "firestore": {
+    "/fleets/{fleetId}": {
+      "schema": { "$ref": "#/entities/FleetWorkspace" },
+      "description": "Shared fleet configuration and active vehicle/driver metadata."
+    },
+    "/fleets/{fleetId}/members/{memberId}": {
+      "schema": { "$ref": "#/entities/FleetMember" },
+      "description": "Membership gate controlling live read and operator write access to fleet subcollections."
+    },
+    "/fleets/{fleetId}/incomeMonths/{ym}": {
+      "schema": { "$ref": "#/entities/IncomeMonth" },
+      "description": "Monthly income maps synced in real time across members."
+    },
+    "/fleets/{fleetId}/maintenance/{entryId}": {
+      "schema": { "$ref": "#/entities/MaintenanceRecord" },
+      "description": "Maintenance and engine oil service logs."
+    },
+    "/fleets/{fleetId}/dueEntries/{entryId}": {
+      "schema": { "$ref": "#/entities/DueEntryRecord" },
+      "description": "Driver due and recovery ledger entries."
+    },
+    "/fleets/{fleetId}/vehicleDocs/{plateKey}": {
+      "schema": { "$ref": "#/entities/VehicleDoc" },
+      "description": "mParivahan scanned vehicle document records and previews."
+    }
+  }
+}

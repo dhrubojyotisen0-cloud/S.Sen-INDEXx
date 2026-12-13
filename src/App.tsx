@@ -1,4 +1,10 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  onAuthStateChanged,
+  signInWithPopup,
+  signOut,
+  type User as FirebaseUser,
+} from 'firebase/auth';
 import {
   LayoutDashboard,
   Zap,
@@ -13,8 +19,10 @@ import {
   UserCheck,
   User,
   Car,
+  Loader2,
 } from 'lucide-react';
 import type {
+  AppSettings,
   AppState,
   DueEntry,
   MaintenanceEntry,
@@ -24,10 +32,31 @@ import type {
   VehicleDocRecord,
 } from './types/fleet';
 import {
+  createSeedState,
   ikey,
   loadInitialState,
-  saveState,
 } from './data/seed';
+import {
+  auth,
+  googleProvider,
+  isVerifiedAdminUser,
+} from './firebase';
+import {
+  addDueEntryCloud,
+  addMaintenanceCloud,
+  approveDueEntryCloud,
+  deleteDueEntryCloud,
+  deleteMaintenanceCloud,
+  deleteVehicleDocCloud,
+  ensureWorkspaceAndJoin,
+  importBackupToCloud,
+  saveDayIncomeEntriesCloud,
+  saveIncomeCellCloud,
+  saveVehicleDocCloud,
+  subscribeFleetWorkspace,
+  updateFleetConfigCloud,
+  updateMaintenanceCloud,
+} from './services/fleetFirestore';
 import { DashboardView } from './components/DashboardView';
 import { QuickEntryView } from './components/QuickEntryView';
 import { IncomeView } from './components/IncomeView';
@@ -40,6 +69,8 @@ import { LoginModal } from './components/LoginModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ConfirmDialog, NoticeDialog } from './components/Modal';
 
+const SETTINGS_STORAGE_KEY = 'va_ui_settings';
+
 const PAGE_TITLES: Record<PageView, string> = {
   home: 'Dashboard',
   quick: 'Quick Entry',
@@ -51,19 +82,51 @@ const PAGE_TITLES: Record<PageView, string> = {
   admin: 'Admin Panel',
 };
 
+function loadLocalSettings(): AppSettings {
+  try {
+    const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      return {
+        theme: parsed.theme === 'light' ? 'light' : 'dark',
+        fs: parsed.fs === 13 || parsed.fs === 18 ? parsed.fs : 15,
+      };
+    }
+  } catch {
+    // Ignore storage read errors
+  }
+  return { theme: 'dark', fs: 15 };
+}
+
 export default function App() {
-  const [state, setState] = useState<AppState>(() => loadInitialState());
+  const [authReady, setAuthReady] = useState(false);
+  const [user, setUser] = useState<FirebaseUser | null>(null);
+  const [cloudReady, setCloudReady] = useState(false);
+  const [syncError, setSyncError] = useState<Error | null>(null);
+  const [authLoading, setAuthLoading] = useState(false);
+  const [authMsg, setAuthMsg] = useState<string | null>(null);
+
+  const [uiSettings, setUiSettings] = useState<AppSettings>(() => loadLocalSettings());
+
+  const seedDefaults = useMemo(() => createSeedState(), []);
+  const [target, setTarget] = useState<number>(seedDefaults.target);
+  const [veh, setVeh] = useState<Vehicle[]>(seedDefaults.veh);
+  const [qf, setQf] = useState<QuickEntryConfig>(
+    seedDefaults.qf || { v: ['4532', '8087', '9996', 'Rohit'], a: [200, 380, 400, 450] }
+  );
+  const [drList, setDrList] = useState<string[]>(['SONJOY', 'ARUN']);
+  const [inc, setInc] = useState<Record<string, Record<string, number>>>({});
+  const [mt, setMt] = useState<MaintenanceEntry[]>([]);
+  const [dueMap, setDueMap] = useState<Record<string, DueEntry[]>>({});
+  const [docs, setDocs] = useState<Record<string, VehicleDocRecord>>({});
+
   const [page, setPage] = useState<PageView>('home');
-  const [isAdmin, setIsAdmin] = useState(false);
   const [ym, setYm] = useState<string>(() => {
     const now = new Date();
     return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
   });
   const [fiscalYear, setFiscalYear] = useState<number>(() => new Date().getFullYear());
-  const [activeDriver, setActiveDriver] = useState<string>(() => {
-    const initial = loadInitialState();
-    return Object.keys(initial.dr)[0] || 'SONJOY';
-  });
+  const [activeDriver, setActiveDriver] = useState<string>('SONJOY');
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
@@ -74,22 +137,154 @@ export default function App() {
     action: () => void;
   } | null>(null);
 
-  // Sync theme & font size onto document root
+  const joinedUidRef = useRef<string | null>(null);
+
+  if (syncError) {
+    throw syncError;
+  }
+
+  const isAdmin = isVerifiedAdminUser(user);
+
+  // Persist local per-device display settings & apply theme/font-size
   useEffect(() => {
+    try {
+      localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(uiSettings));
+    } catch {
+      // Ignore storage errors
+    }
     const root = document.documentElement;
-    if (state.set.theme === 'dark') {
+    if (uiSettings.theme === 'dark') {
       root.classList.add('dark');
     } else {
       root.classList.remove('dark');
     }
-    root.style.fontSize = `${state.set.fs}px`;
-  }, [state.set.theme, state.set.fs]);
+    root.style.fontSize = `${uiSettings.fs}px`;
+  }, [uiSettings]);
 
-  const updateState = (updater: (prev: AppState) => AppState) => {
-    setState((prev) => {
-      const next = updater(prev);
-      saveState(next);
-      return next;
+  // Firebase Auth listener
+  useEffect(() => {
+    const unsub = onAuthStateChanged(auth, (nextUser) => {
+      setUser(nextUser);
+      setAuthReady(true);
+      if (!nextUser) {
+        joinedUidRef.current = null;
+        setCloudReady(false);
+        if (page === 'admin') setPage('home');
+      }
+    });
+    return unsub;
+  }, [page]);
+
+  // Bootstrap membership and attach live Firestore listeners once signed in
+  const uid = user?.uid || null;
+  const emailVerified = Boolean(user?.emailVerified);
+
+  useEffect(() => {
+    if (!authReady || !uid || !user) return;
+    if (!emailVerified) {
+      setAuthMsg('Please verify your Google account email to sync with the database.');
+      return;
+    }
+
+    let cancelled = false;
+    let unsubSync: (() => void) | null = null;
+
+    const connect = async () => {
+      try {
+        if (joinedUidRef.current !== uid) {
+          const localBootstrap = loadInitialState();
+          await ensureWorkspaceAndJoin(user, localBootstrap);
+          joinedUidRef.current = uid;
+        }
+        if (cancelled) return;
+
+        unsubSync = subscribeFleetWorkspace({
+          onConfig: (cfg) => {
+            setTarget(cfg.target);
+            setVeh(cfg.veh);
+            setDrList(cfg.drList);
+            setQf(cfg.qf);
+            setCloudReady(true);
+          },
+          onIncome: (nextInc) => setInc(nextInc),
+          onMaintenance: (nextMt) => setMt(nextMt),
+          onDueEntries: (nextDue) => setDueMap(nextDue),
+          onVehicleDocs: (nextDocs) => setDocs(nextDocs),
+          onAsyncError: (err) => setSyncError(err),
+        });
+      } catch (err) {
+        if (!cancelled) {
+          setSyncError(err instanceof Error ? err : new Error(String(err)));
+        }
+      }
+    };
+
+    connect();
+
+    return () => {
+      cancelled = true;
+      if (unsubSync) unsubSync();
+    };
+  }, [authReady, uid, emailVerified, user]);
+
+  // Build combined AppState view for all existing UI components
+  const state: AppState = useMemo(() => {
+    const mergedDr: Record<string, DueEntry[]> = {};
+    const allDriverNames = Array.from(new Set([...drList, ...Object.keys(dueMap)]));
+    allDriverNames.forEach((name) => {
+      mergedDr[name] = dueMap[name] || [];
+    });
+
+    return {
+      target,
+      veh,
+      inc,
+      mt,
+      dr: mergedDr,
+      docs,
+      qf,
+      set: uiSettings,
+    };
+  }, [target, veh, inc, mt, drList, dueMap, docs, qf, uiSettings]);
+
+  const handleGoogleSignIn = async () => {
+    setAuthLoading(true);
+    setAuthMsg(null);
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+      setAuthMsg(msg);
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
+  const handleSignOut = async () => {
+    try {
+      await signOut(auth);
+      setPage('home');
+    } catch (err) {
+      setNoticeMsg(err instanceof Error ? err.message : 'Failed to sign out.');
+    }
+  };
+
+  const runCloudWrite = (fn: () => Promise<void>) => {
+    fn().catch((err) => {
+      if (err instanceof Error) {
+        try {
+          const parsed = JSON.parse(err.message);
+          if (parsed && parsed.operationType) {
+            setSyncError(err);
+            return;
+          }
+        } catch {
+          // Non-Firestore JSON error
+        }
+        setNoticeMsg(err.message);
+      } else {
+        setNoticeMsg('Failed to save change to database.');
+      }
     });
   };
 
@@ -111,16 +306,9 @@ export default function App() {
     if (existing != null && !isAdmin) {
       return false;
     }
-    updateState((prev) => ({
-      ...prev,
-      inc: {
-        ...prev.inc,
-        [targetYm]: {
-          ...(prev.inc[targetYm] || {}),
-          [key]: amount,
-        },
-      },
-    }));
+    runCloudWrite(() =>
+      saveIncomeCellCloud(targetYm, dayNum, vehicle, amount, state.inc[targetYm])
+    );
     setYm(targetYm);
     setPage('inc');
     return true;
@@ -132,22 +320,9 @@ export default function App() {
     vehicle: string,
     amount: number | null
   ) => {
-    updateState((prev) => {
-      const monthObj = { ...(prev.inc[targetYm] || {}) };
-      const key = ikey(day, vehicle);
-      if (amount === null || Number.isNaN(amount)) {
-        delete monthObj[key];
-      } else {
-        monthObj[key] = amount;
-      }
-      return {
-        ...prev,
-        inc: {
-          ...prev.inc,
-          [targetYm]: monthObj,
-        },
-      };
-    });
+    runCloudWrite(() =>
+      saveIncomeCellCloud(targetYm, day, vehicle, amount, state.inc[targetYm])
+    );
   };
 
   const handleSetDayEntries = (
@@ -155,92 +330,119 @@ export default function App() {
     day: number,
     updates: Record<string, number | null>
   ) => {
-    updateState((prev) => {
-      const monthObj = { ...(prev.inc[targetYm] || {}) };
-      Object.entries(updates).forEach(([vehName, amount]) => {
-        const key = ikey(day, vehName);
-        if (amount === null || Number.isNaN(amount)) {
-          delete monthObj[key];
-        } else {
-          monthObj[key] = amount;
-        }
-      });
-      return {
-        ...prev,
-        inc: {
-          ...prev.inc,
-          [targetYm]: monthObj,
-        },
-      };
-    });
+    runCloudWrite(() => saveDayIncomeEntriesCloud(targetYm, day, updates));
   };
 
   const handleAddMaintenance = (entry: MaintenanceEntry) => {
-    updateState((prev) => ({ ...prev, mt: [...prev.mt, entry] }));
+    runCloudWrite(() => addMaintenanceCloud(entry));
   };
 
   const handleUpdateMaintenance = (index: number, entry: MaintenanceEntry) => {
-    updateState((prev) => {
-      const next = [...prev.mt];
-      next[index] = entry;
-      return { ...prev, mt: next };
-    });
+    const id = state.mt[index]?.id;
+    if (!id) {
+      setNoticeMsg('Unable to locate maintenance record ID.');
+      return;
+    }
+    runCloudWrite(() => updateMaintenanceCloud(id, entry));
   };
 
   const handleDeleteMaintenance = (index: number) => {
-    updateState((prev) => ({
-      ...prev,
-      mt: prev.mt.filter((_, idx) => idx !== index),
-    }));
+    const id = state.mt[index]?.id;
+    if (!id) return;
+    runCloudWrite(() => deleteMaintenanceCloud(id));
   };
 
   const handleAddDueEntry = (driver: string, entry: DueEntry) => {
-    updateState((prev) => ({
-      ...prev,
-      dr: {
-        ...prev.dr,
-        [driver]: [...(prev.dr[driver] || []), entry],
-      },
-    }));
+    runCloudWrite(() => addDueEntryCloud(driver, entry, isAdmin));
   };
 
   const handleApproveDueEntry = (driver: string, index: number) => {
-    updateState((prev) => {
-      const list = [...(prev.dr[driver] || [])];
-      if (list[index]) {
-        list[index] = { ...list[index], ok: true };
-      }
-      return { ...prev, dr: { ...prev.dr, [driver]: list } };
-    });
+    const id = state.dr[driver]?.[index]?.id;
+    if (!id) return;
+    runCloudWrite(() => approveDueEntryCloud(id));
   };
 
   const handleDeleteDueEntry = (driver: string, index: number) => {
-    updateState((prev) => ({
-      ...prev,
-      dr: {
-        ...prev.dr,
-        [driver]: (prev.dr[driver] || []).filter((_, i) => i !== index),
-      },
-    }));
+    const id = state.dr[driver]?.[index]?.id;
+    if (!id) return;
+    runCloudWrite(() => deleteDueEntryCloud(id));
   };
 
-  const handleSaveDocRecord = (vehicle: string, record: VehicleDocRecord) => {
-    updateState((prev) => ({
-      ...prev,
-      docs: {
-        ...(prev.docs || {}),
-        [vehicle]: record,
-      },
-    }));
+  const handleSaveDocRecord = (vehicleKey: string, record: VehicleDocRecord) => {
+    runCloudWrite(() => saveVehicleDocCloud(vehicleKey, record));
   };
 
-  const handleDeleteDocRecord = (vehicle: string) => {
-    updateState((prev) => {
-      const nextDocs = { ...(prev.docs || {}) };
-      delete nextDocs[vehicle];
-      return { ...prev, docs: nextDocs };
-    });
+  const handleDeleteDocRecord = (vehicleKey: string) => {
+    runCloudWrite(() => deleteVehicleDocCloud(vehicleKey));
   };
+
+  // Auth loading / Google Sign-In Gate
+  if (!authReady) {
+    return (
+      <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
+        <div className="glass-panel rounded-2xl px-6 py-5 flex items-center gap-3">
+          <Loader2 className="h-5 w-5 animate-spin text-blue-500" />
+          <span className="text-sm font-medium">Loading Vehicle Accounts…</span>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
+        <div className="glass-panel max-w-md w-full rounded-2xl p-6 sm:p-7 space-y-5 text-center">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
+            <Car className="h-6 w-6" />
+          </div>
+          <div className="space-y-1.5">
+            <h1 className="font-display text-xl font-bold text-slate-950 dark:text-white">
+              Vehicle Accounts
+            </h1>
+            <p className="text-sm text-slate-600 dark:text-slate-300">
+              Shared real-time fleet ledger, maintenance log, and mParivahan expiry tracker.
+            </p>
+          </div>
+          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
+            Sign in with Google to sync entries live across all devices.
+          </p>
+
+          {authMsg && (
+            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
+              {authMsg}
+            </div>
+          )}
+
+          <button
+            type="button"
+            disabled={authLoading}
+            onClick={handleGoogleSignIn}
+            className="glass-btn-blue inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-white disabled:opacity-60"
+          >
+            {authLoading ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Signing in…</span>
+              </>
+            ) : (
+              <span>Continue with Google</span>
+            )}
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  if (!cloudReady) {
+    return (
+      <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
+        <div className="glass-panel rounded-2xl px-6 py-5 flex items-center gap-3">
+          <Loader2 className="h-5 w-5 animate-spin text-emerald-500" />
+          <span className="text-sm font-medium">Syncing live fleet database…</span>
+        </div>
+      </div>
+    );
+  }
 
   const navItems: { id: PageView; label: string; icon: typeof LayoutDashboard }[] = [
     { id: 'home', label: 'Dashboard', icon: LayoutDashboard },
@@ -292,7 +494,7 @@ export default function App() {
         </div>
         {renderSidebarLinks()}
         <div className="p-4 border-t border-slate-200/70 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
-          {isAdmin ? 'Admin session active' : 'Standard operator view'}
+          {isAdmin ? 'Admin session active' : 'Live operator sync'}
         </div>
       </aside>
 
@@ -455,46 +657,50 @@ export default function App() {
           {page === 'admin' && isAdmin && (
             <AdminView
               state={state}
-              onUpdateTarget={(target) => updateState((prev) => ({ ...prev, target }))}
+              onUpdateTarget={(nextTarget) =>
+                runCloudWrite(() => updateFleetConfigCloud({ target: nextTarget }))
+              }
               onAddVehicle={(v: Vehicle) =>
-                updateState((prev) => ({ ...prev, veh: [...prev.veh, v] }))
+                runCloudWrite(() => updateFleetConfigCloud({ veh: [...state.veh, v] }))
               }
               onUpdateVehicleAmount={(index, amount) =>
-                updateState((prev) => {
-                  const next = [...prev.veh];
+                runCloudWrite(() => {
+                  const next = [...state.veh];
                   if (next[index]) next[index] = { ...next[index], e: amount };
-                  return { ...prev, veh: next };
+                  return updateFleetConfigCloud({ veh: next });
                 })
               }
               onToggleVehicleActive={(index) =>
-                updateState((prev) => {
-                  const next = [...prev.veh];
+                runCloudWrite(() => {
+                  const next = [...state.veh];
                   if (next[index]) {
                     const currentlyActive = next[index].active !== false;
                     next[index] = { ...next[index], active: !currentlyActive };
                   }
-                  return { ...prev, veh: next };
+                  return updateFleetConfigCloud({ veh: next });
                 })
               }
               onDeleteVehicle={(index) =>
-                updateState((prev) => ({
-                  ...prev,
-                  veh: prev.veh.filter((_, i) => i !== index),
-                }))
+                runCloudWrite(() =>
+                  updateFleetConfigCloud({
+                    veh: state.veh.filter((_, i) => i !== index),
+                  })
+                )
               }
               onDeleteDocRecord={handleDeleteDocRecord}
               onAddDriver={(name) =>
-                updateState((prev) => ({
-                  ...prev,
-                  dr: { ...prev.dr, [name]: [] },
-                }))
+                runCloudWrite(() => {
+                  const clean = name.trim().toUpperCase();
+                  if (!clean) return Promise.resolve();
+                  const nextDrivers = Array.from(new Set([...drList, clean]));
+                  return updateFleetConfigCloud({ drList: nextDrivers });
+                })
               }
-              onUpdateQuickEntry={(qf: QuickEntryConfig) =>
-                updateState((prev) => ({ ...prev, qf }))
+              onUpdateQuickEntry={(nextQf: QuickEntryConfig) =>
+                runCloudWrite(() => updateFleetConfigCloud({ qf: nextQf }))
               }
               onImportState={(nextState) => {
-                saveState(nextState);
-                setState(nextState);
+                runCloudWrite(() => importBackupToCloud(nextState));
               }}
               onConfirm={(message, action) => setConfirmState({ message, action })}
               onNotice={setNoticeMsg}
@@ -508,7 +714,6 @@ export default function App() {
         open={loginOpen}
         onClose={() => setLoginOpen(false)}
         onSuccess={() => {
-          setIsAdmin(true);
           setLoginOpen(false);
         }}
       />
@@ -516,28 +721,21 @@ export default function App() {
       <SettingsModal
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
-        settings={state.set}
+        settings={uiSettings}
         isAdmin={isAdmin}
+        userName={user.displayName}
+        userEmail={user.email}
         onToggleTheme={() =>
-          updateState((prev) => ({
+          setUiSettings((prev) => ({
             ...prev,
-            set: {
-              ...prev.set,
-              theme: prev.set.theme === 'dark' ? 'light' : 'dark',
-            },
+            theme: prev.theme === 'dark' ? 'light' : 'dark',
           }))
         }
         onChangeFontSize={(fs) =>
-          updateState((prev) => ({
-            ...prev,
-            set: { ...prev.set, fs },
-          }))
+          setUiSettings((prev) => ({ ...prev, fs }))
         }
         onOpenLogin={() => setLoginOpen(true)}
-        onLogout={() => {
-          setIsAdmin(false);
-          if (page === 'admin') setPage('home');
-        }}
+        onLogout={handleSignOut}
         onNavigate={navigate}
       />
 

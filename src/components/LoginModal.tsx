@@ -1,6 +1,8 @@
-import React, { useState } from 'react';
+import { useState } from 'react';
+import { signInWithPopup } from 'firebase/auth';
 import { Modal } from './Modal';
-import { Lock } from 'lucide-react';
+import { ShieldCheck } from 'lucide-react';
+import { ADMIN_EMAIL, auth, googleProvider, isVerifiedAdminUser } from '../firebase';
 
 interface LoginModalProps {
   open: boolean;
@@ -9,72 +11,49 @@ interface LoginModalProps {
 }
 
 export function LoginModal({ open, onClose, onSuccess }: LoginModalProps) {
-  const [userId, setUserId] = useState('');
-  const [password, setPassword] = useState('');
+  const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
 
-  const handleSubmit = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (userId === 'S.sen' && password === 'S.sen1111') {
-      setError('');
-      setUserId('');
-      setPassword('');
-      onSuccess();
-    } else {
-      setError('Incorrect User ID or password.');
+  const handleGoogleAdminLogin = async () => {
+    setLoading(true);
+    setError('');
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (isVerifiedAdminUser(cred.user)) {
+        onSuccess();
+      } else {
+        setError(
+          `Signed in as ${cred.user.email || 'operator'}. Owner Google account (${ADMIN_EMAIL}) is required for Admin Panel access.`
+        );
+      }
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
+      setError(msg);
+    } finally {
+      setLoading(false);
     }
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Admin Login" maxWidthClass="max-w-sm">
-      <form onSubmit={handleSubmit} className="space-y-4">
-        <div className="flex items-center gap-2.5 text-xs text-slate-500 dark:text-slate-400">
-          <Lock className="h-4 w-4 text-blue-500 shrink-0" />
-          <span>Sign in to edit locked entries, approve dues, and manage fleet settings.</span>
-        </div>
-
-        <div>
-          <label
-            htmlFor="admin-user-id"
-            className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-          >
-            User ID
-          </label>
-          <input
-            id="admin-user-id"
-            type="text"
-            autoComplete="off"
-            value={userId}
-            onChange={(e) => setUserId(e.target.value)}
-            placeholder="Enter admin ID"
-            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
-          />
-        </div>
-
-        <div>
-          <label
-            htmlFor="admin-password"
-            className="block text-xs font-medium text-slate-600 dark:text-slate-400 mb-1.5"
-          >
-            Password
-          </label>
-          <input
-            id="admin-password"
-            type="password"
-            value={password}
-            onChange={(e) => setPassword(e.target.value)}
-            placeholder="Enter password"
-            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
-          />
+    <Modal open={open} onClose={onClose} title="Admin Sign-In" maxWidthClass="max-w-sm">
+      <div className="space-y-4">
+        <div className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+          <ShieldCheck className="h-4 w-4 text-blue-500 shrink-0 mt-0.5" />
+          <span>
+            Sign in with the verified owner Google account to edit locked entries, approve driver dues, delete mParivahan records, and manage fleet settings.
+          </span>
         </div>
 
         {error && (
-          <p className="text-xs font-medium text-red-600 dark:text-red-400" role="alert">
+          <p
+            className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300"
+            role="alert"
+          >
             {error}
           </p>
         )}
 
-        <div className="flex items-center justify-end gap-2 pt-2">
+        <div className="flex items-center justify-end gap-2 pt-1">
           <button
             type="button"
             onClick={onClose}
@@ -83,13 +62,15 @@ export function LoginModal({ open, onClose, onSuccess }: LoginModalProps) {
             Cancel
           </button>
           <button
-            type="submit"
-            className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+            type="button"
+            disabled={loading}
+            onClick={handleGoogleAdminLogin}
+            className="glass-btn-blue px-4 py-2 text-sm font-semibold rounded-lg text-white disabled:opacity-60 transition-colors"
           >
-            Login
+            {loading ? 'Signing in…' : 'Switch to Owner Google'}
           </button>
         </div>
-      </form>
+      </div>
     </Modal>
   );
 }

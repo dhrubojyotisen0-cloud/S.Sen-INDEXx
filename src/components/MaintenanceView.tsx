@@ -89,14 +89,19 @@ export function MaintenanceView({
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = () => {
-      const scale = Math.min(1, 700 / img.width);
+      const scale = Math.min(1, 640 / img.width);
       const canvas = document.createElement('canvas');
-      canvas.width = img.width * scale;
-      canvas.height = img.height * scale;
+      canvas.width = Math.max(1, Math.round(img.width * scale));
+      canvas.height = Math.max(1, Math.round(img.height * scale));
       const ctx = canvas.getContext('2d');
       if (ctx) {
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-        onDone(canvas.toDataURL('image/jpeg', 0.72));
+        let out = canvas.toDataURL('image/jpeg', 0.68);
+        for (const q of [0.54, 0.42, 0.32]) {
+          if (out.length <= 165000) break;
+          out = canvas.toDataURL('image/jpeg', q);
+        }
+        onDone(out);
       }
       URL.revokeObjectURL(url);
     };
@@ -104,7 +109,11 @@ export function MaintenanceView({
       URL.revokeObjectURL(url);
       const reader = new FileReader();
       reader.onload = () => {
-        if (typeof reader.result === 'string') onDone(reader.result);
+        if (typeof reader.result === 'string' && reader.result.length <= 190000) {
+          onDone(reader.result);
+        } else {
+          onNotice('Selected image is too large. Please pick a smaller image.');
+        }
       };
       reader.readAsDataURL(file);
     };

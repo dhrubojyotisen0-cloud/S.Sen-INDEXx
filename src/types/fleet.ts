@@ -7,6 +7,7 @@ export interface Vehicle {
 }
 
 export interface MaintenanceEntry {
+  id?: string; // Firestore document ID
   v: string; // Vehicle
   d: string; // Date YYYY-MM-DD
   p: number; // Past KM
@@ -20,6 +21,7 @@ export interface MaintenanceEntry {
 }
 
 export interface DueEntry {
+  id?: string; // Firestore document ID
   d: string; // Date YYYY-MM-DD
   du: number; // Due amount
   re: number; // Recovery amount
