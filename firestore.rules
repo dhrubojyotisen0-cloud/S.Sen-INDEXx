@@ -35,16 +35,34 @@ service cloud.firestore {
       return isSignedIn() && request.auth.uid == uid;
     }
 
-    function isAdmin() {
-      return isVerifiedUser() && (
-        request.auth.token.email == 'dhrubojyoti.sen2003@gmail.com' ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
-      );
+    function isPrimaryOwner() {
+      return isVerifiedUser() && request.auth.token.email == 'dhrubojyoti.sen2003@gmail.com';
+    }
+
+    function memberDocPath(fleetId) {
+      return /databases/$(database)/documents/fleets/$(fleetId)/members/$(request.auth.uid);
     }
 
     function isFleetMember(fleetId) {
-      return isVerifiedUser() &&
-        exists(/databases/$(database)/documents/fleets/$(fleetId)/members/$(request.auth.uid));
+      return isVerifiedUser() && exists(memberDocPath(fleetId));
+    }
+
+    function memberRole(fleetId) {
+      return get(memberDocPath(fleetId)).data.role;
+    }
+
+    function isAdmin() {
+      return isVerifiedUser() && (
+        isPrimaryOwner() ||
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
+        (exists(memberDocPath('main')) && memberRole('main') == 'owner')
+      );
+    }
+
+    function isManagerOrAdmin(fleetId) {
+      return isAdmin() || (
+        isFleetMember(fleetId) && memberRole(fleetId) in ['manager', 'owner']
+      );
     }
 
     // 3. Entity Validation Blueprints
@@ -81,12 +99,15 @@ service cloud.firestore {
 
     function isValidFleetMember(data, fleetId, memberId) {
       return data.keys().hasAll(['fleetId', 'uid', 'displayName', 'role', 'joinedAt']) &&
-        data.keys().hasOnly(['fleetId', 'uid', 'displayName', 'role', 'joinedAt']) &&
+        data.keys().hasOnly(['fleetId', 'uid', 'displayName', 'email', 'role', 'joinedAt', 'lastActiveAt', 'lastAction']) &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
         data.uid is string && data.uid == memberId && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.displayName is string && data.displayName.size() <= 80 &&
-        data.role in ['operator', 'admin'] &&
-        data.joinedAt is timestamp;
+        (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        data.role in ['viewer', 'manager', 'owner', 'operator', 'admin'] &&
+        data.joinedAt is timestamp &&
+        (!('lastActiveAt' in data) || data.lastActiveAt is timestamp) &&
+        (!('lastAction' in data) || (data.lastAction is string && data.lastAction.size() <= 160));
     }
 
     function isValidIncomeMonth(data, fleetId, ym) {
@@ -176,7 +197,7 @@ service cloud.firestore {
       allow list, create, update, delete: if false;
     }
 
-    // 5. Shared Fleet Workspace + Master-Gated Subcollections
+    // 5. Shared Fleet Workspace + Role-Gated Subcollections
     match /fleets/{fleetId} {
       allow get: if isVerifiedUser() && isValidId(fleetId) && (isAdmin() || isFleetMember(fleetId));
       allow list: if false;
@@ -204,19 +225,32 @@ service cloud.firestore {
         allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) &&
           isValidFleetMember(incoming(), fleetId, memberId) &&
           incoming().joinedAt == request.time &&
+          (!('lastActiveAt' in incoming()) || incoming().lastActiveAt == request.time) &&
           (
             exists(/databases/$(database)/documents/fleets/$(fleetId)) ||
             existsAfter(/databases/$(database)/documents/fleets/$(fleetId))
-          ) &&
-          ((isOwner(memberId) && incoming().role == 'operator') || isAdmin());
+          ) && (
+            (isOwner(memberId) && (incoming().role == 'viewer' || (isPrimaryOwner() && incoming().role == 'owner'))) ||
+            isAdmin()
+          );
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) &&
           isValidFleetMember(incoming(), fleetId, memberId) &&
-          isAdmin() &&
           incoming().fleetId == existing().fleetId &&
           incoming().uid == existing().uid &&
           incoming().joinedAt == existing().joinedAt &&
-          incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'role']);
-        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && isAdmin();
+          (!incoming().diff(existing()).affectedKeys().hasAny(['lastActiveAt']) || incoming().lastActiveAt == request.time) && (
+            (
+              isOwner(memberId) &&
+              incoming().role == existing().role &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'lastActiveAt', 'lastAction'])
+            ) || (
+              isAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'lastActiveAt', 'lastAction']) &&
+              (!('email' in existing()) || existing().email != 'dhrubojyoti.sen2003@gmail.com' || incoming().role == 'owner')
+            )
+          );
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && isAdmin() &&
+          (!('email' in existing()) || existing().email != 'dhrubojyoti.sen2003@gmail.com');
       }
 
       match /incomeMonths/{ym} {
@@ -226,14 +260,14 @@ service cloud.firestore {
           isValidIncomeMonth(incoming(), fleetId, ym) &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          (isAdmin() || isFleetMember(fleetId));
+          isManagerOrAdmin(fleetId);
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidYm(ym) &&
           isValidIncomeMonth(incoming(), fleetId, ym) &&
           incoming().fleetId == existing().fleetId &&
           incoming().ym == existing().ym &&
           incoming().updatedAt == request.time && (
             isAdmin() || (
-              isFleetMember(fleetId) &&
+              isManagerOrAdmin(fleetId) &&
               incoming().diff(existing()).affectedKeys().hasOnly(['entries', 'updatedAt', 'updatedBy']) &&
               incoming().entries.diff(existing().entries).changedKeys().size() == 0 &&
               incoming().entries.diff(existing().entries).removedKeys().size() == 0 &&
@@ -252,7 +286,7 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          (isAdmin() || isFleetMember(fleetId));
+          isAdmin();
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(entryId) &&
           isValidMaintenance(incoming(), fleetId, entryId) &&
           isAdmin() &&
@@ -276,7 +310,7 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          (isAdmin() || (isFleetMember(fleetId) && incoming().ok == false));
+          isAdmin();
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(entryId) &&
           isValidDueEntry(incoming(), fleetId, entryId) &&
           isAdmin() &&
@@ -299,19 +333,19 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          (isAdmin() || isFleetMember(fleetId));
+          isManagerOrAdmin(fleetId);
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) &&
           isValidVehicleDoc(incoming(), fleetId, plateKey) &&
           incoming().plateKey == existing().plateKey &&
           incoming().fleetId == existing().fleetId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          (isAdmin() || isFleetMember(fleetId)) &&
+          isManagerOrAdmin(fleetId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'vehicle', 'detectedNumber', 'vehicleClass', 'registrationDate',
             'updatedDate', 'screenshot', 'items', 'updatedBy', 'updatedAt'
           ]);
-        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isAdmin();
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isManagerOrAdmin(fleetId);
       }
     }
   }

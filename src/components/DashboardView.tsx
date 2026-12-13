@@ -1,4 +1,4 @@
-import { Zap, Wrench, TrendingUp, Wallet, Receipt, ArrowRight, Car } from 'lucide-react';
+import { Zap, Wrench, TrendingUp, Wallet, Receipt, ArrowRight, Car, Lock } from 'lucide-react';
 import type { AppState, PageView } from '../types/fleet';
 import { MONTHS, formatCurrency } from '../data/seed';
 import { getSortedVehicleDocAlerts } from '../utils/docStatus';
@@ -6,12 +6,14 @@ import { getSortedVehicleDocAlerts } from '../utils/docStatus';
 interface DashboardViewProps {
   state: AppState;
   currentYm: string;
+  canQuickEntry: boolean;
   onNavigate: (page: PageView, options?: { ym?: string }) => void;
 }
 
 export function DashboardView({
   state,
   currentYm: _currentYm,
+  canQuickEntry,
   onNavigate,
 }: DashboardViewProps) {
   const now = new Date();
@@ -140,15 +142,26 @@ export function DashboardView({
             </div>
           </div>
 
-          <button
-            type="button"
-            onClick={() => onNavigate('quick')}
-            className="glass-btn-accent group inline-flex items-center gap-3 rounded-xl px-5 sm:px-6 py-3 sm:py-3.5 text-base font-semibold text-[#0c1206] transition-all cursor-pointer whitespace-nowrap shrink-0"
-          >
-            <Zap className="h-5 w-5 text-[#0c1206] shrink-0" />
-            <span>Quick Entry</span>
-            <ArrowRight className="h-5 w-5 text-[#0c1206]/80 group-hover:translate-x-0.5 transition-transform shrink-0" />
-          </button>
+          {canQuickEntry ? (
+            <button
+              type="button"
+              onClick={() => onNavigate('quick')}
+              className="glass-btn-accent group inline-flex items-center gap-3 rounded-xl px-5 sm:px-6 py-3 sm:py-3.5 text-base font-semibold text-[#0c1206] transition-all cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Zap className="h-5 w-5 text-[#0c1206] shrink-0" />
+              <span>Quick Entry</span>
+              <ArrowRight className="h-5 w-5 text-[#0c1206]/80 group-hover:translate-x-0.5 transition-transform shrink-0" />
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => onNavigate('quick')}
+              className="inline-flex items-center gap-2.5 rounded-xl border border-white/20 bg-white/10 px-4 py-3 text-sm font-semibold text-lime-100/90 hover:bg-white/15 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            >
+              <Lock className="h-4 w-4 shrink-0" />
+              <span>View Only Mode</span>
+            </button>
+          )}
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">

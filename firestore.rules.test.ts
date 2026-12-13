@@ -30,11 +30,11 @@ export const DIRTY_DOZEN_SCENARIOS: DirtyDozenScenario[] = [
   },
   {
     id: 3,
-    name: 'Operator self-promotion to admin role in members',
+    name: 'Viewer self-promotion to owner role in members',
     operation: 'create',
     path: '/fleets/main/members/op1',
     auth: { uid: 'op1', email: 'op1@example.com', email_verified: true },
-    payload: { fleetId: 'main', uid: 'op1', displayName: 'Op', role: 'admin' },
+    payload: { fleetId: 'main', uid: 'op1', displayName: 'Op', role: 'owner' },
     expected: 'PERMISSION_DENIED',
   },
   {
@@ -57,11 +57,11 @@ export const DIRTY_DOZEN_SCENARIOS: DirtyDozenScenario[] = [
   },
   {
     id: 6,
-    name: 'Non-admin creating pre-approved due entry',
+    name: 'Non-admin creating due entry',
     operation: 'create',
     path: '/fleets/main/dueEntries/due1',
     auth: { uid: 'op1', email: 'op1@example.com', email_verified: true },
-    payload: { id: 'due1', fleetId: 'main', driver: 'SONJOY', du: 500, re: 0, ok: true },
+    payload: { id: 'due1', fleetId: 'main', driver: 'SONJOY', du: 500, re: 0, ok: false },
     expected: 'PERMISSION_DENIED',
   },
   {
@@ -75,11 +75,10 @@ export const DIRTY_DOZEN_SCENARIOS: DirtyDozenScenario[] = [
   },
   {
     id: 8,
-    name: 'Author UID spoofing on due entry',
-    operation: 'create',
-    path: '/fleets/main/dueEntries/due2',
+    name: 'Non-admin listing workspace members PII',
+    operation: 'list',
+    path: '/fleets/main/members',
     auth: { uid: 'op1', email: 'op1@example.com', email_verified: true },
-    payload: { id: 'due2', fleetId: 'main', createdBy: 'victim-uid', ok: false },
     expected: 'PERMISSION_DENIED',
   },
   {
@@ -93,10 +92,10 @@ export const DIRTY_DOZEN_SCENARIOS: DirtyDozenScenario[] = [
   },
   {
     id: 10,
-    name: 'Non-admin deletion of mParivahan vehicle document',
+    name: 'Viewer deletion of mParivahan vehicle document',
     operation: 'delete',
     path: '/fleets/main/vehicleDocs/WB16BG9234',
-    auth: { uid: 'op1', email: 'op1@example.com', email_verified: true },
+    auth: { uid: 'viewer1', email: 'viewer1@example.com', email_verified: true },
     expected: 'PERMISSION_DENIED',
   },
   {

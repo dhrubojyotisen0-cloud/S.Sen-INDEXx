@@ -361,14 +361,16 @@ export function DueListView({
               )}
             </>
           )}
-          <button
-            type="button"
-            onClick={openNewEntryModal}
-            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-4 w-4" />
-            <span>New Entry</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={openNewEntryModal}
+              className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              <span>New Entry</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -379,14 +381,16 @@ export function DueListView({
             <p className="text-sm text-slate-500 dark:text-slate-400">
               No due or recovery entries recorded for {currentDriver || 'this person'} yet.
             </p>
-            <button
-              type="button"
-              onClick={openNewEntryModal}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206]"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Add First Entry</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={openNewEntryModal}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206]"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Add First Entry</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">

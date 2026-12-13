@@ -1,11 +1,12 @@
 import React, { useState } from 'react';
-import { CheckCircle2 } from 'lucide-react';
+import { CheckCircle2, Lock } from 'lucide-react';
 import type { AppState } from '../types/fleet';
 import { formatCurrency } from '../data/seed';
 
 interface QuickEntryViewProps {
   state: AppState;
   isAdmin: boolean;
+  canQuickEntry: boolean;
   onSubmitEntry: (dateStr: string, vehicle: string, amount: number) => boolean;
   onNotice: (msg: string) => void;
 }
@@ -13,6 +14,7 @@ interface QuickEntryViewProps {
 export function QuickEntryView({
   state,
   isAdmin,
+  canQuickEntry,
   onSubmitEntry,
   onNotice,
 }: QuickEntryViewProps) {
@@ -30,6 +32,10 @@ export function QuickEntryView({
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!canQuickEntry) {
+      onNotice('View-only account: only a Manager or Owner can submit Quick Entries.');
+      return;
+    }
     if (!date) {
       onNotice('Select a date.');
       return;
@@ -51,7 +57,7 @@ export function QuickEntryView({
 
     const ok = onSubmitEntry(date, selectedVeh, amount);
     if (!ok && !isAdmin) {
-      onNotice('An entry already exists for this vehicle on this date. Only admin can change it.');
+      onNotice('An entry already exists for this vehicle on this date. Only an Owner can change it.');
     }
   };
 
@@ -62,13 +68,22 @@ export function QuickEntryView({
           Quick Entry
         </h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Entry is logged to the selected date. After submitting, only an admin can edit or overwrite an existing cell.
+          Entry is logged to the selected date. After submitting, only an Owner can edit or overwrite an existing cell.
         </p>
       </div>
 
+      {!canQuickEntry && (
+        <div className="glass-panel rounded-2xl border-amber-500/35 bg-amber-500/10 px-4 py-3.5 flex items-start gap-3">
+          <Lock className="h-4 w-4 text-amber-600 dark:text-amber-400 shrink-0 mt-0.5" />
+          <div className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
+            <span className="font-semibold">View-Only Access:</span> Your account currently has General (View Only) access. Ask an Owner to switch your role to <span className="font-semibold">Manager</span> or <span className="font-semibold">Owner</span> in the Users panel to submit Quick Entries.
+          </div>
+        </div>
+      )}
+
       <form
         onSubmit={handleSubmit}
-        className="glass-panel rounded-2xl p-5 space-y-6"
+        className={`glass-panel rounded-2xl p-5 space-y-6 ${!canQuickEntry ? 'opacity-65 pointer-events-none select-none' : ''}`}
       >
         <div>
           <label

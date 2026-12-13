@@ -20,14 +20,17 @@
     },
     "FleetMember": {
       "title": "FleetMember",
-      "description": "Workspace membership record linking an authenticated user UID to their role without exposing PII.",
+      "description": "Workspace membership record linking an authenticated user UID to their role, Gmail identity (admin-listable only), and last activity.",
       "type": "object",
       "properties": {
         "fleetId": { "type": "string", "maxLength": 64 },
         "uid": { "type": "string", "maxLength": 128 },
         "displayName": { "type": "string", "maxLength": 80 },
-        "role": { "type": "string", "enum": ["operator", "admin"] },
-        "joinedAt": { "type": "string", "format": "date-time" }
+        "email": { "type": "string", "maxLength": 160 },
+        "role": { "type": "string", "enum": ["viewer", "manager", "owner", "operator", "admin"] },
+        "joinedAt": { "type": "string", "format": "date-time" },
+        "lastActiveAt": { "type": "string", "format": "date-time" },
+        "lastAction": { "type": "string", "maxLength": 160 }
       },
       "required": ["fleetId", "uid", "displayName", "role", "joinedAt"]
     },

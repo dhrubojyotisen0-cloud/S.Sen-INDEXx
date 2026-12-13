@@ -1,4 +1,16 @@
-export type PageView = 'home' | 'quick' | 'inc' | 'rev' | 'mt' | 'due' | 'docs' | 'admin';
+export type PageView = 'home' | 'quick' | 'inc' | 'rev' | 'mt' | 'due' | 'docs' | 'users' | 'admin';
+
+export type UserRole = 'viewer' | 'manager' | 'owner';
+
+export interface FleetMemberRecord {
+  uid: string;
+  displayName: string;
+  email: string;
+  role: UserRole;
+  joinedAt: number | null;
+  lastActiveAt: number | null;
+  lastAction: string;
+}
 
 export interface Vehicle {
   n: string; // Vehicle identifier (e.g. last 4 digits or name)

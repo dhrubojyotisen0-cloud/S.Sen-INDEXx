@@ -224,14 +224,16 @@ export function MaintenanceView({
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={openNewForm}
-          className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
-        >
-          <Plus className="h-4 w-4" />
-          <span>New Entry</span>
-        </button>
+        {isAdmin && (
+          <button
+            type="button"
+            onClick={openNewForm}
+            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            <span>New Entry</span>
+          </button>
+        )}
       </div>
 
       {/* Maintenance Table */}
@@ -241,14 +243,16 @@ export function MaintenanceView({
             <p className="text-sm text-slate-500 dark:text-slate-400">
               No maintenance entries match the current filter.
             </p>
-            <button
-              type="button"
-              onClick={openNewForm}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206]"
-            >
-              <Plus className="h-4 w-4" />
-              <span>Log Service Entry</span>
-            </button>
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={openNewForm}
+                className="mt-4 inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206]"
+              >
+                <Plus className="h-4 w-4" />
+                <span>Log Service Entry</span>
+              </button>
+            )}
           </div>
         ) : (
           <div className="overflow-x-auto">

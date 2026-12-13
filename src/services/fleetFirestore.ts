@@ -15,21 +15,38 @@ import {
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
+  ADMIN_EMAIL,
   FLEET_ID,
   auth,
   db,
   handleFirestoreError,
+  isVerifiedAdminUser,
   OperationType,
 } from '../firebase';
 import type {
   AppState,
   DueEntry,
+  FleetMemberRecord,
   MaintenanceEntry,
   QuickEntryConfig,
+  UserRole,
   Vehicle,
   VehicleDocRecord,
 } from '../types/fleet';
 import { ikey } from '../data/seed';
+
+export function normalizeUserRole(rawRole: unknown, email?: string | null): UserRole {
+  if (email && email.trim().toLowerCase() === ADMIN_EMAIL) {
+    return 'owner';
+  }
+  if (rawRole === 'owner' || rawRole === 'admin') {
+    return 'owner';
+  }
+  if (rawRole === 'manager') {
+    return 'manager';
+  }
+  return 'viewer';
+}
 
 export interface FleetSyncCallbacks {
   onConfig: (config: {
@@ -234,11 +251,31 @@ export async function ensureWorkspaceAndJoin(
     handleFirestoreError(err, OperationType.GET, memberPath);
   }
 
+  const isPrimaryAdmin = isVerifiedAdminUser(user);
+  const displayName = (user.displayName || user.email || 'User').trim().slice(0, 80);
+  const email = (user.email || '').trim().toLowerCase().slice(0, 160);
+  const initialRole: UserRole = isPrimaryAdmin ? 'owner' : 'viewer';
+
   if (memberSnap.exists()) {
+    const existingData = memberSnap.data();
+    const updatePayload: Record<string, unknown> = {
+      displayName,
+      lastActiveAt: serverTimestamp(),
+      lastAction: 'Opened Aupna Auto',
+    };
+    if (email) {
+      updatePayload.email = email;
+    }
+    if (isPrimaryAdmin && existingData.role !== 'owner') {
+      updatePayload.role = 'owner';
+    }
+    try {
+      await updateDoc(memberRef, updatePayload);
+    } catch {
+      // Non-fatal: membership still exists; activity sync will retry on next action
+    }
     return;
   }
-
-  const displayName = (user.displayName || user.email || 'Operator').slice(0, 80);
 
   // Attempt to join an already-initialized main fleet workspace
   try {
@@ -246,8 +283,11 @@ export async function ensureWorkspaceAndJoin(
       fleetId: FLEET_ID,
       uid: user.uid,
       displayName,
-      role: 'operator',
+      ...(email ? { email } : {}),
+      role: initialRole,
       joinedAt: serverTimestamp(),
+      lastActiveAt: serverTimestamp(),
+      lastAction: 'Joined Aupna Auto',
     });
     return;
   } catch {
@@ -273,8 +313,11 @@ export async function ensureWorkspaceAndJoin(
       fleetId: FLEET_ID,
       uid: user.uid,
       displayName,
-      role: 'operator',
+      ...(email ? { email } : {}),
+      role: initialRole,
       joinedAt: serverTimestamp(),
+      lastActiveAt: serverTimestamp(),
+      lastAction: 'Initialized Aupna Auto workspace',
     });
     await batch.commit();
     await seedFleetCollections(user.uid, localBootstrap);
@@ -285,12 +328,130 @@ export async function ensureWorkspaceAndJoin(
         fleetId: FLEET_ID,
         uid: user.uid,
         displayName,
-        role: 'operator',
+        ...(email ? { email } : {}),
+        role: initialRole,
         joinedAt: serverTimestamp(),
+        lastActiveAt: serverTimestamp(),
+        lastAction: 'Joined Aupna Auto',
       });
     } catch (joinErr) {
       handleFirestoreError(joinErr || err, OperationType.WRITE, `fleets/${FLEET_ID}`);
     }
+  }
+}
+
+export async function recordMemberActivityCloud(
+  uid: string,
+  action: string
+): Promise<void> {
+  if (!uid || !action.trim()) return;
+  const memberRef = doc(db, 'fleets', FLEET_ID, 'members', uid);
+  const currentUser = auth.currentUser;
+  const payload: Record<string, unknown> = {
+    lastActiveAt: serverTimestamp(),
+    lastAction: action.trim().slice(0, 160),
+  };
+  if (currentUser?.uid === uid) {
+    const cleanName = (currentUser.displayName || currentUser.email || 'User').trim().slice(0, 80);
+    payload.displayName = cleanName;
+    if (currentUser.email) {
+      payload.email = currentUser.email.trim().toLowerCase().slice(0, 160);
+    }
+  }
+  try {
+    await updateDoc(memberRef, payload);
+  } catch {
+    // Silent fallback so background activity logging never disrupts user actions
+  }
+}
+
+export function subscribeCurrentMemberRole(
+  uid: string,
+  userEmail: string | null | undefined,
+  onRole: (role: UserRole) => void,
+  onAsyncError: (error: Error) => void
+): Unsubscribe {
+  const path = `fleets/${FLEET_ID}/members/${uid}`;
+  return onSnapshot(
+    doc(db, 'fleets', FLEET_ID, 'members', uid),
+    (snap) => {
+      if (!snap.exists()) {
+        onRole(normalizeUserRole('viewer', userEmail));
+        return;
+      }
+      const d = snap.data();
+      onRole(normalizeUserRole(d.role, (typeof d.email === 'string' ? d.email : userEmail) || null));
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.GET, path);
+      } catch (wrapped) {
+        onAsyncError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export function subscribeFleetMembersCloud(
+  onMembers: (members: FleetMemberRecord[]) => void,
+  onAsyncError: (error: Error) => void
+): Unsubscribe {
+  const path = `fleets/${FLEET_ID}/members`;
+  return onSnapshot(
+    query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(100)),
+    (snap) => {
+      const list: FleetMemberRecord[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const email = typeof d.email === 'string' ? d.email : '';
+        const joinedAt =
+          d.joinedAt && typeof d.joinedAt.toMillis === 'function'
+            ? d.joinedAt.toMillis()
+            : null;
+        const lastActiveAt =
+          d.lastActiveAt && typeof d.lastActiveAt.toMillis === 'function'
+            ? d.lastActiveAt.toMillis()
+            : joinedAt;
+        list.push({
+          uid: String(d.uid || docSnap.id),
+          displayName: String(d.displayName || email || 'User'),
+          email,
+          role: normalizeUserRole(d.role, email),
+          joinedAt,
+          lastActiveAt,
+          lastAction: typeof d.lastAction === 'string' ? d.lastAction : 'Signed in',
+        });
+      });
+      list.sort((a, b) => {
+        const aPrimary = a.email.toLowerCase() === ADMIN_EMAIL ? 1 : 0;
+        const bPrimary = b.email.toLowerCase() === ADMIN_EMAIL ? 1 : 0;
+        if (aPrimary !== bPrimary) return bPrimary - aPrimary;
+        return (b.lastActiveAt || 0) - (a.lastActiveAt || 0);
+      });
+      onMembers(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onAsyncError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function updateFleetMemberRoleCloud(
+  memberUid: string,
+  nextRole: UserRole
+): Promise<void> {
+  requireUid();
+  const path = `fleets/${FLEET_ID}/members/${memberUid}`;
+  try {
+    await updateDoc(doc(db, 'fleets', FLEET_ID, 'members', memberUid), {
+      role: nextRole,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 

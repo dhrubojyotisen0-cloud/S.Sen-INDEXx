@@ -18,6 +18,7 @@ import {
   SlidersHorizontal,
   UserCheck,
   User,
+  Users,
   Car,
   Loader2,
 } from 'lucide-react';
@@ -25,9 +26,11 @@ import type {
   AppSettings,
   AppState,
   DueEntry,
+  FleetMemberRecord,
   MaintenanceEntry,
   PageView,
   QuickEntryConfig,
+  UserRole,
   Vehicle,
   VehicleDocRecord,
 } from './types/fleet';
@@ -56,14 +59,18 @@ import {
   exchangeVehicleCloud,
   importBackupToCloud,
   onboardVehicleCloud,
+  recordMemberActivityCloud,
   registerDuePersonCloud,
   renameDriverCloud,
   saveDayIncomeEntriesCloud,
   saveIncomeCellCloud,
   saveVehicleDocCloud,
+  subscribeCurrentMemberRole,
+  subscribeFleetMembersCloud,
   subscribeFleetWorkspace,
   updateDueEntryCloud,
   updateFleetConfigCloud,
+  updateFleetMemberRoleCloud,
   updateMaintenanceCloud,
 } from './services/fleetFirestore';
 import { DashboardView } from './components/DashboardView';
@@ -73,6 +80,7 @@ import { RevenueView } from './components/RevenueView';
 import { MaintenanceView } from './components/MaintenanceView';
 import { DueListView, type DuePersonRegistrationInput } from './components/DueListView';
 import { VehicleDocumentsPanel } from './components/VehicleDocumentsPanel';
+import { UsersView } from './components/UsersView';
 import { AdminView } from './components/AdminView';
 import { LoginModal } from './components/LoginModal';
 import { SettingsModal } from './components/SettingsModal';
@@ -90,6 +98,7 @@ const PAGE_TITLES: Record<PageView, string> = {
   mt: 'Maintenance',
   due: 'Due List',
   docs: 'mParivahan',
+  users: 'Users',
   admin: 'Admin Panel',
 };
 
@@ -130,6 +139,8 @@ export default function App() {
   const [mt, setMt] = useState<MaintenanceEntry[]>([]);
   const [dueMap, setDueMap] = useState<Record<string, DueEntry[]>>({});
   const [docs, setDocs] = useState<Record<string, VehicleDocRecord>>({});
+  const [memberRole, setMemberRole] = useState<UserRole>('viewer');
+  const [members, setMembers] = useState<FleetMemberRecord[]>([]);
 
   const [page, setPage] = useState<PageView>('home');
   const [ym, setYm] = useState<string>(() => {
@@ -149,12 +160,16 @@ export default function App() {
   } | null>(null);
 
   const joinedUidRef = useRef<string | null>(null);
+  const lastActivityLogRef = useRef<{ action: string; at: number }>({ action: '', at: 0 });
 
   if (syncError) {
     throw syncError;
   }
 
-  const isAdmin = isVerifiedAdminUser(user);
+  const userRole: UserRole = isVerifiedAdminUser(user) ? 'owner' : memberRole;
+  const isAdmin = userRole === 'owner';
+  const canQuickEntry = userRole === 'manager' || isAdmin;
+  const canEditDocs = userRole === 'manager' || isAdmin;
 
   // Persist local per-device display settings & apply theme/font-size
   useEffect(() => {
@@ -179,12 +194,21 @@ export default function App() {
       setAuthReady(true);
       if (!nextUser) {
         joinedUidRef.current = null;
+        setMemberRole('viewer');
+        setMembers([]);
         setCloudReady(false);
-        if (page === 'admin') setPage('home');
+        if (page === 'admin' || page === 'users') setPage('home');
       }
     });
     return unsub;
   }, [page]);
+
+  // Redirect away from admin-only views if role is downgraded
+  useEffect(() => {
+    if (cloudReady && !isAdmin && (page === 'admin' || page === 'users')) {
+      setPage('home');
+    }
+  }, [cloudReady, isAdmin, page]);
 
   // Bootstrap membership and attach live Firestore listeners once signed in
   const uid = user?.uid || null;
@@ -199,6 +223,7 @@ export default function App() {
 
     let cancelled = false;
     let unsubSync: (() => void) | null = null;
+    let unsubRole: (() => void) | null = null;
 
     const connect = async () => {
       try {
@@ -208,6 +233,13 @@ export default function App() {
           joinedUidRef.current = uid;
         }
         if (cancelled) return;
+
+        unsubRole = subscribeCurrentMemberRole(
+          uid,
+          user.email,
+          (nextRole) => setMemberRole(nextRole),
+          (err) => setSyncError(err)
+        );
 
         unsubSync = subscribeFleetWorkspace({
           onConfig: (cfg) => {
@@ -234,9 +266,23 @@ export default function App() {
 
     return () => {
       cancelled = true;
+      if (unsubRole) unsubRole();
       if (unsubSync) unsubSync();
     };
   }, [authReady, uid, emailVerified, user]);
+
+  // Subscribe to full workspace members directory ONLY for Owners/Admins
+  useEffect(() => {
+    if (!authReady || !uid || !emailVerified || !cloudReady || !isAdmin) {
+      setMembers([]);
+      return;
+    }
+    const unsubMembers = subscribeFleetMembersCloud(
+      (list) => setMembers(list),
+      (err) => setSyncError(err)
+    );
+    return () => unsubMembers();
+  }, [authReady, uid, emailVerified, cloudReady, isAdmin]);
 
   // Build combined AppState view for all existing UI components
   const state: AppState = useMemo(() => {
@@ -299,18 +345,36 @@ export default function App() {
     });
   };
 
+  const logActivity = (action: string) => {
+    if (!uid || !emailVerified) return;
+    const nowMs = Date.now();
+    if (
+      lastActivityLogRef.current.action === action &&
+      nowMs - lastActivityLogRef.current.at < 4000
+    ) {
+      return;
+    }
+    lastActivityLogRef.current = { action, at: nowMs };
+    void recordMemberActivityCloud(uid, action);
+  };
+
   const navigate = (nextPage: PageView, options?: { ym?: string }) => {
     if (options?.ym) setYm(options.ym);
-    if (nextPage === 'admin' && !isAdmin) {
+    if ((nextPage === 'admin' || nextPage === 'users') && !isAdmin) {
       setLoginOpen(true);
       return;
     }
     setPage(nextPage);
     setMobileNavOpen(false);
+    logActivity(`Opened ${PAGE_TITLES[nextPage]}`);
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
   const handleQuickSubmit = (dateStr: string, vehicle: string, amount: number): boolean => {
+    if (!canQuickEntry) {
+      setNoticeMsg('View-only account: only a Manager or Owner can submit Quick Entries.');
+      return false;
+    }
     const targetYm = dateStr.slice(0, 7);
     const dayNum = Number(dateStr.slice(8, 10));
     const key = ikey(dayNum, vehicle);
@@ -318,9 +382,10 @@ export default function App() {
     if (existing != null && !isAdmin) {
       return false;
     }
-    runCloudWrite(() =>
-      saveIncomeCellCloud(targetYm, dayNum, vehicle, amount, state.inc[targetYm])
-    );
+    runCloudWrite(async () => {
+      await saveIncomeCellCloud(targetYm, dayNum, vehicle, amount, state.inc[targetYm]);
+      logActivity(`Quick Entry: ${vehicle} · Rs ${amount} (${dateStr})`);
+    });
     setYm(targetYm);
     setPage('inc');
     return true;
@@ -332,9 +397,14 @@ export default function App() {
     vehicle: string,
     amount: number | null
   ) => {
-    runCloudWrite(() =>
-      saveIncomeCellCloud(targetYm, day, vehicle, amount, state.inc[targetYm])
-    );
+    runCloudWrite(async () => {
+      await saveIncomeCellCloud(targetYm, day, vehicle, amount, state.inc[targetYm]);
+      logActivity(
+        amount === null
+          ? `Cleared Income: ${vehicle} (${targetYm}-${String(day).padStart(2, '0')})`
+          : `Updated Income: ${vehicle} · Rs ${amount} (${targetYm}-${String(day).padStart(2, '0')})`
+      );
+    });
   };
 
   const handleSetDayEntries = (
@@ -342,11 +412,17 @@ export default function App() {
     day: number,
     updates: Record<string, number | null>
   ) => {
-    runCloudWrite(() => saveDayIncomeEntriesCloud(targetYm, day, updates));
+    runCloudWrite(async () => {
+      await saveDayIncomeEntriesCloud(targetYm, day, updates);
+      logActivity(`Updated day Income (${targetYm}-${String(day).padStart(2, '0')})`);
+    });
   };
 
   const handleAddMaintenance = (entry: MaintenanceEntry) => {
-    runCloudWrite(() => addMaintenanceCloud(entry));
+    runCloudWrite(async () => {
+      await addMaintenanceCloud(entry);
+      logActivity(`Added Maintenance: ${entry.v} (${entry.d})`);
+    });
   };
 
   const handleUpdateMaintenance = (index: number, entry: MaintenanceEntry) => {
@@ -355,37 +431,59 @@ export default function App() {
       setNoticeMsg('Unable to locate maintenance record ID.');
       return;
     }
-    runCloudWrite(() => updateMaintenanceCloud(id, entry));
+    runCloudWrite(async () => {
+      await updateMaintenanceCloud(id, entry);
+      logActivity(`Updated Maintenance: ${entry.v}`);
+    });
   };
 
   const handleDeleteMaintenance = (index: number) => {
-    const id = state.mt[index]?.id;
+    const row = state.mt[index];
+    const id = row?.id;
     if (!id) return;
-    runCloudWrite(() => deleteMaintenanceCloud(id));
+    runCloudWrite(async () => {
+      await deleteMaintenanceCloud(id);
+      logActivity(`Deleted Maintenance: ${row.v}`);
+    });
   };
 
   const handleAddDueEntry = (driver: string, entry: DueEntry) => {
-    runCloudWrite(() => addDueEntryCloud(driver, entry, isAdmin));
+    runCloudWrite(async () => {
+      await addDueEntryCloud(driver, entry, isAdmin);
+      logActivity(`Added Due entry: ${driver}`);
+    });
   };
 
   const handleApproveDueEntry = (driver: string, index: number) => {
     const id = state.dr[driver]?.[index]?.id;
     if (!id) return;
-    runCloudWrite(() => approveDueEntryCloud(id));
+    runCloudWrite(async () => {
+      await approveDueEntryCloud(id);
+      logActivity(`Approved Due entry: ${driver}`);
+    });
   };
 
   const handleDeleteDueEntry = (driver: string, index: number) => {
     const id = state.dr[driver]?.[index]?.id;
     if (!id) return;
-    runCloudWrite(() => deleteDueEntryCloud(id));
+    runCloudWrite(async () => {
+      await deleteDueEntryCloud(id);
+      logActivity(`Deleted Due entry: ${driver}`);
+    });
   };
 
   const handleSaveDocRecord = (vehicleKey: string, record: VehicleDocRecord) => {
-    runCloudWrite(() => saveVehicleDocCloud(vehicleKey, record));
+    runCloudWrite(async () => {
+      await saveVehicleDocCloud(vehicleKey, record);
+      logActivity(`Updated mParivahan: ${record.vehicle || vehicleKey}`);
+    });
   };
 
   const handleDeleteDocRecord = (vehicleKey: string) => {
-    runCloudWrite(() => deleteVehicleDocCloud(vehicleKey));
+    runCloudWrite(async () => {
+      await deleteVehicleDocCloud(vehicleKey);
+      logActivity(`Deleted mParivahan: ${vehicleKey}`);
+    });
   };
 
   // Auth loading / Google Sign-In Gate
@@ -473,7 +571,12 @@ export default function App() {
     { id: 'mt', label: 'Maintenance', icon: Wrench },
     { id: 'due', label: 'Due List', icon: Receipt },
     { id: 'docs', label: 'mParivahan', icon: Car },
-    ...(isAdmin ? [{ id: 'admin' as const, label: 'Admin Panel', icon: ShieldCheck }] : []),
+    ...(isAdmin
+      ? [
+          { id: 'users' as const, label: 'Users', icon: Users },
+          { id: 'admin' as const, label: 'Admin Panel', icon: ShieldCheck },
+        ]
+      : []),
   ];
 
   const pendingDueTotal = Object.values(state.dr).reduce(
@@ -545,7 +648,11 @@ export default function App() {
         </div>
         {renderSidebarLinks()}
         <div className="p-4 border-t border-slate-200/70 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
-          {isAdmin ? 'Admin session active' : 'Live operator sync'}
+          {userRole === 'owner'
+            ? 'Owner session active'
+            : userRole === 'manager'
+            ? 'Manager sync active'
+            : 'View-only sync active'}
         </div>
       </aside>
 
@@ -659,6 +766,7 @@ export default function App() {
             <DashboardView
               state={state}
               currentYm={ym}
+              canQuickEntry={canQuickEntry}
               onNavigate={navigate}
             />
           )}
@@ -667,6 +775,7 @@ export default function App() {
             <QuickEntryView
               state={state}
               isAdmin={isAdmin}
+              canQuickEntry={canQuickEntry}
               onSubmitEntry={handleQuickSubmit}
               onNotice={setNoticeMsg}
             />
@@ -745,8 +854,31 @@ export default function App() {
           {page === 'docs' && (
             <VehicleDocumentsPanel
               state={state}
+              canEdit={canEditDocs}
               onSaveDocRecord={handleSaveDocRecord}
+              onDeleteDocRecord={handleDeleteDocRecord}
+              onConfirm={(message, action) => setConfirmState({ message, action })}
               onNotice={setNoticeMsg}
+            />
+          )}
+
+          {page === 'users' && isAdmin && (
+            <UsersView
+              members={members}
+              currentUserUid={user.uid}
+              onChangeRole={(memberUid, displayName, nextRole) =>
+                runCloudWrite(async () => {
+                  await updateFleetMemberRoleCloud(memberUid, nextRole);
+                  logActivity(`Set role for ${displayName} to ${nextRole}`);
+                  const label =
+                    nextRole === 'owner'
+                      ? 'Owner'
+                      : nextRole === 'manager'
+                      ? 'Manager'
+                      : 'General (View Only)';
+                  setNoticeMsg(`Updated ${displayName} to ${label}.`);
+                })
+              }
             />
           )}
 
@@ -851,7 +983,7 @@ export default function App() {
         open={settingsOpen}
         onClose={() => setSettingsOpen(false)}
         settings={uiSettings}
-        isAdmin={isAdmin}
+        userRole={userRole}
         userName={user.displayName}
         userEmail={user.email}
         onToggleTheme={() =>

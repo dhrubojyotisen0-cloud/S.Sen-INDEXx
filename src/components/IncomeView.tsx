@@ -250,17 +250,19 @@ export function IncomeView({
               View Latest ({latestPopulated})
             </button>
           )}
-          <button
-            type="button"
-            onClick={() => {
-              setNeVeh(activeVehicles[0]?.n || '');
-              setNewEntryOpen(true);
-            }}
-            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-4 w-4" />
-            <span>New Entry</span>
-          </button>
+          {isAdmin && (
+            <button
+              type="button"
+              onClick={() => {
+                setNeVeh(activeVehicles[0]?.n || '');
+                setNewEntryOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
+            >
+              <Plus className="h-4 w-4" />
+              <span>New Entry</span>
+            </button>
+          )}
         </div>
       </div>
 

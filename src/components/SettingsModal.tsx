@@ -1,13 +1,13 @@
 import { Modal } from './Modal';
-import { Moon, Sun, ShieldCheck, LogOut, LogIn, User } from 'lucide-react';
-import type { AppSettings, PageView } from '../types/fleet';
+import { Moon, Sun, ShieldCheck, LogOut, LogIn, User, Users } from 'lucide-react';
+import type { AppSettings, PageView, UserRole } from '../types/fleet';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
   open: boolean;
   onClose: () => void;
   settings: AppSettings;
-  isAdmin: boolean;
+  userRole: UserRole;
   userName?: string | null;
   userEmail?: string | null;
   onToggleTheme: () => void;
@@ -17,11 +17,26 @@ interface SettingsModalProps {
   onNavigate: (page: PageView) => void;
 }
 
+const ROLE_LABELS: Record<UserRole, { text: string; cls: string }> = {
+  owner: {
+    text: 'Owner',
+    cls: 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300',
+  },
+  manager: {
+    text: 'Manager',
+    cls: 'bg-lime-500/15 text-lime-800 dark:text-lime-200',
+  },
+  viewer: {
+    text: 'View Only',
+    cls: 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300',
+  },
+};
+
 export function SettingsModal({
   open,
   onClose,
   settings,
-  isAdmin,
+  userRole,
   userName,
   userEmail,
   onToggleTheme,
@@ -30,6 +45,9 @@ export function SettingsModal({
   onLogout,
   onNavigate,
 }: SettingsModalProps) {
+  const isAdmin = userRole === 'owner';
+  const badge = ROLE_LABELS[userRole];
+
   return (
     <Modal open={open} onClose={onClose} title="Display & Account Settings" maxWidthClass="max-w-sm">
       <div className="space-y-5">
@@ -46,14 +64,8 @@ export function SettingsModal({
                 </p>
               )}
             </div>
-            <span
-              className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-md ${
-                isAdmin
-                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
-                  : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
-              }`}
-            >
-              {isAdmin ? 'Admin' : 'Operator'}
+            <span className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-md ${badge.cls}`}>
+              {badge.text}
             </span>
           </div>
         )}
@@ -117,17 +129,30 @@ export function SettingsModal({
             Account &amp; Administration
           </span>
           {isAdmin ? (
-            <button
-              type="button"
-              onClick={() => {
-                onClose();
-                onNavigate('admin');
-              }}
-              className="flex w-full items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
-            >
-              <ShieldCheck className="h-4 w-4 text-emerald-500" />
-              <span>Open Admin Panel</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onNavigate('users');
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <Users className="h-4 w-4 text-lime-500" />
+                <span>Manage Users</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onNavigate('admin');
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                <span>Open Admin Panel</span>
+              </button>
+            </>
           ) : (
             <button
               type="button"
@@ -138,7 +163,7 @@ export function SettingsModal({
               className="flex w-full items-center gap-2.5 rounded-lg glass-btn-accent px-3.5 py-2.5 text-sm font-semibold text-[#0c1206] transition-colors"
             >
               <LogIn className="h-4 w-4" />
-              <span>Admin Login</span>
+              <span>Owner Switch / Login</span>
             </button>
           )}
           <button

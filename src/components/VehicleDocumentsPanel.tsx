@@ -10,6 +10,10 @@ import {
   X,
   Eye,
   Maximize2,
+  Pencil,
+  Trash2,
+  Plus,
+  Lock,
 } from 'lucide-react';
 import type {
   AppState,
@@ -27,7 +31,10 @@ import { Modal } from './Modal';
 
 interface VehicleDocumentsPanelProps {
   state: AppState;
+  canEdit: boolean;
   onSaveDocRecord: (vehicle: string, record: VehicleDocRecord) => void;
+  onDeleteDocRecord: (vehicle: string) => void;
+  onConfirm: (msg: string, action: () => void) => void;
   onNotice?: (msg: string) => void;
 }
 
@@ -45,7 +52,11 @@ interface AnalyzeResponse {
 
 export function VehicleDocumentsPanel({
   state,
+  canEdit,
   onSaveDocRecord,
+  onDeleteDocRecord,
+  onConfirm,
+  onNotice,
 }: VehicleDocumentsPanelProps) {
   const [analyzing, setAnalyzing] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
@@ -60,6 +71,11 @@ export function VehicleDocumentsPanel({
     vehicleClass?: string;
     registrationDate?: string;
     screenshot: string;
+    items: VehicleDocumentItem[];
+  } | null>(null);
+  const [editRecordModal, setEditRecordModal] = useState<{
+    recordKey: string;
+    vehicle: string;
     items: VehicleDocumentItem[];
   } | null>(null);
 
@@ -240,6 +256,38 @@ export function VehicleDocumentsPanel({
     setPendingPlateModal(null);
   };
 
+  const handleSaveEditedRecord = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editRecordModal || !canEdit) return;
+    const existing = state.docs?.[editRecordModal.recordKey];
+    if (!existing) return;
+
+    const cleanVehicle = formatVehiclePlate(editRecordModal.vehicle) || existing.vehicle;
+    const cleanItems = editRecordModal.items
+      .map((item, idx) => ({
+        ...item,
+        id: item.id || `${Date.now()}-${idx}`,
+        docType: item.docType.trim(),
+        validUpto: item.validUpto.trim(),
+      }))
+      .filter((item) => item.docType && item.validUpto);
+
+    if (cleanItems.length === 0) {
+      onNotice?.('Keep at least one document with a type and valid-upto date.');
+      return;
+    }
+
+    onSaveDocRecord(editRecordModal.recordKey, {
+      ...existing,
+      vehicle: cleanVehicle,
+      detectedNumber: cleanVehicle,
+      updatedAt: new Date().toISOString().slice(0, 10),
+      items: cleanItems,
+    });
+    setEditRecordModal(null);
+    onNotice?.(`Updated mParivahan documents for ${cleanVehicle}.`);
+  };
+
   return (
     <section className="glass-panel rounded-2xl p-5 sm:p-6 space-y-5">
       {/* Header: Car icon + mParivahan + Upload Screenshot */}
@@ -261,24 +309,31 @@ export function VehicleDocumentsPanel({
           className="sr-only"
         />
 
-        <button
-          type="button"
-          onClick={handleUploadClick}
-          disabled={analyzing}
-          className="glass-btn-accent inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#0c1206] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
-        >
-          {analyzing ? (
-            <>
-              <Loader2 className="h-4 w-4 animate-spin" />
-              <span>Analyzing…</span>
-            </>
-          ) : (
-            <>
-              <ImagePlus className="h-4 w-4" />
-              <span>Upload Screenshot</span>
-            </>
-          )}
-        </button>
+        {canEdit ? (
+          <button
+            type="button"
+            onClick={handleUploadClick}
+            disabled={analyzing}
+            className="glass-btn-accent inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#0c1206] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+          >
+            {analyzing ? (
+              <>
+                <Loader2 className="h-4 w-4 animate-spin" />
+                <span>Analyzing…</span>
+              </>
+            ) : (
+              <>
+                <ImagePlus className="h-4 w-4" />
+                <span>Upload Screenshot</span>
+              </>
+            )}
+          </button>
+        ) : (
+          <span className="inline-flex items-center gap-1.5 rounded-xl border border-slate-300/80 dark:border-slate-700 bg-slate-100/70 dark:bg-slate-800/70 px-3 py-1.5 text-xs font-semibold text-slate-600 dark:text-slate-300">
+            <Lock className="h-3.5 w-3.5" />
+            <span>View Only</span>
+          </span>
+        )}
       </div>
 
       {errorMsg && (
@@ -505,10 +560,161 @@ export function VehicleDocumentsPanel({
               </div>
             ) : (
               <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
-                No screenshot saved for this entry. Upload a screenshot to view it here.
+                No screenshot saved for this entry.
               </p>
             )}
+
+            {canEdit && (
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const targetKey = activeDetailRow.key;
+                    const targetLabel = activeDetailRow.displayVehicle;
+                    onConfirm(
+                      `Delete all mParivahan document records for ${targetLabel}?`,
+                      () => {
+                        onDeleteDocRecord(targetKey);
+                        setSelectedRowKey(null);
+                        onNotice?.(`Deleted mParivahan record for ${targetLabel}.`);
+                      }
+                    );
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-300/80 dark:border-red-900/70 px-3 py-2 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                >
+                  <Trash2 className="h-3.5 w-3.5" />
+                  <span>Delete Vehicle</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setEditRecordModal({
+                      recordKey: activeDetailRow.key,
+                      vehicle: activeDetailRow.displayVehicle,
+                      items: activeDetailRow.record.items.map((item) => ({ ...item })),
+                    });
+                    setSelectedRowKey(null);
+                  }}
+                  className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-xs font-semibold text-[#0c1206]"
+                >
+                  <Pencil className="h-3.5 w-3.5" />
+                  <span>Edit Details</span>
+                </button>
+              </div>
+            )}
           </div>
+        )}
+      </Modal>
+
+      {/* Edit Vehicle Documents Modal (Manager & Owner) */}
+      <Modal
+        open={Boolean(editRecordModal)}
+        onClose={() => setEditRecordModal(null)}
+        title={editRecordModal ? `Edit Documents — ${editRecordModal.vehicle}` : ''}
+        maxWidthClass="max-w-lg"
+      >
+        {editRecordModal && (
+          <form onSubmit={handleSaveEditedRecord} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Vehicle Number
+              </label>
+              <input
+                type="text"
+                required
+                value={editRecordModal.vehicle}
+                onChange={(e) =>
+                  setEditRecordModal({ ...editRecordModal, vehicle: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono uppercase text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <div className="space-y-2.5 max-h-[45vh] overflow-y-auto pr-1">
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Document Expiry Items
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    setEditRecordModal({
+                      ...editRecordModal,
+                      items: [
+                        ...editRecordModal.items,
+                        {
+                          id: `${Date.now()}`,
+                          docType: 'Fitness',
+                          validUpto: new Date().toISOString().slice(0, 10),
+                        },
+                      ],
+                    })
+                  }
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-lime-700 dark:text-lime-300 hover:underline"
+                >
+                  <Plus className="h-3.5 w-3.5" />
+                  <span>Add Document</span>
+                </button>
+              </div>
+
+              {editRecordModal.items.map((item, idx) => (
+                <div
+                  key={item.id || idx}
+                  className="grid grid-cols-[1fr_1fr_auto] gap-2 items-center rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-2.5"
+                >
+                  <input
+                    type="text"
+                    placeholder="Doc Type (e.g. Fitness)"
+                    value={item.docType}
+                    onChange={(e) => {
+                      const next = [...editRecordModal.items];
+                      next[idx] = { ...next[idx], docType: e.target.value };
+                      setEditRecordModal({ ...editRecordModal, items: next });
+                    }}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-semibold text-slate-900 dark:text-slate-100"
+                  />
+                  <input
+                    type="text"
+                    placeholder="YYYY-MM-DD or LTT"
+                    value={item.validUpto}
+                    onChange={(e) => {
+                      const next = [...editRecordModal.items];
+                      next[idx] = { ...next[idx], validUpto: e.target.value };
+                      setEditRecordModal({ ...editRecordModal, items: next });
+                    }}
+                    className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+                  />
+                  <button
+                    type="button"
+                    aria-label="Remove item"
+                    onClick={() => {
+                      const next = editRecordModal.items.filter((_, i) => i !== idx);
+                      setEditRecordModal({ ...editRecordModal, items: next });
+                    }}
+                    className="p-1.5 rounded-lg text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </div>
+              ))}
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditRecordModal(null)}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
         )}
       </Modal>
 
