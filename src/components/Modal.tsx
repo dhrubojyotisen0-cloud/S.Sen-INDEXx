@@ -94,10 +94,10 @@ export function ConfirmDialog({
         <button
           type="button"
           onClick={onConfirm}
-          className={`px-4 py-2 text-sm font-medium rounded-lg text-white transition-colors whitespace-nowrap shrink-0 ${
+          className={`px-4 py-2 text-sm font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 ${
             danger
-              ? 'bg-red-600 hover:bg-red-700'
-              : 'glass-btn-blue'
+              ? 'bg-red-600 text-white hover:bg-red-700'
+              : 'glass-btn-accent text-[#0c1206]'
           }`}
         >
           {confirmLabel}
@@ -122,7 +122,7 @@ export function NoticeDialog({ message, onClose }: NoticeDialogProps) {
         <button
           type="button"
           onClick={onClose}
-          className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 transition-colors"
+          className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] transition-colors"
         >
           OK
         </button>

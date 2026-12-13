@@ -12,18 +12,18 @@ interface RevenueViewProps {
 }
 
 const MONTH_PALETTE = [
-  '#3b82f6',
-  '#ef4444',
-  '#eab308',
+  '#a3e635',
   '#22c55e',
-  '#f97316',
-  '#06b6d4',
-  '#1d4ed8',
-  '#b91c1c',
+  '#eab308',
+  '#10b981',
+  '#84cc16',
+  '#f59e0b',
+  '#16a34a',
   '#ca8a04',
-  '#15803d',
-  '#0e7490',
-  '#8b5cf6',
+  '#65a30d',
+  '#14b8a6',
+  '#f97316',
+  '#4ade80',
 ];
 
 export function RevenueView({
@@ -106,7 +106,7 @@ export function RevenueView({
             id="rev-year"
             value={year}
             onChange={(e) => onChangeYear(Number(e.target.value))}
-            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none min-w-[120px]"
+            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none min-w-[120px]"
           >
             {[2025, 2026, 2027, 2028].map((y) => (
               <option key={y} value={y}>
@@ -255,8 +255,8 @@ export function RevenueView({
                                 ? 'bg-emerald-500 dark:bg-emerald-400'
                                 : 'bg-emerald-500/70 dark:bg-emerald-500/65 group-hover:bg-emerald-500'
                               : isSelected
-                              ? 'bg-blue-600 dark:bg-blue-400'
-                              : 'bg-blue-500/70 dark:bg-blue-500/60 group-hover:bg-blue-500'
+                              ? 'bg-lime-400 dark:bg-lime-300'
+                              : 'bg-lime-500/75 dark:bg-lime-400/65 group-hover:bg-lime-400'
                           }`}
                           style={val > 0 ? { height: `${heightPct}%` } : undefined}
                         />
@@ -282,7 +282,7 @@ export function RevenueView({
                 Target met
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-xs bg-blue-500" />
+                <span className="h-2 w-2 rounded-xs bg-lime-400" />
                 Below target
               </span>
             </div>

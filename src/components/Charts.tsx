@@ -133,7 +133,7 @@ export function DonutChart({ segments, totalLabel = 'Total', size = 176 }: Donut
             <button
               type="button"
               onClick={() => setSelectedLabel(null)}
-              className="text-[11px] font-medium text-blue-600 dark:text-blue-400 hover:underline shrink-0"
+              className="text-[11px] font-medium text-lime-700 dark:text-lime-300 hover:underline shrink-0"
             >
               Show all
             </button>
@@ -211,7 +211,7 @@ export function HorizontalBarChart({
                 className="h-full rounded-sm transition-all duration-200"
                 style={{
                   width: `${pct}%`,
-                  backgroundColor: item.color || '#3b82f6',
+                  backgroundColor: item.color || '#a3e635',
                 }}
               />
             </div>

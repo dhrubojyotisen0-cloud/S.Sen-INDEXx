@@ -37,7 +37,7 @@ export function SettingsModal({
           <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 px-3.5 py-2.5 flex items-center justify-between gap-3">
             <div className="min-w-0">
               <div className="flex items-center gap-1.5 text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                <User className="h-3.5 w-3.5 text-blue-500 shrink-0" />
+                <User className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400 shrink-0" />
                 <span className="truncate">{userName || 'Signed-in User'}</span>
               </div>
               {userEmail && (
@@ -69,7 +69,7 @@ export function SettingsModal({
           >
             <span className="flex items-center gap-2.5">
               {settings.theme === 'dark' ? (
-                <Moon className="h-4 w-4 text-blue-400" />
+                <Moon className="h-4 w-4 text-lime-400" />
               ) : (
                 <Sun className="h-4 w-4 text-amber-500" />
               )}
@@ -99,9 +99,9 @@ export function SettingsModal({
                   key={opt.value}
                   type="button"
                   onClick={() => onChangeFontSize(opt.value)}
-                  className={`py-2 px-3 rounded-lg text-sm font-medium border transition-colors ${
+                  className={`py-2 px-3 rounded-lg text-sm font-semibold border transition-colors ${
                     active
-                      ? 'border-blue-600 bg-blue-600 text-white'
+                      ? 'border-lime-400 bg-lime-400 text-[#0c1206]'
                       : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
@@ -135,7 +135,7 @@ export function SettingsModal({
                 onClose();
                 onOpenLogin();
               }}
-              className="flex w-full items-center gap-2.5 rounded-lg bg-blue-600 px-3.5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
+              className="flex w-full items-center gap-2.5 rounded-lg glass-btn-accent px-3.5 py-2.5 text-sm font-semibold text-[#0c1206] transition-colors"
             >
               <LogIn className="h-4 w-4" />
               <span>Admin Login</span>

@@ -93,7 +93,7 @@ export function DueListView({
           <button
             type="button"
             onClick={() => setNewOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-4 py-2 text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4" />
             <span>New Entry</span>
@@ -111,7 +111,7 @@ export function DueListView({
             <button
               type="button"
               onClick={() => setNewOpen(true)}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-4 py-2 text-sm font-medium text-white"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206]"
             >
               <Plus className="h-4 w-4" />
               <span>Add First Entry</span>
@@ -286,7 +286,7 @@ export function DueListView({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+              className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
             >
               Save
             </button>

@@ -390,8 +390,8 @@ export default function App() {
     return (
       <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
         <div className="glass-panel rounded-2xl px-6 py-5 flex items-center gap-3">
-          <Loader2 className="h-5 w-5 animate-spin text-blue-500" />
-          <span className="text-sm font-medium">Loading Vehicle Accounts…</span>
+          <Loader2 className="h-5 w-5 animate-spin text-lime-500" />
+          <span className="text-sm font-medium">Loading Aupna Auto…</span>
         </div>
       </div>
     );
@@ -401,12 +401,14 @@ export default function App() {
     return (
       <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
         <div className="glass-panel max-w-md w-full rounded-2xl p-6 sm:p-7 space-y-5 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-xl bg-emerald-500/15 text-emerald-600 dark:text-emerald-400 border border-emerald-500/25">
-            <Car className="h-6 w-6" />
-          </div>
+          <img
+            src="/logo.png"
+            alt="Aupna Auto"
+            className="mx-auto h-20 w-20 rounded-2xl object-contain drop-shadow-md"
+          />
           <div className="space-y-1.5">
             <h1 className="font-display text-xl font-bold text-slate-950 dark:text-white">
-              Vehicle Accounts
+              Aupna Auto
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-300">
               Shared real-time fleet ledger, maintenance log, and mParivahan expiry tracker.
@@ -426,7 +428,7 @@ export default function App() {
             type="button"
             disabled={authLoading}
             onClick={handleGoogleSignIn}
-            className="glass-btn-blue inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-white disabled:opacity-60"
+            className="glass-btn-accent inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-[#0c1206] disabled:opacity-60"
           >
             {authLoading ? (
               <>
@@ -477,9 +479,9 @@ export default function App() {
             key={item.id}
             type="button"
             onClick={() => navigate(item.id)}
-            className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-medium transition-colors whitespace-nowrap ${
+            className={`flex w-full items-center gap-3 rounded-lg px-3 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap ${
               active
-                ? 'glass-btn-blue text-white'
+                ? 'glass-btn-accent text-[#0c1206]'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
@@ -495,13 +497,25 @@ export default function App() {
     <div className="glass-canvas min-h-screen flex text-slate-900 dark:text-slate-100">
       {/* Desktop Sidebar */}
       <aside className="glass-panel hidden lg:flex lg:w-60 lg:flex-col lg:fixed lg:inset-y-0 border-y-0 border-l-0 rounded-none z-20">
-        <div className="h-14 flex items-center px-5 border-b border-slate-200/70 dark:border-slate-800/80">
+        <div className="h-14 flex items-center px-4 border-b border-slate-200/70 dark:border-slate-800/80">
           <button
             type="button"
             onClick={() => navigate('home')}
-            className="font-display text-base font-bold tracking-tight text-slate-900 dark:text-slate-100 whitespace-nowrap"
+            className="flex items-center gap-2.5 text-left min-w-0"
           >
-            Vehicle Accounts
+            <img
+              src="/logo.png"
+              alt="Aupna Auto"
+              className="h-8 w-8 rounded-lg object-contain shrink-0"
+            />
+            <div className="min-w-0 leading-tight">
+              <span className="block font-display text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
+                Aupna Auto
+              </span>
+              <span className="block text-[10px] font-semibold tracking-wide text-lime-700 dark:text-lime-300 truncate">
+                Fleet Manager
+              </span>
+            </div>
           </button>
         </div>
         {renderSidebarLinks()}
@@ -520,9 +534,21 @@ export default function App() {
         >
           <aside className="glass-panel w-64 h-full rounded-none border-y-0 border-l-0 flex flex-col">
             <div className="h-14 flex items-center justify-between px-4 border-b border-slate-200/70 dark:border-slate-800/80">
-              <span className="font-display text-base font-bold text-slate-900 dark:text-slate-100">
-                Vehicle Accounts
-              </span>
+              <div className="flex items-center gap-2.5 min-w-0">
+                <img
+                  src="/logo.png"
+                  alt="Aupna Auto"
+                  className="h-8 w-8 rounded-lg object-contain shrink-0"
+                />
+                <div className="min-w-0 leading-tight">
+                  <span className="block font-display text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
+                    Aupna Auto
+                  </span>
+                  <span className="block text-[10px] font-semibold text-lime-700 dark:text-lime-300 truncate">
+                    Fleet Manager
+                  </span>
+                </div>
+              </div>
               <button
                 type="button"
                 onClick={() => setMobileNavOpen(false)}
@@ -569,10 +595,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => (isAdmin ? setSettingsOpen(true) : setLoginOpen(true))}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-medium transition-all whitespace-nowrap shrink-0 ${
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
                 isAdmin
                   ? 'border border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                  : 'glass-btn-blue text-white'
+                  : 'glass-btn-accent text-[#0c1206]'
               }`}
             >
               {isAdmin ? (

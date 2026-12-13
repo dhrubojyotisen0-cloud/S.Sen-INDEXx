@@ -20,7 +20,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'compact' | 'full' }> = ({
         onClick={install}
         className={
           variant === 'full'
-            ? 'glass-btn-blue inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white whitespace-nowrap'
+            ? 'glass-btn-accent inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#0c1206] whitespace-nowrap'
             : 'inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-3 py-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors whitespace-nowrap shrink-0'
         }
       >
@@ -68,7 +68,7 @@ export const PWAInstallButton: React.FC<{ variant?: 'compact' | 'full' }> = ({
             <button
               type="button"
               onClick={() => setShowIOSGuide(false)}
-              className="w-full rounded-lg glass-btn-blue py-2 text-sm font-semibold text-white"
+              className="w-full rounded-lg glass-btn-accent py-2 text-sm font-semibold text-[#0c1206]"
             >
               Got it
             </button>

@@ -82,7 +82,7 @@ export function QuickEntryView({
             type="date"
             value={date}
             onChange={(e) => setDate(e.target.value)}
-            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+            className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none"
           />
         </div>
 
@@ -98,9 +98,9 @@ export function QuickEntryView({
                   key={v}
                   type="button"
                   onClick={() => setSelectedVeh(v)}
-                  className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-3 text-sm font-medium transition-colors min-h-[44px] ${
+                  className={`flex items-center justify-center gap-2 rounded-lg border px-3 py-3 text-sm font-semibold transition-colors min-h-[44px] ${
                     active
-                      ? 'border-blue-600 bg-blue-600 text-white'
+                      ? 'border-lime-400 bg-lime-400 text-[#0c1206]'
                       : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
@@ -124,9 +124,9 @@ export function QuickEntryView({
                   key={amt}
                   type="button"
                   onClick={() => setSelectedPreset(amt)}
-                  className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-3 text-sm font-mono font-medium tabular-nums transition-colors min-h-[44px] ${
+                  className={`flex items-center justify-center gap-1.5 rounded-lg border px-3 py-3 text-sm font-mono font-semibold tabular-nums transition-colors min-h-[44px] ${
                     active
-                      ? 'border-blue-600 bg-blue-600 text-white'
+                      ? 'border-lime-400 bg-lime-400 text-[#0c1206]'
                       : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
@@ -140,9 +140,9 @@ export function QuickEntryView({
             <button
               type="button"
               onClick={() => setSelectedPreset('other')}
-              className={`px-4 py-2.5 rounded-lg border text-sm font-medium transition-colors whitespace-nowrap shrink-0 min-h-[44px] ${
+              className={`px-4 py-2.5 rounded-lg border text-sm font-semibold transition-colors whitespace-nowrap shrink-0 min-h-[44px] ${
                 selectedPreset === 'other'
-                  ? 'border-blue-600 bg-blue-600 text-white'
+                  ? 'border-lime-400 bg-lime-400 text-[#0c1206]'
                   : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
               }`}
             >
@@ -158,14 +158,14 @@ export function QuickEntryView({
                 setSelectedPreset('other');
                 setCustomAmount(e.target.value);
               }}
-              className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none min-h-[44px]"
+              className="flex-1 rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-mono tabular-nums text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none min-h-[44px]"
             />
           </div>
         </div>
 
         <button
           type="submit"
-          className="glass-btn-blue w-full rounded-xl py-3 px-4 text-sm font-semibold text-white min-h-[46px]"
+          className="glass-btn-accent w-full rounded-xl py-3 px-4 text-sm font-semibold text-[#0c1206] min-h-[46px]"
         >
           Submit Entry
         </button>

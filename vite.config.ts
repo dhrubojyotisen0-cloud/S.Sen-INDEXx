@@ -17,7 +17,7 @@ export default defineConfig(() => {
         manifestFilename: 'manifest.json',
         injectRegister: false,
         includeAssets: [
-          'icon.svg',
+          'logo.png',
           'apple-touch-icon.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
@@ -25,12 +25,12 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'Vehicle Accounts',
-          short_name: 'Vehicles',
+          name: 'Aupna Auto',
+          short_name: 'Aupna Auto',
           description:
             'Fleet income tracking, revenue analytics, engine oil maintenance logs, and mParivahan document tracker.',
-          theme_color: '#0f172a',
-          background_color: '#0f172a',
+          theme_color: '#0b0e08',
+          background_color: '#0b0e08',
           display: 'standalone',
           orientation: 'portrait-primary',
           start_url: '/',

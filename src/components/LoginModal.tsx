@@ -38,7 +38,7 @@ export function LoginModal({ open, onClose, onSuccess }: LoginModalProps) {
     <Modal open={open} onClose={onClose} title="Admin Sign-In" maxWidthClass="max-w-sm">
       <div className="space-y-4">
         <div className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-          <ShieldCheck className="h-4 w-4 text-blue-500 shrink-0 mt-0.5" />
+          <ShieldCheck className="h-4 w-4 text-lime-600 dark:text-lime-400 shrink-0 mt-0.5" />
           <span>
             Sign in with the verified owner Google account to edit locked entries, approve driver dues, delete mParivahan records, and manage fleet settings.
           </span>
@@ -65,7 +65,7 @@ export function LoginModal({ open, onClose, onSuccess }: LoginModalProps) {
             type="button"
             disabled={loading}
             onClick={handleGoogleAdminLogin}
-            className="glass-btn-blue px-4 py-2 text-sm font-semibold rounded-lg text-white disabled:opacity-60 transition-colors"
+            className="glass-btn-accent px-4 py-2 text-sm font-semibold rounded-lg text-[#0c1206] disabled:opacity-60 transition-colors"
           >
             {loading ? 'Signing in…' : 'Switch to Owner Google'}
           </button>

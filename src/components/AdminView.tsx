@@ -494,7 +494,7 @@ export function AdminView({
           </div>
           <button
             type="submit"
-            className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700 whitespace-nowrap shrink-0"
+            className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] whitespace-nowrap shrink-0"
           >
             Save Target
           </button>
@@ -518,7 +518,7 @@ export function AdminView({
               setNewVehIncDate(todayStr);
               setNewVehOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-3.5 py-2 text-xs font-semibold text-[#0c1206] whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
             <span>New Vehicle</span>
@@ -579,7 +579,7 @@ export function AdminView({
                             amount: String(v.e),
                           })
                         }
-                        className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                        className="inline-flex items-center gap-1 text-lime-700 dark:text-lime-300 hover:underline font-medium"
                       >
                         <ArrowLeftRight className="h-3 w-3" />
                         <span>Edit / Exchange</span>
@@ -753,7 +753,7 @@ export function AdminView({
                   </button>
                   <button
                     type="submit"
-                    className="px-4 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                    className="px-4 py-1.5 text-xs font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
                   >
                     Save Entry
                   </button>
@@ -845,7 +845,7 @@ export function AdminView({
                               setIncVeh(row.vehicle);
                               setIncAmt(String(row.amount));
                             }}
-                            className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                            className="text-lime-700 dark:text-lime-300 hover:underline font-medium"
                           >
                             Edit
                           </button>
@@ -911,7 +911,7 @@ export function AdminView({
                     },
                   })
                 }
-                className="inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-3 py-1.5 text-xs font-medium text-white"
+                className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-3 py-1.5 text-xs font-semibold text-[#0c1206]"
               >
                 <Plus className="h-3.5 w-3.5" />
                 <span>Add Maintenance</span>
@@ -965,7 +965,7 @@ export function AdminView({
                                 entry: { ...row },
                               })
                             }
-                            className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                            className="inline-flex items-center gap-1 text-lime-700 dark:text-lime-300 hover:underline font-medium"
                           >
                             <Pencil className="h-3 w-3" />
                             <span>Edit</span>
@@ -1066,7 +1066,7 @@ export function AdminView({
                         ok: true,
                       })
                     }
-                    className="inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-3 py-1.5 text-xs font-medium text-white"
+                    className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-3 py-1.5 text-xs font-semibold text-[#0c1206]"
                   >
                     <Plus className="h-3.5 w-3.5" />
                     <span>Add Due / Recovery</span>
@@ -1169,7 +1169,7 @@ export function AdminView({
                                 ok: Boolean(row.ok),
                               })
                             }
-                            className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                            className="text-lime-700 dark:text-lime-300 hover:underline font-medium"
                           >
                             Edit
                           </button>
@@ -1255,7 +1255,7 @@ export function AdminView({
               <button
                 type="button"
                 onClick={() => setQfModal({ kind: 'addName', value: '' })}
-                className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                className="text-xs font-medium text-lime-700 dark:text-lime-300 hover:underline"
               >
                 + Add name
               </button>
@@ -1273,7 +1273,7 @@ export function AdminView({
                       onClick={() =>
                         setQfModal({ kind: 'editName', index: idx, value: name })
                       }
-                      className="text-blue-600 dark:text-blue-400 hover:underline"
+                      className="text-lime-700 dark:text-lime-300 hover:underline"
                     >
                       Edit
                     </button>
@@ -1305,7 +1305,7 @@ export function AdminView({
               <button
                 type="button"
                 onClick={() => setQfModal({ kind: 'addAmt', value: '' })}
-                className="text-xs font-medium text-blue-600 dark:text-blue-400 hover:underline"
+                className="text-xs font-medium text-lime-700 dark:text-lime-300 hover:underline"
               >
                 + Add amount
               </button>
@@ -1325,7 +1325,7 @@ export function AdminView({
                       onClick={() =>
                         setQfModal({ kind: 'editAmt', index: idx, value: String(amt) })
                       }
-                      className="text-blue-600 dark:text-blue-400 hover:underline"
+                      className="text-lime-700 dark:text-lime-300 hover:underline"
                     >
                       Edit
                     </button>
@@ -1426,7 +1426,7 @@ export function AdminView({
               type="checkbox"
               checked={autoSetupAll}
               onChange={(e) => setAutoSetupAll(e.target.checked)}
-              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-lime-500 text-lime-600"
             />
             <span className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
               Automatically setup across <strong>Income, Revenue, Quick Entry, Maintenance &amp; Due List</strong>
@@ -1499,7 +1499,7 @@ export function AdminView({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+              className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
             >
               Add &amp; Setup Vehicle
             </button>
@@ -1567,7 +1567,7 @@ export function AdminView({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
               >
                 Save Changes
               </button>
@@ -1809,7 +1809,7 @@ export function AdminView({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
               >
                 Save
               </button>
@@ -1923,7 +1923,7 @@ export function AdminView({
                 type="checkbox"
                 checked={dueModal.ok}
                 onChange={(e) => setDueModal({ ...dueModal, ok: e.target.checked })}
-                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+                className="h-4 w-4 rounded border-slate-300 accent-lime-500 text-lime-600"
               />
               <span>Approved (included in total balance)</span>
             </label>
@@ -1938,7 +1938,7 @@ export function AdminView({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
               >
                 Save
               </button>
@@ -1978,7 +1978,7 @@ export function AdminView({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+              className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
             >
               Save
             </button>
@@ -2019,7 +2019,7 @@ export function AdminView({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
               >
                 Save
               </button>
@@ -2073,7 +2073,7 @@ export function AdminView({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
               >
                 Save
               </button>

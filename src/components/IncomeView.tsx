@@ -21,7 +21,7 @@ interface IncomeViewProps {
   onNotice: (msg: string) => void;
 }
 
-const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444'];
+const CHART_COLORS = ['#a3e635', '#22c55e', '#eab308', '#14b8a6', '#f97316'];
 
 export function IncomeView({
   state,
@@ -207,7 +207,7 @@ export function IncomeView({
               onChange={(e) =>
                 onChangeYm(`${y}-${String(e.target.value).padStart(2, '0')}`)
               }
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none min-w-[140px]"
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none min-w-[140px]"
             >
               {MONTHS.map((label, idx) => (
                 <option key={label} value={idx + 1}>
@@ -229,7 +229,7 @@ export function IncomeView({
               onChange={(e) =>
                 onChangeYm(`${e.target.value}-${String(m).padStart(2, '0')}`)
               }
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none min-w-[100px]"
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none min-w-[100px]"
             >
               {[2025, 2026, 2027, 2028].map((yr) => (
                 <option key={yr} value={yr}>
@@ -256,7 +256,7 @@ export function IncomeView({
               setNeVeh(activeVehicles[0]?.n || '');
               setNewEntryOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-4 py-2 text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4" />
             <span>New Entry</span>
@@ -405,7 +405,7 @@ export function IncomeView({
                               });
                             }}
                             className={`py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap border-l border-slate-100 dark:border-slate-800 ${cellTone} ${
-                              isAdmin ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-blue-500' : ''
+                              isAdmin ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-lime-500' : ''
                             }`}
                           >
                             {x > 0 ? x : ''}
@@ -439,7 +439,7 @@ export function IncomeView({
                     </td>
                   ))}
                 </tr>
-                <tr className="border-t border-slate-200 dark:border-slate-700 bg-blue-600/10 dark:bg-blue-500/15 font-semibold">
+                <tr className="border-t border-slate-200 dark:border-slate-700 bg-lime-500/12 dark:bg-lime-400/15 font-semibold">
                   <td className="py-2.5 px-3 text-left text-slate-900 dark:text-slate-100">
                     Grand Total
                   </td>
@@ -608,7 +608,7 @@ export function IncomeView({
               value={neAmt}
               onChange={(e) => setNeAmt(e.target.value)}
               placeholder="e.g. 400"
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none"
             />
           </div>
 
@@ -622,7 +622,7 @@ export function IncomeView({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+              className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
             >
               Submit
             </button>
@@ -652,7 +652,7 @@ export function IncomeView({
                 autoFocus
                 value={editCell.value}
                 onChange={(e) => setEditCell({ ...editCell, value: e.target.value })}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none"
               />
             </div>
             <div className="flex items-center justify-between gap-2 pt-2">
@@ -676,7 +676,7 @@ export function IncomeView({
                 </button>
                 <button
                   type="submit"
-                  className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                  className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
                 >
                   Save
                 </button>
@@ -710,7 +710,7 @@ export function IncomeView({
                     })
                   }
                   placeholder="Empty"
-                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none"
                 />
               </div>
             ))}
@@ -724,7 +724,7 @@ export function IncomeView({
               </button>
               <button
                 type="submit"
-                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
               >
                 Save All
               </button>

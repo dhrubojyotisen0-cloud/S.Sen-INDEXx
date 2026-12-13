@@ -227,7 +227,7 @@ export function MaintenanceView({
         <button
           type="button"
           onClick={openNewForm}
-          className="inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-4 py-2 text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0"
+          className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
         >
           <Plus className="h-4 w-4" />
           <span>New Entry</span>
@@ -244,7 +244,7 @@ export function MaintenanceView({
             <button
               type="button"
               onClick={openNewForm}
-              className="mt-4 inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-4 py-2 text-sm font-medium text-white"
+              className="mt-4 inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206]"
             >
               <Plus className="h-4 w-4" />
               <span>Log Service Entry</span>
@@ -341,7 +341,7 @@ export function MaintenanceView({
                           <button
                             type="button"
                             onClick={() => setPhotoPreview(row.ph)}
-                            className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                            className="inline-flex items-center gap-1 text-lime-700 dark:text-lime-300 hover:underline font-medium"
                           >
                             <Eye className="h-3.5 w-3.5" />
                             <span>View</span>
@@ -353,7 +353,7 @@ export function MaintenanceView({
                               setAttachRowIdx(idx);
                               quickAttachInputRef.current?.click();
                             }}
-                            className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                            className="inline-flex items-center gap-1 text-lime-700 dark:text-lime-300 hover:underline font-medium"
                           >
                             <ImagePlus className="h-3.5 w-3.5" />
                             <span>Attach</span>
@@ -367,7 +367,7 @@ export function MaintenanceView({
                           <button
                             type="button"
                             onClick={() => openEditForm(idx)}
-                            className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                            className="text-lime-700 dark:text-lime-300 hover:underline font-medium"
                           >
                             Edit
                           </button>
@@ -565,7 +565,7 @@ export function MaintenanceView({
               <button
                 type="button"
                 onClick={() => galleryInputRef.current?.click()}
-                className="w-full flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-3.5 text-sm font-medium text-blue-600 dark:text-blue-400 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors"
+                className="w-full flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-3.5 text-sm font-medium text-lime-700 dark:text-lime-300 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors"
               >
                 <ImagePlus className="h-4 w-4 shrink-0" />
                 <span>Open Gallery &amp; Attach Photo</span>
@@ -583,7 +583,7 @@ export function MaintenanceView({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+              className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
             >
               Save
             </button>

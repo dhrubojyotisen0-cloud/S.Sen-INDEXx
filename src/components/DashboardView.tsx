@@ -70,7 +70,7 @@ export function DashboardView({
       stat: `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: Rs ${formatCurrency(currentMonthTotal)}`,
       icon: Wallet,
       iconBoxClass:
-        'bg-blue-500/12 text-blue-700 dark:bg-blue-400/15 dark:text-blue-300 border border-blue-500/20',
+        'bg-lime-500/15 text-lime-700 dark:bg-lime-400/15 dark:text-lime-300 border border-lime-500/25',
     },
     {
       id: 'rev',
@@ -119,7 +119,7 @@ export function DashboardView({
           : undefined,
       icon: Car,
       iconBoxClass:
-        'bg-sky-500/12 text-sky-700 dark:bg-sky-400/15 dark:text-sky-300 border border-sky-500/20',
+        'bg-teal-500/15 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300 border border-teal-500/25',
     },
   ];
 
@@ -133,9 +133,9 @@ export function DashboardView({
               <Zap className="h-6 w-6 text-emerald-400 fill-emerald-400/25" />
             </div>
             <div className="min-w-0">
-              <p className="text-xs text-blue-100/80 font-medium">Fleet Overview</p>
+              <p className="text-xs text-lime-200/80 font-medium">Fleet Overview</p>
               <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-white">
-                Vehicle Accounts
+                Aupna Auto
               </h2>
             </div>
           </div>
@@ -143,17 +143,17 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onNavigate('quick')}
-            className="glass-subtile group inline-flex items-center gap-3 rounded-xl px-5 sm:px-6 py-3 sm:py-3.5 text-base font-semibold text-white hover:bg-white/20 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            className="glass-btn-accent group inline-flex items-center gap-3 rounded-xl px-5 sm:px-6 py-3 sm:py-3.5 text-base font-semibold text-[#0c1206] transition-all cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Zap className="h-5 w-5 text-white shrink-0" />
+            <Zap className="h-5 w-5 text-[#0c1206] shrink-0" />
             <span>Quick Entry</span>
-            <ArrowRight className="h-5 w-5 text-white/85 group-hover:translate-x-0.5 transition-transform shrink-0" />
+            <ArrowRight className="h-5 w-5 text-[#0c1206]/80 group-hover:translate-x-0.5 transition-transform shrink-0" />
           </button>
         </div>
 
         <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
           <div className="glass-subtile rounded-xl px-4 py-3">
-            <span className="block text-[11px] font-medium text-blue-100/75">
+            <span className="block text-[11px] font-medium text-lime-100/75">
               Current Month ({MONTHS[cm - 1]?.slice(0, 3)} {cy})
             </span>
             <span className="mt-1 block font-mono text-base font-semibold tabular-nums text-white">
@@ -161,7 +161,7 @@ export function DashboardView({
             </span>
           </div>
           <div className="glass-subtile rounded-xl px-4 py-3">
-            <span className="block text-[11px] font-medium text-blue-100/75">
+            <span className="block text-[11px] font-medium text-lime-100/75">
               Monthly Target &amp; Active Fleet
             </span>
             <span className="mt-1 block font-mono text-base font-semibold tabular-nums text-white">

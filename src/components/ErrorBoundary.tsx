@@ -57,7 +57,7 @@ export class ErrorBoundary extends React.Component<
                   {isQuota ? 'Database Daily Limit Reached' : 'Sync Interrupted'}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  Vehicle Accounts
+                  Aupna Auto
                 </p>
               </div>
             </div>
@@ -77,7 +77,7 @@ export class ErrorBoundary extends React.Component<
             <button
               type="button"
               onClick={() => window.location.reload()}
-              className="glass-btn-blue inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-white"
+              className="glass-btn-accent inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#0c1206]"
             >
               <RotateCw className="h-4 w-4" />
               <span>Reload App</span>
