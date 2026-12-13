@@ -38,6 +38,7 @@ interface VehicleDocumentsPanelProps {
     actionKind?: 'scan' | 'edit'
   ) => void;
   onDeleteDocRecord: (vehicle: string) => void;
+  onInspectVehicle?: (vehicleLabel: string, docCount: number) => void;
   onConfirm: (msg: string, action: () => void) => void;
   onNotice?: (msg: string) => void;
 }
@@ -59,6 +60,7 @@ export function VehicleDocumentsPanel({
   canEdit,
   onSaveDocRecord,
   onDeleteDocRecord,
+  onInspectVehicle,
   onConfirm,
   onNotice,
 }: VehicleDocumentsPanelProps) {
@@ -413,7 +415,10 @@ export function VehicleDocumentsPanel({
                   return (
                     <tr
                       key={row.key}
-                      onClick={() => setSelectedRowKey(row.key)}
+                      onClick={() => {
+                        setSelectedRowKey(row.key);
+                        onInspectVehicle?.(row.displayVehicle, row.allEvaluated.length);
+                      }}
                       className={`cursor-pointer hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors ${
                         isExpired ? 'border-b-2 border-b-rose-500/80' : ''
                       }`}

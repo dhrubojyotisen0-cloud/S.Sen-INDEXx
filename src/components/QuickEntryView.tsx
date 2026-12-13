@@ -1,7 +1,7 @@
-import React, { useState } from 'react';
+import React, { useMemo, useState } from 'react';
 import { CheckCircle2, Lock } from 'lucide-react';
 import type { AppState } from '../types/fleet';
-import { formatCurrency } from '../data/seed';
+import { formatCurrency, ikey } from '../data/seed';
 
 interface QuickEntryViewProps {
   state: AppState;
@@ -29,6 +29,32 @@ export function QuickEntryView({
   const [selectedVeh, setSelectedVeh] = useState<string>('');
   const [selectedPreset, setSelectedPreset] = useState<number | 'other' | null>(null);
   const [customAmount, setCustomAmount] = useState('');
+  const [lastSavedText, setLastSavedText] = useState<string | null>(null);
+
+  const selectedDateEntries = useMemo(() => {
+    if (!date || date.length < 10) return [];
+    const targetYm = date.slice(0, 7);
+    const dayNum = Number(date.slice(8, 10));
+    const monthEntries = state.inc[targetYm] || {};
+    const rows: Array<{ vehicle: string; amount: number }> = [];
+
+    const seen = new Set<string>();
+    qf.v.forEach((v) => {
+      const val = monthEntries[ikey(dayNum, v)];
+      if (val != null) {
+        rows.push({ vehicle: v, amount: val });
+        seen.add(v);
+      }
+    });
+    Object.entries(monthEntries).forEach(([k, val]) => {
+      const [dPart, vPart] = k.split('|');
+      if (Number(dPart) === dayNum && vPart && !seen.has(vPart) && val != null) {
+        rows.push({ vehicle: vPart, amount: val });
+        seen.add(vPart);
+      }
+    });
+    return rows;
+  }, [date, state.inc, qf.v]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -56,7 +82,12 @@ export function QuickEntryView({
     }
 
     const ok = onSubmitEntry(date, selectedVeh, amount);
-    if (!ok && !isAdmin) {
+    if (ok) {
+      setLastSavedText(`Saved: ${selectedVeh} · Rs ${formatCurrency(amount)} (${date})`);
+      setSelectedVeh('');
+      setSelectedPreset(null);
+      setCustomAmount('');
+    } else if (!isAdmin) {
       onNotice('An entry already exists for this vehicle on this date. Only an Owner can change it.');
     }
   };
@@ -68,7 +99,7 @@ export function QuickEntryView({
           Quick Entry
         </h2>
         <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Entry is logged to the selected date. After submitting, only an Owner can edit or overwrite an existing cell.
+          Submit entries serially on this page. After submitting, only an Owner can edit or overwrite an existing cell.
         </p>
       </div>
 
@@ -78,6 +109,13 @@ export function QuickEntryView({
           <div className="text-xs text-slate-700 dark:text-slate-200 leading-relaxed">
             <span className="font-semibold">View-Only Access:</span> Your account currently has General (View Only) access. Ask an Owner to switch your role to <span className="font-semibold">Manager</span> or <span className="font-semibold">Owner</span> in the Users panel to submit Quick Entries.
           </div>
+        </div>
+      )}
+
+      {lastSavedText && (
+        <div className="glass-panel rounded-2xl border-emerald-500/40 bg-emerald-500/12 px-4 py-3 flex items-center gap-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
+          <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
+          <span>{lastSavedText} — Ready for next entry</span>
         </div>
       )}
 
@@ -96,7 +134,10 @@ export function QuickEntryView({
             id="quick-date"
             type="date"
             value={date}
-            onChange={(e) => setDate(e.target.value)}
+            onChange={(e) => {
+              setDate(e.target.value);
+              setLastSavedText(null);
+            }}
             className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none"
           />
         </div>
@@ -185,6 +226,42 @@ export function QuickEntryView({
           Submit Entry
         </button>
       </form>
+
+      {/* Serial Summary of Saved Entries on Selected Date */}
+      <div className="glass-panel rounded-2xl p-4 sm:p-5 space-y-3">
+        <div className="flex items-center justify-between gap-2">
+          <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
+            Entries on {date}
+          </h3>
+          <span className="font-mono text-xs font-semibold text-lime-700 dark:text-lime-300">
+            {selectedDateEntries.length} saved · Rs{' '}
+            {formatCurrency(selectedDateEntries.reduce((s, r) => s + r.amount, 0))}
+          </span>
+        </div>
+
+        {selectedDateEntries.length === 0 ? (
+          <p className="text-xs text-slate-500 dark:text-slate-400">
+            No entries recorded yet for {date}.
+          </p>
+        ) : (
+          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+            {selectedDateEntries.map((row) => (
+              <div
+                key={row.vehicle}
+                className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-950/60 px-3 py-2 flex items-center justify-between gap-2"
+              >
+                <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                  {row.vehicle}
+                </span>
+                <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
+                  Rs {formatCurrency(row.amount)}
+                </span>
+              </div>
+            ))}
+          </div>
+        )}
+      </div>
     </div>
   );
 }
+

@@ -477,11 +477,10 @@ export default function App() {
       logActivity(
         `Quick Entry: ${vehicle} · Rs ${amount}`,
         'entry',
-        `Entry date: ${dateStr}`
+        `Entry date: ${dateStr} · Submitted via Quick Entry`
       );
     });
     setYm(targetYm);
-    setPage('inc');
     return true;
   };
 
@@ -508,13 +507,15 @@ export default function App() {
     day: number,
     updates: Record<string, number | null>
   ) => {
-    const vehicleNames = Object.keys(updates).join(', ');
+    const changeSummary = Object.entries(updates)
+      .map(([v, amt]) => `${v}: ${amt === null ? 'Cleared' : `Rs ${amt}`}`)
+      .join(', ');
     runCloudWrite(async () => {
       await saveDayIncomeEntriesCloud(targetYm, day, updates);
       logActivity(
         `Updated day Income (${targetYm}-${String(day).padStart(2, '0')})`,
         'entry',
-        vehicleNames ? `Vehicles: ${vehicleNames}` : undefined
+        changeSummary || undefined
       );
     });
   };
@@ -919,7 +920,10 @@ export default function App() {
                   state={state}
                   ym={ym}
                   isAdmin={isAdmin}
-                  onChangeYm={setYm}
+                  onChangeYm={(nextYm) => {
+                    setYm(nextYm);
+                    logActivity(`Viewed Income (${nextYm})`, 'visit');
+                  }}
                   onSetEntry={handleSetIncomeEntry}
                   onSetDayEntries={handleSetDayEntries}
                   onNotice={setNoticeMsg}
@@ -930,10 +934,14 @@ export default function App() {
                 <RevenueView
                   state={state}
                   year={fiscalYear}
-                  onChangeYear={setFiscalYear}
+                  onChangeYear={(nextYear) => {
+                    setFiscalYear(nextYear);
+                    logActivity(`Viewed Revenue (${nextYear})`, 'visit');
+                  }}
                   onOpenMonth={(targetYm) => {
                     setYm(targetYm);
                     setPage('inc');
+                    logActivity(`Opened Income (${targetYm}) from Revenue`, 'visit');
                   }}
                 />
               )}
@@ -955,29 +963,49 @@ export default function App() {
                   state={state}
                   activeDriver={activeDriver}
                   isAdmin={isAdmin}
-                  onSelectDriver={setActiveDriver}
+                  onSelectDriver={(driver) => {
+                    setActiveDriver(driver);
+                    logActivity(`Viewed Due List: ${driver}`, 'visit');
+                  }}
                   onAddEntry={handleAddDueEntry}
                   onUpdateEntry={(id, driver, entry) =>
-                    runCloudWrite(() => updateDueEntryCloud(id, driver, entry))
+                    runCloudWrite(async () => {
+                      await updateDueEntryCloud(id, driver, entry);
+                      logActivity(
+                        `Updated Due entry: ${driver}`,
+                        'entry',
+                        `Date: ${entry.d} · Due Rs ${entry.du}, Rec Rs ${entry.re}`
+                      );
+                    })
                   }
                   onApproveEntry={handleApproveDueEntry}
                   onApproveAllForDriver={(driver) =>
-                    runCloudWrite(() => approveAllDueForDriverCloud(state.dr[driver] || []))
+                    runCloudWrite(async () => {
+                      await approveAllDueForDriverCloud(state.dr[driver] || []);
+                      logActivity(`Approved all Due entries: ${driver}`, 'entry');
+                    })
                   }
                   onDeleteEntry={handleDeleteDueEntry}
                   onRegisterPerson={(input: DuePersonRegistrationInput) =>
-                    runCloudWrite(() =>
-                      registerDuePersonCloud({
+                    runCloudWrite(async () => {
+                      await registerDuePersonCloud({
                         ...input,
                         currentState: state,
-                      })
-                    )
+                      });
+                      logActivity(`Registered Due person: ${input.name}`, 'entry');
+                    })
                   }
                   onRenamePerson={(oldName, newName) =>
-                    runCloudWrite(() => renameDriverCloud(oldName, newName, state))
+                    runCloudWrite(async () => {
+                      await renameDriverCloud(oldName, newName, state);
+                      logActivity(`Renamed Due person: ${oldName} → ${newName}`, 'entry');
+                    })
                   }
                   onDeletePerson={(name) =>
-                    runCloudWrite(() => deleteDriverCloud(name, state))
+                    runCloudWrite(async () => {
+                      await deleteDriverCloud(name, state);
+                      logActivity(`Deleted Due person: ${name}`, 'entry');
+                    })
                   }
                   onConfirm={(message, action) => setConfirmState({ message, action })}
                   onNotice={setNoticeMsg}
@@ -990,6 +1018,13 @@ export default function App() {
                   canEdit={canEditDocs}
                   onSaveDocRecord={handleSaveDocRecord}
                   onDeleteDocRecord={handleDeleteDocRecord}
+                  onInspectVehicle={(vehicleLabel, docCount) =>
+                    logActivity(
+                      `Viewed mParivahan: ${vehicleLabel}`,
+                      'visit',
+                      `Checked ${docCount} document(s)`
+                    )
+                  }
                   onConfirm={(message, action) => setConfirmState({ message, action })}
                   onNotice={setNoticeMsg}
                 />

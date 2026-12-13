@@ -186,7 +186,7 @@ export function UsersView({
 
     setActivitiesLoading(true);
     setActivitiesError(null);
-    setActivityFilter(historyMember.role === 'manager' ? 'changes' : 'all');
+    setActivityFilter('all');
 
     const unsub = subscribeMemberActivitiesCloud(
       historyMember.uid,
@@ -645,7 +645,7 @@ export function UsersView({
             ? `Activity History — ${historyMember.displayName}`
             : ''
         }
-        maxWidthClass="max-w-2xl"
+        maxWidthClass="max-w-4xl"
       >
         {historyMember && (
           <div className="space-y-4">
@@ -720,46 +720,117 @@ export function UsersView({
                 )}
               </div>
             ) : (
-              <div className="max-h-[54vh] overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-800/80 rounded-xl border border-slate-200/80 dark:border-slate-800/80">
-                {filteredActivities.map((act) => {
-                  const meta = getActivityMeta(act.category);
-                  const Icon = meta.icon;
-                  const tsInfo = formatLastActive(act.createdAt);
+              <div className="max-h-[58vh] overflow-auto rounded-xl border border-slate-200/80 dark:border-slate-800/80">
+                <table className="w-full min-w-[640px] border-collapse text-left text-xs">
+                  <thead className="sticky top-0 z-10 bg-slate-100/95 dark:bg-slate-800/95 backdrop-blur-sm border-b border-slate-200/80 dark:border-slate-700/80 text-slate-700 dark:text-slate-200">
+                    <tr>
+                      <th className="py-2.5 px-3.5 font-semibold whitespace-nowrap">
+                        Date &amp; Timestamp
+                      </th>
+                      <th className="py-2.5 px-3.5 font-semibold">
+                        Entry / Edit / Update
+                      </th>
+                      <th className="py-2.5 px-3.5 font-semibold">
+                        Viewed / Session
+                      </th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-200/70 dark:divide-slate-800/80">
+                    {filteredActivities.map((act, index) => {
+                      const meta = getActivityMeta(act.category);
+                      const Icon = meta.icon;
+                      const tsInfo = formatLastActive(act.createdAt);
+                      const isChange =
+                        act.category === 'entry' ||
+                        act.category === 'doc' ||
+                        act.category === 'admin';
 
-                  return (
-                    <div
-                      key={act.id}
-                      className="px-3.5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
-                    >
-                      <div className="flex items-start gap-3 min-w-0">
-                        <span
-                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold shrink-0 mt-0.5 ${meta.pillClass}`}
+                      return (
+                        <tr
+                          key={act.id}
+                          className="align-top hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
                         >
-                          <Icon className="h-3 w-3" />
-                          <span>{meta.label}</span>
-                        </span>
-                        <div className="min-w-0">
-                          <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 break-words">
-                            {act.action}
-                          </div>
-                          {act.detail && (
-                            <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 break-words">
-                              {act.detail}
+                          {/* Column 1: Date & Timestamp */}
+                          <td className="py-3 px-3.5 whitespace-nowrap font-mono tabular-nums">
+                            <div className="flex items-center gap-1.5 text-slate-900 dark:text-slate-100 font-semibold">
+                              <span className="text-[10px] text-slate-400">#{index + 1}</span>
+                              <CalendarClock className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400 shrink-0" />
+                              <span>{tsInfo.exact}</span>
                             </div>
-                          )}
-                        </div>
-                      </div>
+                            <div className="mt-0.5 text-[11px] text-slate-500 dark:text-slate-400 pl-5">
+                              {tsInfo.relative}
+                            </div>
+                          </td>
 
-                      <div className="flex sm:flex-col sm:items-end items-center justify-between gap-1 shrink-0 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 pl-8 sm:pl-0">
-                        <span className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 font-semibold">
-                          <CalendarClock className="h-3 w-3 text-lime-600 dark:text-lime-400" />
-                          {tsInfo.exact}
-                        </span>
-                        <span>{tsInfo.relative}</span>
-                      </div>
-                    </div>
-                  );
-                })}
+                          {/* Column 2: Entry / Edit / Update */}
+                          <td className="py-3 px-3.5">
+                            {isChange ? (
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${meta.pillClass}`}
+                                  >
+                                    <Icon className="h-3 w-3" />
+                                    <span>{meta.label}</span>
+                                  </span>
+                                  <span className="font-semibold text-slate-950 dark:text-white break-words">
+                                    {act.action}
+                                  </span>
+                                </div>
+                                {act.detail && (
+                                  <div className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed break-words">
+                                    {act.detail}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="text-[11px] text-slate-400 dark:text-slate-500">
+                                — No entry / edit
+                              </span>
+                            )}
+                          </td>
+
+                          {/* Column 3: Viewed / Session */}
+                          <td className="py-3 px-3.5">
+                            {!isChange ? (
+                              <div className="space-y-1">
+                                <div className="flex flex-wrap items-center gap-1.5">
+                                  <span
+                                    className={`inline-flex items-center gap-1 rounded-md px-2 py-0.5 text-[11px] font-semibold ${meta.pillClass}`}
+                                  >
+                                    <Icon className="h-3 w-3" />
+                                    <span>{meta.label}</span>
+                                  </span>
+                                  <span className="font-medium text-slate-900 dark:text-slate-100 break-words">
+                                    {act.action}
+                                  </span>
+                                </div>
+                                {act.detail && (
+                                  <div className="text-[11px] text-slate-500 dark:text-slate-400 break-words">
+                                    {act.detail}
+                                  </div>
+                                )}
+                              </div>
+                            ) : (
+                              <span className="inline-flex items-center gap-1 rounded-md border border-slate-200 dark:border-slate-700/80 bg-slate-100/70 dark:bg-slate-800/60 px-2 py-0.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
+                                <Eye className="h-3 w-3 text-slate-400" />
+                                <span>
+                                  {act.category === 'doc'
+                                    ? 'mParivahan'
+                                    : act.category === 'admin'
+                                    ? 'Users / Admin'
+                                    : act.action.startsWith('Quick Entry')
+                                    ? 'Quick Entry'
+                                    : 'Fleet Ledger'}
+                                </span>
+                              </span>
+                            )}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
               </div>
             )}
           </div>
