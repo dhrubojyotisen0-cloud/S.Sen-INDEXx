@@ -1,0 +1,271 @@
+import { useState } from 'react';
+import { TrendingUp, TrendingDown } from 'lucide-react';
+import type { AppState } from '../types/fleet';
+import { MONTHS, formatCurrency } from '../data/seed';
+import { DonutChart } from './Charts';
+
+interface RevenueViewProps {
+  state: AppState;
+  year: number;
+  onChangeYear: (year: number) => void;
+  onOpenMonth: (ym: string) => void;
+}
+
+const MONTH_PALETTE = [
+  '#3b82f6',
+  '#ef4444',
+  '#eab308',
+  '#22c55e',
+  '#f97316',
+  '#06b6d4',
+  '#1d4ed8',
+  '#b91c1c',
+  '#ca8a04',
+  '#15803d',
+  '#0e7490',
+  '#8b5cf6',
+];
+
+export function RevenueView({
+  state,
+  year,
+  onChangeYear,
+  onOpenMonth,
+}: RevenueViewProps) {
+  const [selectedMonthIdx, setSelectedMonthIdx] = useState<number | null>(null);
+
+  const monthlyTotals = Array.from({ length: 12 }, (_, idx) => {
+    const key = `${year}-${String(idx + 1).padStart(2, '0')}`;
+    const data = state.inc[key] || {};
+    return Object.values(data).reduce((sum, x) => sum + (+x || 0), 0);
+  });
+
+  const yearTotal = monthlyTotals.reduce((sum, x) => sum + x, 0);
+  const target = state.target;
+  const maxVal = Math.max(target, ...monthlyTotals, 1);
+  const targetLineBottomPct = Math.min(100, Math.max(0, (target / maxVal) * 100));
+  const latestPopulatedIdx = monthlyTotals.reduce((acc, v, i) => (v > 0 ? i : acc), -1);
+  const inspectedMonthIdx = selectedMonthIdx !== null ? selectedMonthIdx : latestPopulatedIdx;
+  const inspectedAmount = inspectedMonthIdx >= 0 ? monthlyTotals[inspectedMonthIdx] : 0;
+  const inspectedPct =
+    target > 0 && inspectedMonthIdx >= 0
+      ? ((inspectedAmount / target) * 100).toFixed(1)
+      : '0.0';
+
+  return (
+    <div className="space-y-5">
+      {/* Year Filter & KPIs */}
+      <div className="glass-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-6">
+        <div>
+          <label
+            htmlFor="rev-year"
+            className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
+          >
+            Fiscal Year
+          </label>
+          <select
+            id="rev-year"
+            value={year}
+            onChange={(e) => onChangeYear(Number(e.target.value))}
+            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none min-w-[120px]"
+          >
+            {[2025, 2026, 2027, 2028].map((y) => (
+              <option key={y} value={y}>
+                {y}
+              </option>
+            ))}
+          </select>
+        </div>
+
+        <div className="flex flex-wrap items-center gap-8">
+          <div>
+            <span className="block text-xs text-slate-500 dark:text-slate-400">
+              Year Total
+            </span>
+            <span className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+              Rs {formatCurrency(yearTotal)}
+            </span>
+          </div>
+          <div className="border-l border-slate-200 dark:border-slate-800 pl-8">
+            <span className="block text-xs text-slate-500 dark:text-slate-400">
+              Monthly Target
+            </span>
+            <span className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+              Rs {formatCurrency(target)}
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Table + Graphs */}
+      <div className="grid grid-cols-1 lg:grid-cols-[2fr_1fr] gap-5 items-start">
+        <div className="glass-panel rounded-2xl overflow-hidden">
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-sm">
+              <thead>
+                <tr className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                  <th className="py-3 px-4 text-left font-semibold">Month</th>
+                  <th className="py-3 px-4 text-right font-semibold">Income</th>
+                  <th className="py-3 px-4 text-right font-semibold">Target %</th>
+                  <th className="py-3 px-4 text-right font-semibold">MoM Growth</th>
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {monthlyTotals.map((amt, idx) => {
+                  const prev = idx > 0 ? monthlyTotals[idx - 1] : 0;
+                  const growth = idx > 0 && prev > 0 ? ((amt - prev) / prev) * 100 : null;
+                  const targetPct = target > 0 ? ((amt / target) * 100).toFixed(1) : '0.0';
+                  const ymKey = `${year}-${String(idx + 1).padStart(2, '0')}`;
+
+                  return (
+                    <tr
+                      key={MONTHS[idx]}
+                      onClick={() => onOpenMonth(ymKey)}
+                      className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
+                    >
+                      <td className="py-2.5 px-4 font-medium text-slate-800 dark:text-slate-200">
+                        {MONTHS[idx]}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                        {amt > 0 ? `Rs ${formatCurrency(amt)}` : '—'}
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                        {targetPct}%
+                      </td>
+                      <td className="py-2.5 px-4 text-right font-mono tabular-nums">
+                        {growth === null || amt === 0 ? (
+                          <span className="text-slate-400">—</span>
+                        ) : (
+                          <span
+                            className={`inline-flex items-center justify-end gap-1 font-medium ${
+                              growth >= 0
+                                ? 'text-emerald-600 dark:text-emerald-400'
+                                : 'text-red-600 dark:text-red-400'
+                            }`}
+                          >
+                            {growth >= 0 ? (
+                              <TrendingUp className="h-3.5 w-3.5" />
+                            ) : (
+                              <TrendingDown className="h-3.5 w-3.5" />
+                            )}
+                            {Math.abs(growth).toFixed(1)}%
+                          </span>
+                        )}
+                      </td>
+                    </tr>
+                  );
+                })}
+              </tbody>
+            </table>
+          </div>
+        </div>
+
+        <div className="space-y-4">
+          <div className="glass-panel rounded-2xl p-5">
+            <div className="flex items-center justify-between gap-2 mb-3">
+              <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+                Monthly Graph
+              </h3>
+              <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                Target: Rs {formatCurrency(target)}
+              </span>
+            </div>
+
+            {inspectedMonthIdx >= 0 ? (
+              <div className="mb-4 flex items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 px-3 py-2 text-xs">
+                <span className="font-medium text-slate-800 dark:text-slate-200">
+                  {MONTHS[inspectedMonthIdx]} {year}
+                </span>
+                <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                  Rs {formatCurrency(inspectedAmount)} ({inspectedPct}%)
+                </span>
+              </div>
+            ) : (
+              <p className="mb-4 text-xs text-slate-500 dark:text-slate-400">
+                No revenue entries recorded for {year} yet.
+              </p>
+            )}
+
+            <div className="relative h-44 pt-2 pb-6">
+              {target > 0 && (
+                <div
+                  className="pointer-events-none absolute left-0 right-0 border-t border-dashed border-slate-400/70 dark:border-slate-500/70"
+                  style={{ bottom: `calc(1.5rem + ${targetLineBottomPct}% * 0.82)` }}
+                />
+              )}
+              <div className="relative z-10 grid grid-cols-12 items-end gap-1.5 h-full">
+                {monthlyTotals.map((val, idx) => {
+                  const heightPct = val > 0 ? Math.max(4, (val / maxVal) * 100) : 0;
+                  const metTarget = target > 0 && val >= target;
+                  const isSelected = inspectedMonthIdx === idx;
+                  return (
+                    <button
+                      key={MONTHS[idx]}
+                      type="button"
+                      onClick={() => setSelectedMonthIdx(idx)}
+                      title={`${MONTHS[idx]}: Rs ${formatCurrency(val)}`}
+                      className="group flex flex-col items-center justify-end h-full focus:outline-none"
+                    >
+                      <div className="w-full flex-1 flex items-end">
+                        <div
+                          className={`w-full rounded-t transition-all duration-150 ${
+                            val === 0
+                              ? 'bg-slate-100 dark:bg-slate-800/60 h-[3px]'
+                              : metTarget
+                              ? isSelected
+                                ? 'bg-emerald-500 dark:bg-emerald-400'
+                                : 'bg-emerald-500/70 dark:bg-emerald-500/65 group-hover:bg-emerald-500'
+                              : isSelected
+                              ? 'bg-blue-600 dark:bg-blue-400'
+                              : 'bg-blue-500/70 dark:bg-blue-500/60 group-hover:bg-blue-500'
+                          }`}
+                          style={val > 0 ? { height: `${heightPct}%` } : undefined}
+                        />
+                      </div>
+                      <span
+                        className={`mt-1.5 text-[10px] font-mono ${
+                          isSelected
+                            ? 'font-bold text-slate-900 dark:text-slate-100'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {MONTHS[idx].slice(0, 1)}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-xs bg-emerald-500" />
+                Target met
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className="h-2 w-2 rounded-xs bg-blue-500" />
+                Below target
+              </span>
+            </div>
+          </div>
+
+          <div className="glass-panel rounded-2xl p-5">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-4">
+              Monthly Share (%)
+            </h3>
+            <DonutChart
+              totalLabel={`${year} Total`}
+              segments={monthlyTotals
+                .map((val, idx) => ({
+                  label: MONTHS[idx].slice(0, 3),
+                  value: val,
+                  color: MONTH_PALETTE[idx],
+                }))
+                .filter((s) => s.value > 0)}
+            />
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}

@@ -1,0 +1,737 @@
+import React, { useMemo, useState } from 'react';
+import { Plus, TrendingUp, TrendingDown } from 'lucide-react';
+import type { AppState, Vehicle } from '../types/fleet';
+import {
+  DAYS,
+  MONTHS,
+  formatCurrency,
+  getLatestPopulatedMonth,
+  ikey,
+} from '../data/seed';
+import { DonutChart, HorizontalBarChart } from './Charts';
+import { Modal } from './Modal';
+
+interface IncomeViewProps {
+  state: AppState;
+  ym: string;
+  isAdmin: boolean;
+  onChangeYm: (ym: string) => void;
+  onSetEntry: (ym: string, day: number, vehicle: string, amount: number | null) => void;
+  onSetDayEntries: (ym: string, day: number, updates: Record<string, number | null>) => void;
+  onNotice: (msg: string) => void;
+}
+
+const CHART_COLORS = ['#3b82f6', '#10b981', '#f59e0b', '#8b5cf6', '#ef4444'];
+
+export function IncomeView({
+  state,
+  ym,
+  isAdmin,
+  onChangeYm,
+  onSetEntry,
+  onSetDayEntries,
+  onNotice,
+}: IncomeViewProps) {
+  const [y, m] = ym.split('-').map(Number);
+  const daysInMonth = new Date(y, m, 0).getDate();
+  const monthData = state.inc[ym] || {};
+
+  const activeVehicles = useMemo(
+    () => state.veh.filter((v) => v.active !== false && v.n !== 'Other'),
+    [state.veh]
+  );
+
+  // Active vehicles + historical vehicles (excluding 'Other') that have recorded entries in this month
+  const vehicles: Vehicle[] = useMemo(() => {
+    const extraNames = Array.from(
+      new Set(
+        Object.entries(monthData)
+          .filter(([, val]) => +val > 0)
+          .map(([k]) => k.split('|')[1])
+      )
+    ).filter(
+      (n) =>
+        Boolean(n) &&
+        n !== 'Other' &&
+        !activeVehicles.some((v) => v.n === n)
+    );
+    const extraVehicles = extraNames.map((n) => {
+      const configured = state.veh.find((v) => v.n === n);
+      return configured ? configured : { n, e: 0 };
+    });
+    return [...activeVehicles, ...extraVehicles];
+  }, [monthData, activeVehicles, state.veh]);
+
+  const [newEntryOpen, setNewEntryOpen] = useState(false);
+  const [editCell, setEditCell] = useState<{ day: number; vehicle: string; value: string } | null>(null);
+  const [editDay, setEditDay] = useState<{ day: number; values: Record<string, string> } | null>(null);
+
+  // New Entry Modal State
+  const now = new Date();
+  const [neDay, setNeDay] = useState(now.getDate());
+  const [neMonth, setNeMonth] = useState(now.getMonth() + 1);
+  const [neYear, setNeYear] = useState(now.getFullYear());
+  const [neVeh, setNeVeh] = useState(activeVehicles[0]?.n || '');
+  const [neAmt, setNeAmt] = useState('');
+
+  const getAmt = (d: number, v: string) => +(monthData[ikey(d, v)] || 0);
+
+  const stats = useMemo(() => {
+    let total = 0;
+    const activeDaysSet = new Set<number>();
+    const vehTotals: Record<string, number> = {};
+    const vehDays: Record<string, number> = {};
+
+    vehicles.forEach((v) => {
+      vehTotals[v.n] = 0;
+      vehDays[v.n] = 0;
+      for (let d = 1; d <= daysInMonth; d++) {
+        const val = +(monthData[ikey(d, v.n)] || 0);
+        if (val > 0) {
+          vehTotals[v.n] += val;
+          vehDays[v.n]++;
+          activeDaysSet.add(d);
+        }
+      }
+      total += vehTotals[v.n];
+    });
+
+    const target = state.target;
+    const pct = target > 0 ? ((total / target) * 100).toFixed(1) : '0.0';
+    const pending = Math.max(0, target - total);
+    const avgActive = activeDaysSet.size > 0 ? Math.round(total / activeDaysSet.size) : 0;
+
+    // Avg/Day till current date (if current month) vs previous month
+    const todayYm = now.toISOString().slice(0, 7);
+    const cut = ym === todayYm ? now.getDate() : daysInMonth;
+    const prevDate = new Date(y, m - 2, 1);
+    const prevYm = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+    const sumToCut = (data: Record<string, number> | undefined, cutoff: number) =>
+      Object.entries(data || {}).reduce((acc, [key, val]) => {
+        const dayNum = +key.split('|')[0];
+        return dayNum <= cutoff ? acc + (+val || 0) : acc;
+      }, 0);
+
+    const currDailyAvg = sumToCut(monthData, cut) / cut;
+    const prevDailyAvg = sumToCut(state.inc[prevYm], cut) / cut;
+    const avgChangePct = prevDailyAvg > 0 ? ((currDailyAvg - prevDailyAvg) / prevDailyAvg) * 100 : null;
+
+    return {
+      total,
+      pct,
+      pending,
+      activeDays: activeDaysSet.size,
+      vehTotals,
+      vehDays,
+      avgActive,
+      currDailyAvg,
+      avgChangePct,
+      cut,
+    };
+  }, [vehicles, daysInMonth, monthData, state.target, state.inc, ym, y, m]);
+
+  const latestPopulated = getLatestPopulatedMonth(state.inc);
+  const isMonthEmpty = stats.total === 0;
+
+  const handleCreateEntry = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amount = Number(neAmt);
+    if (!amount || amount <= 0) {
+      onNotice('Enter a valid amount.');
+      return;
+    }
+    const maxD = new Date(neYear, neMonth, 0).getDate();
+    if (neDay > maxD) {
+      onNotice('Invalid date for the selected month.');
+      return;
+    }
+    const targetYm = `${neYear}-${String(neMonth).padStart(2, '0')}`;
+    const existing = state.inc[targetYm]?.[ikey(neDay, neVeh)];
+    if (existing != null && !isAdmin) {
+      onNotice('An entry already exists for this vehicle on this date. Only admin can change it.');
+      return;
+    }
+    onSetEntry(targetYm, neDay, neVeh, amount);
+    setNewEntryOpen(false);
+    setNeAmt('');
+    onChangeYm(targetYm);
+  };
+
+  const handleSaveCell = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editCell) return;
+    const trimmed = editCell.value.trim();
+    if (trimmed === '') {
+      onSetEntry(ym, editCell.day, editCell.vehicle, null);
+    } else {
+      const num = Number(trimmed);
+      if (!Number.isNaN(num)) {
+        onSetEntry(ym, editCell.day, editCell.vehicle, num);
+      }
+    }
+    setEditCell(null);
+  };
+
+  const handleSaveDay = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editDay) return;
+    const updates: Record<string, number | null> = {};
+    vehicles.forEach((v) => {
+      const raw = (editDay.values[v.n] ?? '').trim();
+      if (raw === '') {
+        updates[v.n] = null;
+      } else {
+        const num = Number(raw);
+        if (!Number.isNaN(num)) updates[v.n] = num;
+      }
+    });
+    onSetDayEntries(ym, editDay.day, updates);
+    setEditDay(null);
+  };
+
+  return (
+    <div className="space-y-5">
+      {/* Filter Toolbar */}
+      <div className="glass-panel rounded-2xl p-4 flex flex-wrap items-end justify-between gap-4">
+        <div className="flex flex-wrap items-end gap-3">
+          <div>
+            <label
+              htmlFor="income-month"
+              className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
+            >
+              Month
+            </label>
+            <select
+              id="income-month"
+              value={m}
+              onChange={(e) =>
+                onChangeYm(`${y}-${String(e.target.value).padStart(2, '0')}`)
+              }
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none min-w-[140px]"
+            >
+              {MONTHS.map((label, idx) => (
+                <option key={label} value={idx + 1}>
+                  {label}
+                </option>
+              ))}
+            </select>
+          </div>
+          <div>
+            <label
+              htmlFor="income-year"
+              className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
+            >
+              Year
+            </label>
+            <select
+              id="income-year"
+              value={y}
+              onChange={(e) =>
+                onChangeYm(`${e.target.value}-${String(m).padStart(2, '0')}`)
+              }
+              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none min-w-[100px]"
+            >
+              {[2025, 2026, 2027, 2028].map((yr) => (
+                <option key={yr} value={yr}>
+                  {yr}
+                </option>
+              ))}
+            </select>
+          </div>
+        </div>
+
+        <div className="flex items-center gap-2.5">
+          {isMonthEmpty && latestPopulated !== ym && (
+            <button
+              type="button"
+              onClick={() => onChangeYm(latestPopulated)}
+              className="px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+            >
+              View Latest ({latestPopulated})
+            </button>
+          )}
+          <button
+            type="button"
+            onClick={() => {
+              setNeVeh(activeVehicles[0]?.n || '');
+              setNewEntryOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-4 py-2 text-sm font-medium text-white transition-colors whitespace-nowrap shrink-0"
+          >
+            <Plus className="h-4 w-4" />
+            <span>New Entry</span>
+          </button>
+        </div>
+      </div>
+
+      {/* KPI Strip */}
+      <div className="glass-panel rounded-2xl p-5">
+        <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-4">
+          {MONTHS[m - 1]} {y} — Monthly Income Dashboard
+        </h2>
+        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
+          <div className="border-b sm:border-b-0 sm:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
+            <span className="block text-xs text-slate-500 dark:text-slate-400">Total</span>
+            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+              Rs {formatCurrency(stats.total)}
+            </span>
+          </div>
+          <div className="border-b sm:border-b-0 lg:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
+            <span className="block text-xs text-slate-500 dark:text-slate-400">Completed</span>
+            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
+              {stats.pct}%
+            </span>
+          </div>
+          <div className="border-b sm:border-b-0 sm:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
+            <span className="block text-xs text-slate-500 dark:text-slate-400">Target</span>
+            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+              Rs {formatCurrency(state.target)}
+            </span>
+          </div>
+          <div className="border-b sm:border-b-0 lg:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
+            <span className="block text-xs text-slate-500 dark:text-slate-400">Active Days</span>
+            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+              {stats.activeDays}/{daysInMonth}
+            </span>
+          </div>
+          <div className="border-b sm:border-b-0 sm:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
+            <span className="block text-xs text-slate-500 dark:text-slate-400">Pending</span>
+            <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-red-600 dark:text-red-400">
+              Rs {formatCurrency(stats.pending)}
+            </span>
+          </div>
+          <div>
+            <span className="block text-xs text-slate-500 dark:text-slate-400">Avg / Day</span>
+            <div className="mt-1 flex items-baseline gap-2">
+              <span className="font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
+                Rs {formatCurrency(Math.round(stats.currDailyAvg))}
+              </span>
+              {stats.avgChangePct !== null && (
+                <span
+                  className={`inline-flex items-center gap-0.5 text-xs font-mono tabular-nums font-medium ${
+                    stats.avgChangePct >= 0
+                      ? 'text-emerald-600 dark:text-emerald-400'
+                      : 'text-red-600 dark:text-red-400'
+                  }`}
+                >
+                  {stats.avgChangePct >= 0 ? (
+                    <TrendingUp className="h-3 w-3" />
+                  ) : (
+                    <TrendingDown className="h-3 w-3" />
+                  )}
+                  {Math.abs(stats.avgChangePct).toFixed(1)}%
+                </span>
+              )}
+            </div>
+            <span className="block text-[11px] text-slate-400 dark:text-slate-500">
+              till {stats.cut} {MONTHS[m - 1].slice(0, 3)} vs prev month
+            </span>
+          </div>
+        </div>
+      </div>
+
+      {/* Main Ledger + Analytics Split */}
+      <div className="grid grid-cols-1 lg:grid-cols-[2fr_1fr] gap-5 items-start">
+        {/* Daily Ledger Table */}
+        <div className="glass-panel rounded-2xl overflow-hidden">
+          {isAdmin && (
+            <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs text-slate-600 dark:text-slate-400">
+              Admin mode active: tap any date cell to edit the full day, or tap an amount cell to edit/clear it.
+            </div>
+          )}
+          <div className="overflow-x-auto">
+            <table className="w-full border-collapse text-xs sm:text-sm">
+              <thead>
+                <tr className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                  <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">Date</th>
+                  {vehicles.map((v) => (
+                    <th
+                      key={v.n}
+                      className="py-2.5 px-3 text-right font-mono font-semibold whitespace-nowrap"
+                    >
+                      {v.n}
+                    </th>
+                  ))}
+                </tr>
+              </thead>
+              <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                {Array.from({ length: daysInMonth }, (_, i) => i + 1).map((d) => {
+                  const dt = new Date(y, m - 1, d);
+                  const isSunday = dt.getDay() === 0;
+                  const dateLabel = `${String(d).padStart(2, '0')} ${MONTHS[m - 1].slice(0, 3)} ${DAYS[dt.getDay()]}`;
+
+                  return (
+                    <tr
+                      key={d}
+                      className="hover:bg-slate-50/80 dark:hover:bg-slate-800/40 transition-colors"
+                    >
+                      <td
+                        onClick={() => {
+                          if (!isAdmin) return;
+                          const vals: Record<string, string> = {};
+                          vehicles.forEach((v) => {
+                            const val = getAmt(d, v.n);
+                            vals[v.n] = val ? String(val) : '';
+                          });
+                          setEditDay({ day: d, values: vals });
+                        }}
+                        className={`py-2 px-3 font-mono text-left whitespace-nowrap ${
+                          isSunday
+                            ? 'text-amber-600 dark:text-amber-400 font-semibold'
+                            : 'text-slate-700 dark:text-slate-300'
+                        } ${isAdmin ? 'cursor-pointer hover:underline' : ''}`}
+                      >
+                        {dateLabel}
+                      </td>
+                      {vehicles.map((v) => {
+                        const x = getAmt(d, v.n);
+                        const partialCutoff = v.e <= 100 ? v.e / 2 : 200;
+                        let cellTone = 'text-slate-400 dark:text-slate-600';
+                        if (x > 0) {
+                          cellTone =
+                            x <= partialCutoff
+                              ? 'bg-amber-500/15 text-amber-800 dark:bg-amber-500/20 dark:text-amber-300 font-semibold'
+                              : 'bg-emerald-500/15 text-emerald-800 dark:bg-emerald-500/20 dark:text-emerald-300 font-semibold';
+                        }
+                        return (
+                          <td
+                            key={v.n}
+                            onClick={() => {
+                              if (!isAdmin) return;
+                              setEditCell({
+                                day: d,
+                                vehicle: v.n,
+                                value: x ? String(x) : '',
+                              });
+                            }}
+                            className={`py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap border-l border-slate-100 dark:border-slate-800 ${cellTone} ${
+                              isAdmin ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-blue-500' : ''
+                            }`}
+                          >
+                            {x > 0 ? x : ''}
+                          </td>
+                        );
+                      })}
+                    </tr>
+                  );
+                })}
+              </tbody>
+              <tfoot>
+                <tr className="border-t-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 font-semibold">
+                  <td className="py-2.5 px-3 text-left text-slate-900 dark:text-slate-100">Total</td>
+                  {vehicles.map((v) => (
+                    <td
+                      key={v.n}
+                      className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 border-l border-slate-200 dark:border-slate-700"
+                    >
+                      {formatCurrency(stats.vehTotals[v.n])}
+                    </td>
+                  ))}
+                </tr>
+                <tr className="border-t border-slate-200 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
+                  <td className="py-2 px-3 text-left">Active Days</td>
+                  {vehicles.map((v) => (
+                    <td
+                      key={v.n}
+                      className="py-2 px-3 text-right font-mono tabular-nums border-l border-slate-100 dark:border-slate-800"
+                    >
+                      {stats.vehDays[v.n]}/{daysInMonth}
+                    </td>
+                  ))}
+                </tr>
+                <tr className="border-t border-slate-200 dark:border-slate-700 bg-blue-600/10 dark:bg-blue-500/15 font-semibold">
+                  <td className="py-2.5 px-3 text-left text-slate-900 dark:text-slate-100">
+                    Grand Total
+                  </td>
+                  <td
+                    colSpan={vehicles.length}
+                    className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100"
+                  >
+                    Rs {formatCurrency(stats.total)}
+                  </td>
+                </tr>
+              </tfoot>
+            </table>
+          </div>
+        </div>
+
+        {/* Right Column Analytics */}
+        <div className="space-y-4">
+          <div className="glass-panel rounded-2xl p-5">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3.5">
+              Income by Vehicle
+            </h3>
+            <HorizontalBarChart
+              items={vehicles.map((v, idx) => ({
+                label: v.n,
+                value: stats.vehTotals[v.n] || 0,
+                color: CHART_COLORS[idx % CHART_COLORS.length],
+              }))}
+            />
+          </div>
+
+          <div className="glass-panel rounded-2xl p-5">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-4">
+              Contribution Share
+            </h3>
+            <DonutChart
+              totalLabel="Month Total"
+              segments={vehicles.map((v, idx) => ({
+                label: v.n,
+                value: stats.vehTotals[v.n] || 0,
+                color: CHART_COLORS[idx % CHART_COLORS.length],
+              }))}
+            />
+          </div>
+
+          <div className="glass-panel rounded-2xl p-5">
+            <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-1">
+              Vehicle Performance
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400 mb-3.5">
+              Fleet daily average: <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">Rs {formatCurrency(stats.avgActive)}</span>
+            </p>
+            <div className="divide-y divide-slate-100 dark:divide-slate-800">
+              {vehicles
+                .filter((v) => v.e > 0)
+                .map((v) => {
+                  const days = stats.vehDays[v.n] || 0;
+                  const av = days > 0 ? stats.vehTotals[v.n] / days : 0;
+                  const ratio = v.e > 0 ? av / v.e : 0;
+                  let rating = '—';
+                  let ratingCls = 'text-slate-400';
+                  if (days > 0) {
+                    if (ratio >= 0.9) {
+                      rating = 'Good';
+                      ratingCls = 'text-emerald-600 dark:text-emerald-400 font-semibold';
+                    } else if (ratio >= 0.7) {
+                      rating = 'Average';
+                      ratingCls = 'text-amber-600 dark:text-amber-400 font-semibold';
+                    } else {
+                      rating = 'Low';
+                      ratingCls = 'text-red-600 dark:text-red-400 font-semibold';
+                    }
+                  }
+                  return (
+                    <div
+                      key={v.n}
+                      className="flex items-center justify-between gap-2 py-2.5 text-xs"
+                    >
+                      <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
+                        {v.n}
+                      </span>
+                      <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                        Avg Rs {formatCurrency(Math.round(av))}
+                      </span>
+                      <span className={ratingCls}>{rating}</span>
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
+      </div>
+
+      {/* New Entry Modal */}
+      <Modal
+        open={newEntryOpen}
+        onClose={() => setNewEntryOpen(false)}
+        title="Income — New Entry"
+        maxWidthClass="max-w-sm"
+      >
+        <form onSubmit={handleCreateEntry} className="space-y-4">
+          <div>
+            <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+              Date
+            </span>
+            <div className="grid grid-cols-3 gap-2">
+              <select
+                value={neDay}
+                onChange={(e) => setNeDay(Number(e.target.value))}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              >
+                {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={neMonth}
+                onChange={(e) => setNeMonth(Number(e.target.value))}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 text-sm text-slate-900 dark:text-slate-100"
+              >
+                {MONTHS.map((label, idx) => (
+                  <option key={label} value={idx + 1}>
+                    {label.slice(0, 3)}
+                  </option>
+                ))}
+              </select>
+              <select
+                value={neYear}
+                onChange={(e) => setNeYear(Number(e.target.value))}
+                className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              >
+                {[2025, 2026, 2027, 2028].map((yr) => (
+                  <option key={yr} value={yr}>
+                    {yr}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+              Vehicle
+            </label>
+            <select
+              value={neVeh}
+              onChange={(e) => setNeVeh(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+            >
+              {activeVehicles.map((v) => (
+                <option key={v.n} value={v.n}>
+                  {v.n}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+              Amount (Rs)
+            </label>
+            <input
+              type="number"
+              min="1"
+              value={neAmt}
+              onChange={(e) => setNeAmt(e.target.value)}
+              placeholder="e.g. 400"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setNewEntryOpen(false)}
+              className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+            >
+              Submit
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Admin Edit Cell Modal */}
+      <Modal
+        open={Boolean(editCell)}
+        onClose={() => setEditCell(null)}
+        title={
+          editCell
+            ? `Edit — Vehicle ${editCell.vehicle} (${editCell.day}/${m}/${y})`
+            : ''
+        }
+        maxWidthClass="max-w-sm"
+      >
+        {editCell && (
+          <form onSubmit={handleSaveCell} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+                Amount (Rs)
+              </label>
+              <input
+                type="number"
+                autoFocus
+                value={editCell.value}
+                onChange={(e) => setEditCell({ ...editCell, value: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+              />
+            </div>
+            <div className="flex items-center justify-between gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onSetEntry(ym, editCell.day, editCell.vehicle, null);
+                  setEditCell(null);
+                }}
+                className="px-3.5 py-2 text-sm font-medium rounded-lg bg-red-600 text-white hover:bg-red-700"
+              >
+                Clear
+              </button>
+              <div className="flex gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditCell(null)}
+                  className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                >
+                  Save
+                </button>
+              </div>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Admin Edit Day Modal */}
+      <Modal
+        open={Boolean(editDay)}
+        onClose={() => setEditDay(null)}
+        title={editDay ? `Edit Day — ${editDay.day}/${m}/${y}` : ''}
+        maxWidthClass="max-w-sm"
+      >
+        {editDay && (
+          <form onSubmit={handleSaveDay} className="space-y-3.5">
+            {vehicles.map((v) => (
+              <div key={v.n}>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Vehicle {v.n}
+                </label>
+                <input
+                  type="number"
+                  value={editDay.values[v.n] ?? ''}
+                  onChange={(e) =>
+                    setEditDay({
+                      ...editDay,
+                      values: { ...editDay.values, [v.n]: e.target.value },
+                    })
+                  }
+                  placeholder="Empty"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-blue-500 focus:outline-none"
+                />
+              </div>
+            ))}
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditDay(null)}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+              >
+                Save All
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+    </div>
+  );
+}

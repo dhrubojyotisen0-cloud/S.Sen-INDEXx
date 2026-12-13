@@ -1,0 +1,131 @@
+import { Modal } from './Modal';
+import { Moon, Sun, ShieldCheck, LogOut, LogIn } from 'lucide-react';
+import type { AppSettings, PageView } from '../types/fleet';
+
+interface SettingsModalProps {
+  open: boolean;
+  onClose: () => void;
+  settings: AppSettings;
+  isAdmin: boolean;
+  onToggleTheme: () => void;
+  onChangeFontSize: (fs: 13 | 15 | 18) => void;
+  onOpenLogin: () => void;
+  onLogout: () => void;
+  onNavigate: (page: PageView) => void;
+}
+
+export function SettingsModal({
+  open,
+  onClose,
+  settings,
+  isAdmin,
+  onToggleTheme,
+  onChangeFontSize,
+  onOpenLogin,
+  onLogout,
+  onNavigate,
+}: SettingsModalProps) {
+  return (
+    <Modal open={open} onClose={onClose} title="Display & Account Settings" maxWidthClass="max-w-sm">
+      <div className="space-y-5">
+        <div>
+          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+            Appearance
+          </span>
+          <button
+            type="button"
+            onClick={onToggleTheme}
+            className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+          >
+            <span className="flex items-center gap-2.5">
+              {settings.theme === 'dark' ? (
+                <Moon className="h-4 w-4 text-blue-400" />
+              ) : (
+                <Sun className="h-4 w-4 text-amber-500" />
+              )}
+              <span>Color Theme</span>
+            </span>
+            <span className="text-xs text-slate-500 dark:text-slate-400">
+              {settings.theme === 'dark' ? 'Dark → Light' : 'Light → Dark'}
+            </span>
+          </button>
+        </div>
+
+        <div>
+          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+            Text Size
+          </span>
+          <div className="grid grid-cols-3 gap-2">
+            {(
+              [
+                { label: 'Small', value: 13 },
+                { label: 'Normal', value: 15 },
+                { label: 'Large', value: 18 },
+              ] as const
+            ).map((opt) => {
+              const active = settings.fs === opt.value;
+              return (
+                <button
+                  key={opt.value}
+                  type="button"
+                  onClick={() => onChangeFontSize(opt.value)}
+                  className={`py-2 px-3 rounded-lg text-sm font-medium border transition-colors ${
+                    active
+                      ? 'border-blue-600 bg-blue-600 text-white'
+                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+                  }`}
+                >
+                  {opt.label}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        <div className="border-t border-slate-200 dark:border-slate-800 pt-4 space-y-2">
+          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+            Administration
+          </span>
+          {isAdmin ? (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  onClose();
+                  onNavigate('admin');
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+              >
+                <ShieldCheck className="h-4 w-4 text-emerald-500" />
+                <span>Open Admin Panel</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onLogout();
+                  onClose();
+                }}
+                className="flex w-full items-center gap-2.5 rounded-lg border border-red-200 dark:border-red-900/60 bg-red-50/50 dark:bg-red-950/30 px-3.5 py-2.5 text-sm font-medium text-red-700 dark:text-red-400 hover:bg-red-100/70 dark:hover:bg-red-950/60 transition-colors"
+              >
+                <LogOut className="h-4 w-4" />
+                <span>Logout Admin</span>
+              </button>
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenLogin();
+              }}
+              className="flex w-full items-center gap-2.5 rounded-lg bg-blue-600 px-3.5 py-2.5 text-sm font-medium text-white hover:bg-blue-700 transition-colors"
+            >
+              <LogIn className="h-4 w-4" />
+              <span>Admin Login</span>
+            </button>
+          )}
+        </div>
+      </div>
+    </Modal>
+  );
+}

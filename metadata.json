@@ -1,0 +1,6 @@
+{
+  "name": "Vehicle Accounts",
+  "description": "Fleet income tracking, revenue analytics, engine oil maintenance logs, and driver due & recovery ledger.",
+  "requestFramePermissions": [],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
