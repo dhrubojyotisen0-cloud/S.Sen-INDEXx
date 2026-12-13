@@ -110,6 +110,18 @@ service cloud.firestore {
         (!('lastAction' in data) || (data.lastAction is string && data.lastAction.size() <= 160));
     }
 
+    function isValidMemberActivity(data, fleetId, memberId, activityId) {
+      return data.keys().hasAll(['id', 'fleetId', 'uid', 'category', 'action', 'createdAt']) &&
+        data.keys().hasOnly(['id', 'fleetId', 'uid', 'category', 'action', 'detail', 'createdAt']) &&
+        data.id is string && data.id == activityId && data.id.size() <= 128 &&
+        data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
+        data.uid is string && data.uid == memberId && data.uid == request.auth.uid && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.category in ['entry', 'doc', 'visit', 'auth', 'admin'] &&
+        data.action is string && data.action.size() >= 1 && data.action.size() <= 160 &&
+        (!('detail' in data) || (data.detail is string && data.detail.size() <= 240)) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidIncomeMonth(data, fleetId, ym) {
       return data.keys().hasAll(['fleetId', 'ym', 'entries', 'updatedAt', 'updatedBy']) &&
         data.keys().hasOnly(['fleetId', 'ym', 'entries', 'updatedAt', 'updatedBy']) &&
@@ -251,6 +263,17 @@ service cloud.firestore {
           );
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && isAdmin() &&
           (!('email' in existing()) || existing().email != 'dhrubojyoti.sen2003@gmail.com');
+
+        match /activities/{activityId} {
+          allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && isValidId(activityId) && (isOwner(memberId) || isAdmin());
+          allow list: if isVerifiedUser() && (isOwner(memberId) || isAdmin()) && existing().uid == memberId;
+          allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && isValidId(activityId) &&
+            isValidMemberActivity(incoming(), fleetId, memberId, activityId) &&
+            isOwner(memberId) &&
+            incoming().createdAt == request.time &&
+            exists(/databases/$(database)/documents/fleets/$(fleetId)/members/$(memberId));
+          allow update, delete: if false;
+        }
       }
 
       match /incomeMonths/{ym} {

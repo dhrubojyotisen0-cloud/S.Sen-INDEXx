@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -23,6 +23,7 @@ import {
   Loader2,
 } from 'lucide-react';
 import type {
+  ActivityCategory,
   AppSettings,
   AppState,
   DueEntry,
@@ -74,21 +75,74 @@ import {
   updateMaintenanceCloud,
 } from './services/fleetFirestore';
 import { DashboardView } from './components/DashboardView';
-import { QuickEntryView } from './components/QuickEntryView';
-import { IncomeView } from './components/IncomeView';
-import { RevenueView } from './components/RevenueView';
-import { MaintenanceView } from './components/MaintenanceView';
-import { DueListView, type DuePersonRegistrationInput } from './components/DueListView';
-import { VehicleDocumentsPanel } from './components/VehicleDocumentsPanel';
-import { UsersView } from './components/UsersView';
-import { AdminView } from './components/AdminView';
+import type { DuePersonRegistrationInput } from './components/DueListView';
 import { LoginModal } from './components/LoginModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ConfirmDialog, NoticeDialog } from './components/Modal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 
+const QuickEntryView = lazy(() =>
+  import('./components/QuickEntryView').then((m) => ({ default: m.QuickEntryView }))
+);
+const IncomeView = lazy(() =>
+  import('./components/IncomeView').then((m) => ({ default: m.IncomeView }))
+);
+const RevenueView = lazy(() =>
+  import('./components/RevenueView').then((m) => ({ default: m.RevenueView }))
+);
+const MaintenanceView = lazy(() =>
+  import('./components/MaintenanceView').then((m) => ({ default: m.MaintenanceView }))
+);
+const DueListView = lazy(() =>
+  import('./components/DueListView').then((m) => ({ default: m.DueListView }))
+);
+const VehicleDocumentsPanel = lazy(() =>
+  import('./components/VehicleDocumentsPanel').then((m) => ({ default: m.VehicleDocumentsPanel }))
+);
+const UsersView = lazy(() =>
+  import('./components/UsersView').then((m) => ({ default: m.UsersView }))
+);
+const AdminView = lazy(() =>
+  import('./components/AdminView').then((m) => ({ default: m.AdminView }))
+);
+
 const SETTINGS_STORAGE_KEY = 'va_ui_settings';
+const WS_CACHE_PREFIX = 'va_ws_cache_v1_';
+
+interface CachedWorkspaceConfig {
+  target: number;
+  veh: Vehicle[];
+  drList: string[];
+  qf: QuickEntryConfig;
+}
+
+function loadWorkspaceCache(uid: string): CachedWorkspaceConfig | null {
+  try {
+    const raw = localStorage.getItem(`${WS_CACHE_PREFIX}${uid}`);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw) as Partial<CachedWorkspaceConfig>;
+    if (
+      typeof parsed.target === 'number' &&
+      Array.isArray(parsed.veh) &&
+      Array.isArray(parsed.drList) &&
+      parsed.qf
+    ) {
+      return parsed as CachedWorkspaceConfig;
+    }
+  } catch {
+    // Ignore cache read errors
+  }
+  return null;
+}
+
+function saveWorkspaceCache(uid: string, cfg: CachedWorkspaceConfig): void {
+  try {
+    localStorage.setItem(`${WS_CACHE_PREFIX}${uid}`, JSON.stringify(cfg));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
 
 const PAGE_TITLES: Record<PageView, string> = {
   home: 'Dashboard',
@@ -160,6 +214,8 @@ export default function App() {
   } | null>(null);
 
   const joinedUidRef = useRef<string | null>(null);
+  const userRef = useRef<FirebaseUser | null>(user);
+  userRef.current = user;
   const lastActivityLogRef = useRef<{ action: string; at: number }>({ action: '', at: 0 });
 
   if (syncError) {
@@ -187,7 +243,7 @@ export default function App() {
     root.style.fontSize = `${uiSettings.fs}px`;
   }, [uiSettings]);
 
-  // Firebase Auth listener
+  // Firebase Auth listener (mount once — never tear down on navigation)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
@@ -197,28 +253,38 @@ export default function App() {
         setMemberRole('viewer');
         setMembers([]);
         setCloudReady(false);
-        if (page === 'admin' || page === 'users') setPage('home');
       }
     });
     return unsub;
-  }, [page]);
+  }, []);
 
-  // Redirect away from admin-only views if role is downgraded
+  // Redirect away from admin-only views if signed out or role is downgraded
   useEffect(() => {
-    if (cloudReady && !isAdmin && (page === 'admin' || page === 'users')) {
+    if ((!user || (cloudReady && !isAdmin)) && (page === 'admin' || page === 'users')) {
       setPage('home');
     }
-  }, [cloudReady, isAdmin, page]);
+  }, [user, cloudReady, isAdmin, page]);
 
   // Bootstrap membership and attach live Firestore listeners once signed in
   const uid = user?.uid || null;
   const emailVerified = Boolean(user?.emailVerified);
 
   useEffect(() => {
-    if (!authReady || !uid || !user) return;
+    const activeUser = userRef.current;
+    if (!authReady || !uid || !activeUser) return;
     if (!emailVerified) {
       setAuthMsg('Please verify your Google account email to sync with the database.');
       return;
+    }
+
+    // Instant warm boot from cached workspace config + IndexedDB persistence
+    const cachedConfig = loadWorkspaceCache(uid);
+    if (cachedConfig) {
+      setTarget(cachedConfig.target);
+      setVeh(cachedConfig.veh);
+      setDrList(cachedConfig.drList);
+      setQf(cachedConfig.qf);
+      setCloudReady(true);
     }
 
     let cancelled = false;
@@ -227,16 +293,22 @@ export default function App() {
 
     const connect = async () => {
       try {
+        const canSubscribeImmediately = Boolean(cachedConfig) || isVerifiedAdminUser(activeUser);
+
         if (joinedUidRef.current !== uid) {
-          const localBootstrap = loadInitialState();
-          await ensureWorkspaceAndJoin(user, localBootstrap);
-          joinedUidRef.current = uid;
+          if (canSubscribeImmediately) {
+            joinedUidRef.current = uid;
+            void ensureWorkspaceAndJoin(activeUser, () => loadInitialState()).catch(() => {});
+          } else {
+            await ensureWorkspaceAndJoin(activeUser, () => loadInitialState());
+            joinedUidRef.current = uid;
+          }
         }
         if (cancelled) return;
 
         unsubRole = subscribeCurrentMemberRole(
           uid,
-          user.email,
+          activeUser.email,
           (nextRole) => setMemberRole(nextRole),
           (err) => setSyncError(err)
         );
@@ -247,6 +319,7 @@ export default function App() {
             setVeh(cfg.veh);
             setDrList(cfg.drList);
             setQf(cfg.qf);
+            saveWorkspaceCache(uid, cfg);
             setCloudReady(true);
           },
           onIncome: (nextInc) => setInc(nextInc),
@@ -269,7 +342,7 @@ export default function App() {
       if (unsubRole) unsubRole();
       if (unsubSync) unsubSync();
     };
-  }, [authReady, uid, emailVerified, user]);
+  }, [authReady, uid, emailVerified]);
 
   // Subscribe to full workspace members directory ONLY for Owners/Admins
   useEffect(() => {
@@ -319,6 +392,16 @@ export default function App() {
 
   const handleSignOut = async () => {
     try {
+      if (uid && emailVerified) {
+        await recordMemberActivityCloud(uid, 'Signed out of Aupna Auto', 'auth').catch(() => {});
+      }
+      if (uid) {
+        try {
+          localStorage.removeItem(`${WS_CACHE_PREFIX}${uid}`);
+        } catch {
+          // Ignore storage removal errors
+        }
+      }
       await signOut(auth);
       setPage('home');
     } catch (err) {
@@ -345,17 +428,24 @@ export default function App() {
     });
   };
 
-  const logActivity = (action: string) => {
+  const logActivity = (
+    action: string,
+    category: ActivityCategory = 'visit',
+    detail?: string
+  ) => {
     if (!uid || !emailVerified) return;
     const nowMs = Date.now();
     if (
+      category === 'visit' &&
       lastActivityLogRef.current.action === action &&
       nowMs - lastActivityLogRef.current.at < 4000
     ) {
       return;
     }
-    lastActivityLogRef.current = { action, at: nowMs };
-    void recordMemberActivityCloud(uid, action);
+    if (category === 'visit') {
+      lastActivityLogRef.current = { action, at: nowMs };
+    }
+    void recordMemberActivityCloud(uid, action, category, detail);
   };
 
   const navigate = (nextPage: PageView, options?: { ym?: string }) => {
@@ -366,7 +456,7 @@ export default function App() {
     }
     setPage(nextPage);
     setMobileNavOpen(false);
-    logActivity(`Opened ${PAGE_TITLES[nextPage]}`);
+    logActivity(`Opened ${PAGE_TITLES[nextPage]}`, 'visit');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
@@ -384,7 +474,11 @@ export default function App() {
     }
     runCloudWrite(async () => {
       await saveIncomeCellCloud(targetYm, dayNum, vehicle, amount, state.inc[targetYm]);
-      logActivity(`Quick Entry: ${vehicle} · Rs ${amount} (${dateStr})`);
+      logActivity(
+        `Quick Entry: ${vehicle} · Rs ${amount}`,
+        'entry',
+        `Entry date: ${dateStr}`
+      );
     });
     setYm(targetYm);
     setPage('inc');
@@ -401,8 +495,10 @@ export default function App() {
       await saveIncomeCellCloud(targetYm, day, vehicle, amount, state.inc[targetYm]);
       logActivity(
         amount === null
-          ? `Cleared Income: ${vehicle} (${targetYm}-${String(day).padStart(2, '0')})`
-          : `Updated Income: ${vehicle} · Rs ${amount} (${targetYm}-${String(day).padStart(2, '0')})`
+          ? `Cleared Income: ${vehicle}`
+          : `Updated Income: ${vehicle} · Rs ${amount}`,
+        'entry',
+        `Date: ${targetYm}-${String(day).padStart(2, '0')}`
       );
     });
   };
@@ -412,16 +508,25 @@ export default function App() {
     day: number,
     updates: Record<string, number | null>
   ) => {
+    const vehicleNames = Object.keys(updates).join(', ');
     runCloudWrite(async () => {
       await saveDayIncomeEntriesCloud(targetYm, day, updates);
-      logActivity(`Updated day Income (${targetYm}-${String(day).padStart(2, '0')})`);
+      logActivity(
+        `Updated day Income (${targetYm}-${String(day).padStart(2, '0')})`,
+        'entry',
+        vehicleNames ? `Vehicles: ${vehicleNames}` : undefined
+      );
     });
   };
 
   const handleAddMaintenance = (entry: MaintenanceEntry) => {
     runCloudWrite(async () => {
       await addMaintenanceCloud(entry);
-      logActivity(`Added Maintenance: ${entry.v} (${entry.d})`);
+      logActivity(
+        `Added Maintenance: ${entry.v} · Rs ${entry.k || 0}`,
+        'entry',
+        `Date: ${entry.d}${entry.b ? ` · ${entry.b}` : ''}`
+      );
     });
   };
 
@@ -433,7 +538,7 @@ export default function App() {
     }
     runCloudWrite(async () => {
       await updateMaintenanceCloud(id, entry);
-      logActivity(`Updated Maintenance: ${entry.v}`);
+      logActivity(`Updated Maintenance: ${entry.v}`, 'entry', `Date: ${entry.d}`);
     });
   };
 
@@ -443,14 +548,22 @@ export default function App() {
     if (!id) return;
     runCloudWrite(async () => {
       await deleteMaintenanceCloud(id);
-      logActivity(`Deleted Maintenance: ${row.v}`);
+      logActivity(`Deleted Maintenance: ${row.v}`, 'entry', `Date: ${row.d}`);
     });
   };
 
   const handleAddDueEntry = (driver: string, entry: DueEntry) => {
     runCloudWrite(async () => {
       await addDueEntryCloud(driver, entry, isAdmin);
-      logActivity(`Added Due entry: ${driver}`);
+      const parts = [
+        entry.du > 0 ? `Due Rs ${entry.du}` : '',
+        entry.re > 0 ? `Rec Rs ${entry.re}` : '',
+      ].filter(Boolean);
+      logActivity(
+        `Added Due entry: ${driver}${parts.length > 0 ? ` · ${parts.join(', ')}` : ''}`,
+        'entry',
+        `Date: ${entry.d}${entry.r ? ` · ${entry.r}` : ''}`
+      );
     });
   };
 
@@ -459,7 +572,7 @@ export default function App() {
     if (!id) return;
     runCloudWrite(async () => {
       await approveDueEntryCloud(id);
-      logActivity(`Approved Due entry: ${driver}`);
+      logActivity(`Approved Due entry: ${driver}`, 'entry');
     });
   };
 
@@ -468,21 +581,32 @@ export default function App() {
     if (!id) return;
     runCloudWrite(async () => {
       await deleteDueEntryCloud(id);
-      logActivity(`Deleted Due entry: ${driver}`);
+      logActivity(`Deleted Due entry: ${driver}`, 'entry');
     });
   };
 
-  const handleSaveDocRecord = (vehicleKey: string, record: VehicleDocRecord) => {
+  const handleSaveDocRecord = (
+    vehicleKey: string,
+    record: VehicleDocRecord,
+    actionKind: 'scan' | 'edit' = 'scan'
+  ) => {
+    const docSummary = (record.items || [])
+      .map((item) => `${item.docType}: ${item.validUpto}`)
+      .join(', ');
     runCloudWrite(async () => {
       await saveVehicleDocCloud(vehicleKey, record);
-      logActivity(`Updated mParivahan: ${record.vehicle || vehicleKey}`);
+      logActivity(
+        `${actionKind === 'edit' ? 'Edited' : 'Scanned'} mParivahan: ${record.vehicle || vehicleKey}`,
+        'doc',
+        docSummary || undefined
+      );
     });
   };
 
   const handleDeleteDocRecord = (vehicleKey: string) => {
     runCloudWrite(async () => {
       await deleteVehicleDocCloud(vehicleKey);
-      logActivity(`Deleted mParivahan: ${vehicleKey}`);
+      logActivity(`Deleted mParivahan: ${vehicleKey}`, 'doc');
     });
   };
 
@@ -771,200 +895,231 @@ export default function App() {
             />
           )}
 
-          {page === 'quick' && (
-            <QuickEntryView
-              state={state}
-              isAdmin={isAdmin}
-              canQuickEntry={canQuickEntry}
-              onSubmitEntry={handleQuickSubmit}
-              onNotice={setNoticeMsg}
-            />
-          )}
-
-          {page === 'inc' && (
-            <IncomeView
-              state={state}
-              ym={ym}
-              isAdmin={isAdmin}
-              onChangeYm={setYm}
-              onSetEntry={handleSetIncomeEntry}
-              onSetDayEntries={handleSetDayEntries}
-              onNotice={setNoticeMsg}
-            />
-          )}
-
-          {page === 'rev' && (
-            <RevenueView
-              state={state}
-              year={fiscalYear}
-              onChangeYear={setFiscalYear}
-              onOpenMonth={(targetYm) => {
-                setYm(targetYm);
-                setPage('inc');
-              }}
-            />
-          )}
-
-          {page === 'mt' && (
-            <MaintenanceView
-              state={state}
-              isAdmin={isAdmin}
-              onAddEntry={handleAddMaintenance}
-              onUpdateEntry={handleUpdateMaintenance}
-              onDeleteEntry={handleDeleteMaintenance}
-              onConfirm={(message, action) => setConfirmState({ message, action })}
-              onNotice={setNoticeMsg}
-            />
-          )}
-
-          {page === 'due' && (
-            <DueListView
-              state={state}
-              activeDriver={activeDriver}
-              isAdmin={isAdmin}
-              onSelectDriver={setActiveDriver}
-              onAddEntry={handleAddDueEntry}
-              onUpdateEntry={(id, driver, entry) =>
-                runCloudWrite(() => updateDueEntryCloud(id, driver, entry))
+          {page !== 'home' && (
+            <Suspense
+              fallback={
+                <div className="glass-panel rounded-2xl p-8 flex items-center justify-center gap-2.5 text-sm text-slate-500 dark:text-slate-400">
+                  <Loader2 className="h-4 w-4 animate-spin text-lime-500" />
+                  <span>Loading {PAGE_TITLES[page]}…</span>
+                </div>
               }
-              onApproveEntry={handleApproveDueEntry}
-              onApproveAllForDriver={(driver) =>
-                runCloudWrite(() => approveAllDueForDriverCloud(state.dr[driver] || []))
-              }
-              onDeleteEntry={handleDeleteDueEntry}
-              onRegisterPerson={(input: DuePersonRegistrationInput) =>
-                runCloudWrite(() =>
-                  registerDuePersonCloud({
-                    ...input,
-                    currentState: state,
-                  })
-                )
-              }
-              onRenamePerson={(oldName, newName) =>
-                runCloudWrite(() => renameDriverCloud(oldName, newName, state))
-              }
-              onDeletePerson={(name) =>
-                runCloudWrite(() => deleteDriverCloud(name, state))
-              }
-              onConfirm={(message, action) => setConfirmState({ message, action })}
-              onNotice={setNoticeMsg}
-            />
-          )}
+            >
+              {page === 'quick' && (
+                <QuickEntryView
+                  state={state}
+                  isAdmin={isAdmin}
+                  canQuickEntry={canQuickEntry}
+                  onSubmitEntry={handleQuickSubmit}
+                  onNotice={setNoticeMsg}
+                />
+              )}
 
-          {page === 'docs' && (
-            <VehicleDocumentsPanel
-              state={state}
-              canEdit={canEditDocs}
-              onSaveDocRecord={handleSaveDocRecord}
-              onDeleteDocRecord={handleDeleteDocRecord}
-              onConfirm={(message, action) => setConfirmState({ message, action })}
-              onNotice={setNoticeMsg}
-            />
+              {page === 'inc' && (
+                <IncomeView
+                  state={state}
+                  ym={ym}
+                  isAdmin={isAdmin}
+                  onChangeYm={setYm}
+                  onSetEntry={handleSetIncomeEntry}
+                  onSetDayEntries={handleSetDayEntries}
+                  onNotice={setNoticeMsg}
+                />
+              )}
+
+              {page === 'rev' && (
+                <RevenueView
+                  state={state}
+                  year={fiscalYear}
+                  onChangeYear={setFiscalYear}
+                  onOpenMonth={(targetYm) => {
+                    setYm(targetYm);
+                    setPage('inc');
+                  }}
+                />
+              )}
+
+              {page === 'mt' && (
+                <MaintenanceView
+                  state={state}
+                  isAdmin={isAdmin}
+                  onAddEntry={handleAddMaintenance}
+                  onUpdateEntry={handleUpdateMaintenance}
+                  onDeleteEntry={handleDeleteMaintenance}
+                  onConfirm={(message, action) => setConfirmState({ message, action })}
+                  onNotice={setNoticeMsg}
+                />
+              )}
+
+              {page === 'due' && (
+                <DueListView
+                  state={state}
+                  activeDriver={activeDriver}
+                  isAdmin={isAdmin}
+                  onSelectDriver={setActiveDriver}
+                  onAddEntry={handleAddDueEntry}
+                  onUpdateEntry={(id, driver, entry) =>
+                    runCloudWrite(() => updateDueEntryCloud(id, driver, entry))
+                  }
+                  onApproveEntry={handleApproveDueEntry}
+                  onApproveAllForDriver={(driver) =>
+                    runCloudWrite(() => approveAllDueForDriverCloud(state.dr[driver] || []))
+                  }
+                  onDeleteEntry={handleDeleteDueEntry}
+                  onRegisterPerson={(input: DuePersonRegistrationInput) =>
+                    runCloudWrite(() =>
+                      registerDuePersonCloud({
+                        ...input,
+                        currentState: state,
+                      })
+                    )
+                  }
+                  onRenamePerson={(oldName, newName) =>
+                    runCloudWrite(() => renameDriverCloud(oldName, newName, state))
+                  }
+                  onDeletePerson={(name) =>
+                    runCloudWrite(() => deleteDriverCloud(name, state))
+                  }
+                  onConfirm={(message, action) => setConfirmState({ message, action })}
+                  onNotice={setNoticeMsg}
+                />
+              )}
+
+              {page === 'docs' && (
+                <VehicleDocumentsPanel
+                  state={state}
+                  canEdit={canEditDocs}
+                  onSaveDocRecord={handleSaveDocRecord}
+                  onDeleteDocRecord={handleDeleteDocRecord}
+                  onConfirm={(message, action) => setConfirmState({ message, action })}
+                  onNotice={setNoticeMsg}
+                />
+              )}
+            </Suspense>
           )}
 
           {page === 'users' && isAdmin && (
-            <UsersView
-              members={members}
-              currentUserUid={user.uid}
-              onChangeRole={(memberUid, displayName, nextRole) =>
-                runCloudWrite(async () => {
-                  await updateFleetMemberRoleCloud(memberUid, nextRole);
-                  logActivity(`Set role for ${displayName} to ${nextRole}`);
-                  const label =
-                    nextRole === 'owner'
-                      ? 'Owner'
-                      : nextRole === 'manager'
-                      ? 'Manager'
-                      : 'General (View Only)';
-                  setNoticeMsg(`Updated ${displayName} to ${label}.`);
-                })
+            <Suspense
+              fallback={
+                <div className="glass-panel rounded-2xl p-8 flex items-center justify-center gap-2.5 text-sm text-slate-500 dark:text-slate-400">
+                  <Loader2 className="h-4 w-4 animate-spin text-lime-500" />
+                  <span>Loading Users…</span>
+                </div>
               }
-            />
+            >
+              <UsersView
+                members={members}
+                currentUserUid={user.uid}
+                ownerName={accountDisplayName}
+                ownerEmail={user.email || ''}
+                onChangeRole={(memberUid, displayName, nextRole) =>
+                  runCloudWrite(async () => {
+                    await updateFleetMemberRoleCloud(memberUid, nextRole);
+                    const label =
+                      nextRole === 'owner'
+                        ? 'Owner'
+                        : nextRole === 'manager'
+                        ? 'Manager'
+                        : 'General (View Only)';
+                    logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
+                    setNoticeMsg(`Approved ${displayName} as ${label}.`);
+                  })
+                }
+              />
+            </Suspense>
           )}
 
           {page === 'admin' && isAdmin && (
-            <AdminView
-              state={state}
-              onUpdateTarget={(nextTarget) =>
-                runCloudWrite(() => updateFleetConfigCloud({ target: nextTarget }))
+            <Suspense
+              fallback={
+                <div className="glass-panel rounded-2xl p-8 flex items-center justify-center gap-2.5 text-sm text-slate-500 dark:text-slate-400">
+                  <Loader2 className="h-4 w-4 animate-spin text-lime-500" />
+                  <span>Loading Admin Panel…</span>
+                </div>
               }
-              onOnboardVehicle={(input) =>
-                runCloudWrite(() =>
-                  onboardVehicleCloud({
-                    ...input,
-                    currentState: state,
+            >
+              <AdminView
+                state={state}
+                onUpdateTarget={(nextTarget) =>
+                  runCloudWrite(() => updateFleetConfigCloud({ target: nextTarget }))
+                }
+                onOnboardVehicle={(input) =>
+                  runCloudWrite(() =>
+                    onboardVehicleCloud({
+                      ...input,
+                      currentState: state,
+                    })
+                  )
+                }
+                onExchangeVehicle={(oldName, newName, newDailyAmount) =>
+                  runCloudWrite(() =>
+                    exchangeVehicleCloud(oldName, newName, newDailyAmount, state)
+                  )
+                }
+                onToggleVehicleActive={(index) =>
+                  runCloudWrite(() => {
+                    const next = [...state.veh];
+                    if (next[index]) {
+                      const currentlyActive = next[index].active !== false;
+                      next[index] = { ...next[index], active: !currentlyActive };
+                    }
+                    return updateFleetConfigCloud({ veh: next });
                   })
-                )
-              }
-              onExchangeVehicle={(oldName, newName, newDailyAmount) =>
-                runCloudWrite(() =>
-                  exchangeVehicleCloud(oldName, newName, newDailyAmount, state)
-                )
-              }
-              onToggleVehicleActive={(index) =>
-                runCloudWrite(() => {
-                  const next = [...state.veh];
-                  if (next[index]) {
-                    const currentlyActive = next[index].active !== false;
-                    next[index] = { ...next[index], active: !currentlyActive };
-                  }
-                  return updateFleetConfigCloud({ veh: next });
-                })
-              }
-              onDeleteVehicleWithOption={(vehName, deleteHistory) =>
-                runCloudWrite(() =>
-                  deleteVehicleCloud(vehName, deleteHistory, state)
-                )
-              }
-              onSetIncomeCell={(targetYm, day, vehicle, amount) =>
-                handleSetIncomeEntry(targetYm, day, vehicle, amount)
-              }
-              onClearIncomeMonth={(targetYm) =>
-                runCloudWrite(() => clearIncomeMonthCloud(targetYm))
-              }
-              onAddMaintenance={handleAddMaintenance}
-              onUpdateMaintenanceById={(id, entry) =>
-                runCloudWrite(() => updateMaintenanceCloud(id, entry))
-              }
-              onDeleteMaintenanceById={(id) =>
-                runCloudWrite(() => deleteMaintenanceCloud(id))
-              }
-              onAddDueEntryAdmin={(driver, entry) =>
-                runCloudWrite(() => addDueEntryCloud(driver, entry, true))
-              }
-              onUpdateDueEntryById={(id, driver, entry) =>
-                runCloudWrite(() => updateDueEntryCloud(id, driver, entry))
-              }
-              onApproveDueEntryById={(id) =>
-                runCloudWrite(() => approveDueEntryCloud(id))
-              }
-              onDeleteDueEntryById={(id) =>
-                runCloudWrite(() => deleteDueEntryCloud(id))
-              }
-              onAddDriver={(input: DuePersonRegistrationInput) =>
-                runCloudWrite(() =>
-                  registerDuePersonCloud({
-                    ...input,
-                    currentState: state,
-                  })
-                )
-              }
-              onRenameDriver={(oldDriver, newDriver) =>
-                runCloudWrite(() => renameDriverCloud(oldDriver, newDriver, state))
-              }
-              onDeleteDriver={(driverName) =>
-                runCloudWrite(() => deleteDriverCloud(driverName, state))
-              }
-              onDeleteDocRecord={handleDeleteDocRecord}
-              onUpdateQuickEntry={(nextQf: QuickEntryConfig) =>
-                runCloudWrite(() => updateFleetConfigCloud({ qf: nextQf }))
-              }
-              onImportState={(nextState) => {
-                runCloudWrite(() => importBackupToCloud(nextState));
-              }}
-              onConfirm={(message, action) => setConfirmState({ message, action })}
-              onNotice={setNoticeMsg}
-            />
+                }
+                onDeleteVehicleWithOption={(vehName, deleteHistory) =>
+                  runCloudWrite(() =>
+                    deleteVehicleCloud(vehName, deleteHistory, state)
+                  )
+                }
+                onSetIncomeCell={(targetYm, day, vehicle, amount) =>
+                  handleSetIncomeEntry(targetYm, day, vehicle, amount)
+                }
+                onClearIncomeMonth={(targetYm) =>
+                  runCloudWrite(() => clearIncomeMonthCloud(targetYm))
+                }
+                onAddMaintenance={handleAddMaintenance}
+                onUpdateMaintenanceById={(id, entry) =>
+                  runCloudWrite(() => updateMaintenanceCloud(id, entry))
+                }
+                onDeleteMaintenanceById={(id) =>
+                  runCloudWrite(() => deleteMaintenanceCloud(id))
+                }
+                onAddDueEntryAdmin={(driver, entry) =>
+                  runCloudWrite(() => addDueEntryCloud(driver, entry, true))
+                }
+                onUpdateDueEntryById={(id, driver, entry) =>
+                  runCloudWrite(() => updateDueEntryCloud(id, driver, entry))
+                }
+                onApproveDueEntryById={(id) =>
+                  runCloudWrite(() => approveDueEntryCloud(id))
+                }
+                onDeleteDueEntryById={(id) =>
+                  runCloudWrite(() => deleteDueEntryCloud(id))
+                }
+                onAddDriver={(input: DuePersonRegistrationInput) =>
+                  runCloudWrite(() =>
+                    registerDuePersonCloud({
+                      ...input,
+                      currentState: state,
+                    })
+                  )
+                }
+                onRenameDriver={(oldDriver, newDriver) =>
+                  runCloudWrite(() => renameDriverCloud(oldDriver, newDriver, state))
+                }
+                onDeleteDriver={(driverName) =>
+                  runCloudWrite(() => deleteDriverCloud(driverName, state))
+                }
+                onDeleteDocRecord={handleDeleteDocRecord}
+                onUpdateQuickEntry={(nextQf: QuickEntryConfig) =>
+                  runCloudWrite(() => updateFleetConfigCloud({ qf: nextQf }))
+                }
+                onImportState={(nextState) => {
+                  runCloudWrite(() => importBackupToCloud(nextState));
+                }}
+                onConfirm={(message, action) => setConfirmState({ message, action })}
+                onNotice={setNoticeMsg}
+              />
+            </Suspense>
           )}
           </div>
         </main>

@@ -12,6 +12,7 @@
 6. **Maintenance & Due Ledger Admin Lock**: Creating, editing, approving, or deleting Maintenance and Due List records is strictly restricted to `isAdmin()`.
 7. **mParivahan Manager & Owner Access**: Verified Managers and Owners (`isManagerOrAdmin`) can create, update, and delete `/fleets/{fleetId}/vehicleDocs/{plateKey}`; Viewers are strictly read-only.
 8. **Strict Temporal & ID Integrity**: `createdAt`/`updatedAt`/`lastActiveAt` (when modified) must match `request.time`, `createdAt`/`createdBy`/`fleetId` are immutable after creation, and all doc IDs match `^[a-zA-Z0-9_\-]+$`.
+9. **Immutable Member Activity Logs**: `/fleets/{fleetId}/members/{memberId}/activities/{activityId}` records every sign-in, sign-out, page visit, and Manager/Owner action (`entry`, `doc`, `visit`, `auth`, `admin`). Only the owning user can create entries for their own UID (`uid == request.auth.uid`, `createdAt == request.time`), only that user or `isAdmin()` can read/list them, and logs are append-only (`update`/`delete: false`).
 
 ## 2. Adversarial Payloads
 1. **Unauthenticated read** of `/fleets/main/incomeMonths/2026-10` -> `PERMISSION_DENIED`.
@@ -26,3 +27,5 @@
 10. **Viewer deletion/write of mParivahan vehicle document** `/fleets/main/vehicleDocs/WB16BG9234` -> `PERMISSION_DENIED`.
 11. **Oversized base64 poisoning** (> 200KB `ph` or > 128 byte doc ID) -> `PERMISSION_DENIED`.
 12. **Blanket list query without `fleetId` filter** on `/fleets/main/dueEntries` by non-member -> `PERMISSION_DENIED`.
+13. **Cross-user activity log tampering** updating or deleting `/fleets/main/members/{uid}/activities/{id}` -> `PERMISSION_DENIED`.
+

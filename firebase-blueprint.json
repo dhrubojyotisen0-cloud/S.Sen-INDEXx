@@ -34,6 +34,21 @@
       },
       "required": ["fleetId", "uid", "displayName", "role", "joinedAt"]
     },
+    "MemberActivity": {
+      "title": "MemberActivity",
+      "description": "Immutable chronological audit log of member sign-ins, visits, Quick Entries, mParivahan scans/edits, and admin changes.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "category": { "type": "string", "enum": ["entry", "doc", "visit", "auth", "admin"] },
+        "action": { "type": "string", "maxLength": 160 },
+        "detail": { "type": "string", "maxLength": 240 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fleetId", "uid", "category", "action", "createdAt"]
+    },
     "IncomeMonth": {
       "title": "IncomeMonth",
       "description": "Daily income entries keyed by day|vehicle for a single YYYY-MM calendar month.",
@@ -118,6 +133,10 @@
     "/fleets/{fleetId}/members/{memberId}": {
       "schema": { "$ref": "#/entities/FleetMember" },
       "description": "Membership gate controlling live read and operator write access to fleet subcollections."
+    },
+    "/fleets/{fleetId}/members/{memberId}/activities/{activityId}": {
+      "schema": { "$ref": "#/entities/MemberActivity" },
+      "description": "Append-only per-member chronological activity history."
     },
     "/fleets/{fleetId}/incomeMonths/{ym}": {
       "schema": { "$ref": "#/entities/IncomeMonth" },

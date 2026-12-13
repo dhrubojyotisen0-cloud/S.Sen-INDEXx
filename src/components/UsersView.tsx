@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import {
   Users,
   Search,
@@ -10,13 +10,29 @@ import {
   Activity,
   Lock,
   Mail,
+  ChevronRight,
+  Zap,
+  Car,
+  LogIn,
+  CheckCircle2,
+  Loader2,
+  CalendarClock,
 } from 'lucide-react';
-import type { FleetMemberRecord, UserRole } from '../types/fleet';
+import type {
+  ActivityCategory,
+  FleetMemberRecord,
+  MemberActivityRecord,
+  UserRole,
+} from '../types/fleet';
 import { ADMIN_EMAIL } from '../firebase';
+import { subscribeMemberActivitiesCloud } from '../services/fleetFirestore';
+import { Modal } from './Modal';
 
 interface UsersViewProps {
   members: FleetMemberRecord[];
   currentUserUid: string;
+  ownerName: string;
+  ownerEmail: string;
   onChangeRole: (memberUid: string, displayName: string, nextRole: UserRole) => void;
 }
 
@@ -26,6 +42,7 @@ const ROLE_META: Record<
     label: string;
     shortLabel: string;
     desc: string;
+    permissions: string[];
     badgeClass: string;
   }
 > = {
@@ -33,6 +50,11 @@ const ROLE_META: Record<
     label: 'General (View Only)',
     shortLabel: 'View Only',
     desc: 'View all tabs only. No Quick Entry or edits anywhere.',
+    permissions: [
+      'View Dashboard, Income, Revenue, Maintenance, Due List & mParivahan',
+      'Cannot submit Quick Entry or add/edit/delete any data',
+      'Sign-in, sign-out, and page visits are logged in activity history',
+    ],
     badgeClass:
       'border border-slate-300/80 dark:border-slate-700 bg-slate-200/70 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200',
   },
@@ -40,6 +62,11 @@ const ROLE_META: Record<
     label: 'Manager',
     shortLabel: 'Manager',
     desc: 'Quick Entry + full mParivahan access + view all ledgers.',
+    permissions: [
+      'Submit Quick Entry (append-only new daily collections)',
+      'Full mParivahan control (scan, upload, edit, update & delete docs)',
+      'View-only access on Income, Revenue, Maintenance & Due List',
+    ],
     badgeClass:
       'border border-lime-500/40 bg-lime-500/15 text-lime-800 dark:text-lime-200',
   },
@@ -47,6 +74,11 @@ const ROLE_META: Record<
     label: 'Owner (Admin)',
     shortLabel: 'Owner',
     desc: 'Full control over Income, Maintenance, Due List, Users & Admin.',
+    permissions: [
+      'Full edit & delete control across Income, Maintenance & Due List',
+      'Manage vehicles, targets, backups & approvals in Admin Panel',
+      'Manage Gmail users, role approvals & activity history in Users',
+    ],
     badgeClass:
       'border border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200',
   },
@@ -70,21 +102,106 @@ function formatLastActive(ts: number | null): { relative: string; exact: string 
   const exact = d.toLocaleString('en-IN', {
     day: '2-digit',
     month: 'short',
+    year: 'numeric',
     hour: '2-digit',
     minute: '2-digit',
+    second: '2-digit',
     hour12: true,
   });
 
   return { relative, exact };
 }
 
+function getActivityMeta(category: ActivityCategory) {
+  switch (category) {
+    case 'entry':
+      return {
+        label: 'Entry',
+        icon: Zap,
+        pillClass:
+          'border border-lime-500/40 bg-lime-500/15 text-lime-800 dark:text-lime-200',
+      };
+    case 'doc':
+      return {
+        label: 'mParivahan',
+        icon: Car,
+        pillClass:
+          'border border-teal-500/40 bg-teal-500/15 text-teal-800 dark:text-teal-200',
+      };
+    case 'admin':
+      return {
+        label: 'Admin',
+        icon: ShieldCheck,
+        pillClass:
+          'border border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200',
+      };
+    case 'auth':
+      return {
+        label: 'Auth',
+        icon: LogIn,
+        pillClass:
+          'border border-amber-500/40 bg-amber-500/15 text-amber-800 dark:text-amber-200',
+      };
+    default:
+      return {
+        label: 'Visit',
+        icon: Eye,
+        pillClass:
+          'border border-slate-300/80 dark:border-slate-700 bg-slate-200/60 dark:bg-slate-800/80 text-slate-700 dark:text-slate-300',
+      };
+  }
+}
+
 export function UsersView({
   members,
   currentUserUid,
+  ownerName,
+  ownerEmail,
   onChangeRole,
 }: UsersViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'ALL' | UserRole>('ALL');
+
+  // Owner Role Approval Modal state
+  const [approvalModal, setApprovalModal] = useState<{
+    member: FleetMemberRecord;
+    targetRole: UserRole;
+  } | null>(null);
+  const [approvalConfirmed, setApprovalConfirmed] = useState(false);
+
+  // Full Activity History Modal state
+  const [historyMember, setHistoryMember] = useState<FleetMemberRecord | null>(null);
+  const [activities, setActivities] = useState<MemberActivityRecord[]>([]);
+  const [activitiesLoading, setActivitiesLoading] = useState(false);
+  const [activitiesError, setActivitiesError] = useState<string | null>(null);
+  const [activityFilter, setActivityFilter] = useState<'all' | 'changes' | 'visits'>('all');
+
+  useEffect(() => {
+    if (!historyMember) {
+      setActivities([]);
+      setActivitiesError(null);
+      setActivitiesLoading(false);
+      return;
+    }
+
+    setActivitiesLoading(true);
+    setActivitiesError(null);
+    setActivityFilter(historyMember.role === 'manager' ? 'changes' : 'all');
+
+    const unsub = subscribeMemberActivitiesCloud(
+      historyMember.uid,
+      (list) => {
+        setActivities(list);
+        setActivitiesLoading(false);
+      },
+      (err) => {
+        setActivitiesError(err.message || 'Unable to load activity log.');
+        setActivitiesLoading(false);
+      }
+    );
+
+    return () => unsub();
+  }, [historyMember]);
 
   const counts = useMemo(() => {
     let viewer = 0;
@@ -111,6 +228,42 @@ export function UsersView({
     });
   }, [members, roleFilter, searchQuery]);
 
+  const entryAndChangeCount = useMemo(
+    () =>
+      activities.filter(
+        (a) => a.category === 'entry' || a.category === 'doc' || a.category === 'admin'
+      ).length,
+    [activities]
+  );
+
+  const filteredActivities = useMemo(() => {
+    if (activityFilter === 'changes') {
+      return activities.filter(
+        (a) => a.category === 'entry' || a.category === 'doc' || a.category === 'admin'
+      );
+    }
+    if (activityFilter === 'visits') {
+      return activities.filter((a) => a.category === 'visit' || a.category === 'auth');
+    }
+    return activities;
+  }, [activities, activityFilter]);
+
+  const openApprovalFlow = (member: FleetMemberRecord, targetRole: UserRole) => {
+    setApprovalConfirmed(false);
+    setApprovalModal({ member, targetRole });
+  };
+
+  const handleConfirmApproval = () => {
+    if (!approvalModal || !approvalConfirmed) return;
+    onChangeRole(
+      approvalModal.member.uid,
+      approvalModal.member.displayName,
+      approvalModal.targetRole
+    );
+    setApprovalModal(null);
+    setApprovalConfirmed(false);
+  };
+
   return (
     <div className="space-y-5">
       {/* Header + Summary Counts */}
@@ -125,7 +278,7 @@ export function UsersView({
                 Users &amp; Access Control
               </h2>
               <p className="text-xs text-slate-600 dark:text-slate-300">
-                Monitor signed-in Gmail accounts, last activity, and assign General, Manager, or Owner permissions.
+                Tap any user&apos;s Last Activity to inspect their complete timestamped history, or approve Manager / Owner roles.
               </p>
             </div>
           </div>
@@ -264,12 +417,12 @@ export function UsersView({
                 key={member.uid}
                 className="glass-panel rounded-2xl p-4 sm:p-5 flex flex-col lg:flex-row lg:items-center lg:justify-between gap-4"
               >
-                {/* Identity + Activity */}
+                {/* Identity + Clickable Last Activity */}
                 <div className="flex items-start gap-3.5 min-w-0 flex-1">
                   <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-lime-500/15 border border-lime-500/30 font-display text-base font-bold text-lime-800 dark:text-lime-200">
                     {initial}
                   </div>
-                  <div className="min-w-0 flex-1 space-y-1.5">
+                  <div className="min-w-0 flex-1 space-y-2">
                     <div className="flex flex-wrap items-center gap-2">
                       <span className="text-sm font-bold text-slate-950 dark:text-white truncate">
                         {member.displayName}
@@ -302,16 +455,24 @@ export function UsersView({
                       <span className="inline-flex items-center gap-1.5 text-slate-500 dark:text-slate-400 whitespace-nowrap">
                         <Clock className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400 shrink-0" />
                         <span>
-                          {timeInfo.relative} ({timeInfo.exact})
+                          {timeInfo.relative} · {timeInfo.exact}
                         </span>
                       </span>
                     </div>
 
-                    <div className="inline-flex items-center gap-1.5 rounded-lg bg-slate-100/80 dark:bg-slate-900/70 border border-slate-200/70 dark:border-slate-800 px-2.5 py-1 text-xs text-slate-700 dark:text-slate-200">
+                    <button
+                      type="button"
+                      onClick={() => setHistoryMember(member)}
+                      className="group inline-flex max-w-full items-center gap-2 rounded-xl bg-slate-100/85 dark:bg-slate-900/75 border border-slate-200/80 dark:border-slate-700/80 hover:border-lime-500/60 dark:hover:border-lime-400/60 px-3 py-1.5 text-xs text-slate-700 dark:text-slate-200 transition-colors cursor-pointer"
+                    >
                       <Activity className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400 shrink-0" />
-                      <span className="font-medium">Last activity:</span>
+                      <span className="font-semibold shrink-0">Last activity:</span>
                       <span className="truncate">{member.lastAction || 'Signed in'}</span>
-                    </div>
+                      <span className="inline-flex items-center gap-0.5 text-[11px] font-semibold text-lime-700 dark:text-lime-300 shrink-0 ml-1">
+                        <span>Full List</span>
+                        <ChevronRight className="h-3.5 w-3.5 group-hover:translate-x-0.5 transition-transform" />
+                      </span>
+                    </button>
                   </div>
                 </div>
 
@@ -335,7 +496,7 @@ export function UsersView({
                             type="button"
                             onClick={() => {
                               if (!active) {
-                                onChangeRole(member.uid, member.displayName, r);
+                                openApprovalFlow(member, r);
                               }
                             }}
                             className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
@@ -356,6 +517,254 @@ export function UsersView({
           })
         )}
       </div>
+
+      {/* Owner Role Approval Page / Modal */}
+      <Modal
+        open={Boolean(approvalModal)}
+        onClose={() => {
+          setApprovalModal(null);
+          setApprovalConfirmed(false);
+        }}
+        title={
+          approvalModal
+            ? approvalModal.targetRole === 'viewer'
+              ? 'Confirm Role Change — View Only'
+              : `Owner Approval — Grant ${ROLE_META[approvalModal.targetRole].shortLabel} Access`
+            : ''
+        }
+        maxWidthClass="max-w-md"
+      >
+        {approvalModal && (
+          <div className="space-y-4">
+            {/* Official Owner Verification Banner */}
+            <div className="rounded-xl border border-lime-500/35 bg-lime-500/10 p-3.5 flex items-start gap-3">
+              <ShieldCheck className="h-5 w-5 text-lime-700 dark:text-lime-300 shrink-0 mt-0.5" />
+              <div className="text-xs leading-relaxed text-slate-800 dark:text-slate-100">
+                <div className="font-bold">Owner Authorization Required</div>
+                <p className="mt-0.5 text-slate-600 dark:text-slate-300">
+                  Signed in as Owner: <span className="font-semibold">{ownerName}</span>{' '}
+                  <span className="font-mono text-[11px]">({ownerEmail})</span>
+                </p>
+              </div>
+            </div>
+
+            {/* Target User + Role Transition */}
+            <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-2.5">
+              <div className="flex items-center justify-between gap-2">
+                <div className="min-w-0">
+                  <div className="text-sm font-bold text-slate-950 dark:text-white truncate">
+                    {approvalModal.member.displayName}
+                  </div>
+                  <div className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate">
+                    {approvalModal.member.email || approvalModal.member.uid}
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex items-center gap-2 pt-1 text-xs">
+                <span
+                  className={`rounded-md px-2 py-0.5 font-semibold ${ROLE_META[approvalModal.member.role].badgeClass}`}
+                >
+                  {ROLE_META[approvalModal.member.role].shortLabel}
+                </span>
+                <span className="text-slate-400 font-bold">→</span>
+                <span
+                  className={`rounded-md px-2 py-0.5 font-semibold ${ROLE_META[approvalModal.targetRole].badgeClass}`}
+                >
+                  {ROLE_META[approvalModal.targetRole].label}
+                </span>
+              </div>
+            </div>
+
+            {/* Permissions Being Approved */}
+            <div className="space-y-2">
+              <span className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Permissions for {ROLE_META[approvalModal.targetRole].label}:
+              </span>
+              <ul className="space-y-1.5">
+                {ROLE_META[approvalModal.targetRole].permissions.map((perm) => (
+                  <li
+                    key={perm}
+                    className="flex items-start gap-2 text-xs text-slate-600 dark:text-slate-300"
+                  >
+                    <CheckCircle2 className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400 shrink-0 mt-0.5" />
+                    <span>{perm}</span>
+                  </li>
+                ))}
+              </ul>
+            </div>
+
+            {/* Explicit Owner Approval Checkbox */}
+            <label className="flex items-start gap-2.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={approvalConfirmed}
+                onChange={(e) => setApprovalConfirmed(e.target.checked)}
+                className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-lime-500"
+              />
+              <span className="text-xs font-medium text-slate-800 dark:text-slate-200 leading-relaxed">
+                I confirm I am the Owner and I approve{' '}
+                <span className="font-bold">{approvalModal.member.displayName}</span> as{' '}
+                <span className="font-bold">
+                  {ROLE_META[approvalModal.targetRole].label}
+                </span>
+                .
+              </span>
+            </label>
+
+            <div className="flex justify-end gap-2 pt-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setApprovalModal(null);
+                  setApprovalConfirmed(false);
+                }}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                disabled={!approvalConfirmed}
+                onClick={handleConfirmApproval}
+                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] disabled:opacity-45 disabled:cursor-not-allowed"
+              >
+                Approve as {ROLE_META[approvalModal.targetRole].shortLabel}
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Complete Timestamped Activity History Modal */}
+      <Modal
+        open={Boolean(historyMember)}
+        onClose={() => setHistoryMember(null)}
+        title={
+          historyMember
+            ? `Activity History — ${historyMember.displayName}`
+            : ''
+        }
+        maxWidthClass="max-w-2xl"
+      >
+        {historyMember && (
+          <div className="space-y-4">
+            {/* User Header */}
+            <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 px-3.5 py-2.5">
+              <div className="min-w-0">
+                <div className="flex items-center gap-2">
+                  <span className="text-sm font-bold text-slate-950 dark:text-white truncate">
+                    {historyMember.displayName}
+                  </span>
+                  <span
+                    className={`rounded-md px-2 py-0.5 text-[11px] font-semibold ${ROLE_META[historyMember.role].badgeClass}`}
+                  >
+                    {ROLE_META[historyMember.role].shortLabel}
+                  </span>
+                </div>
+                <p className="text-xs font-mono text-slate-500 dark:text-slate-400 truncate mt-0.5">
+                  {historyMember.email || historyMember.uid}
+                </p>
+              </div>
+              <div className="text-right text-xs text-slate-500 dark:text-slate-400 font-mono">
+                {activities.length} logged · {entryAndChangeCount} entries
+              </div>
+            </div>
+
+            {/* Filter Tabs */}
+            <div className="flex flex-wrap items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+              {(
+                [
+                  { id: 'all', label: `All Activity (${activities.length})` },
+                  { id: 'changes', label: `Entries & Edits (${entryAndChangeCount})` },
+                  {
+                    id: 'visits',
+                    label: `Visits & Sign-ins (${activities.length - entryAndChangeCount})`,
+                  },
+                ] as const
+              ).map((tab) => (
+                <button
+                  key={tab.id}
+                  type="button"
+                  onClick={() => setActivityFilter(tab.id)}
+                  className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                    activityFilter === tab.id
+                      ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                      : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                  }`}
+                >
+                  {tab.label}
+                </button>
+              ))}
+            </div>
+
+            {/* Activity Timeline List */}
+            {activitiesLoading ? (
+              <div className="py-10 flex items-center justify-center gap-2 text-sm text-slate-500 dark:text-slate-400">
+                <Loader2 className="h-4 w-4 animate-spin text-lime-500" />
+                <span>Loading complete activity history…</span>
+              </div>
+            ) : activitiesError ? (
+              <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300">
+                {activitiesError}
+              </div>
+            ) : filteredActivities.length === 0 ? (
+              <div className="rounded-xl border border-dashed border-slate-300 dark:border-slate-700 px-4 py-8 text-center text-xs text-slate-500 dark:text-slate-400 space-y-1">
+                <p className="font-semibold text-slate-700 dark:text-slate-300">
+                  No activity logged under this filter yet.
+                </p>
+                {historyMember.lastAction && (
+                  <p>
+                    Latest recorded summary: <span className="font-medium">{historyMember.lastAction}</span>
+                  </p>
+                )}
+              </div>
+            ) : (
+              <div className="max-h-[54vh] overflow-y-auto divide-y divide-slate-200/70 dark:divide-slate-800/80 rounded-xl border border-slate-200/80 dark:border-slate-800/80">
+                {filteredActivities.map((act) => {
+                  const meta = getActivityMeta(act.category);
+                  const Icon = meta.icon;
+                  const tsInfo = formatLastActive(act.createdAt);
+
+                  return (
+                    <div
+                      key={act.id}
+                      className="px-3.5 py-3 flex flex-col sm:flex-row sm:items-center sm:justify-between gap-2 hover:bg-slate-50/70 dark:hover:bg-slate-800/30 transition-colors"
+                    >
+                      <div className="flex items-start gap-3 min-w-0">
+                        <span
+                          className={`inline-flex items-center gap-1 rounded-md px-2 py-1 text-[11px] font-semibold shrink-0 mt-0.5 ${meta.pillClass}`}
+                        >
+                          <Icon className="h-3 w-3" />
+                          <span>{meta.label}</span>
+                        </span>
+                        <div className="min-w-0">
+                          <div className="text-xs sm:text-sm font-semibold text-slate-900 dark:text-slate-100 break-words">
+                            {act.action}
+                          </div>
+                          {act.detail && (
+                            <div className="text-[11px] text-slate-600 dark:text-slate-400 mt-0.5 break-words">
+                              {act.detail}
+                            </div>
+                          )}
+                        </div>
+                      </div>
+
+                      <div className="flex sm:flex-col sm:items-end items-center justify-between gap-1 shrink-0 text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400 pl-8 sm:pl-0">
+                        <span className="inline-flex items-center gap-1 text-slate-700 dark:text-slate-300 font-semibold">
+                          <CalendarClock className="h-3 w-3 text-lime-600 dark:text-lime-400" />
+                          {tsInfo.exact}
+                        </span>
+                        <span>{tsInfo.relative}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
+          </div>
+        )}
+      </Modal>
     </div>
   );
 }

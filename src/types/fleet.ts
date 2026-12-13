@@ -2,6 +2,17 @@ export type PageView = 'home' | 'quick' | 'inc' | 'rev' | 'mt' | 'due' | 'docs' 
 
 export type UserRole = 'viewer' | 'manager' | 'owner';
 
+export type ActivityCategory = 'entry' | 'doc' | 'visit' | 'auth' | 'admin';
+
+export interface MemberActivityRecord {
+  id: string;
+  uid: string;
+  category: ActivityCategory;
+  action: string;
+  detail?: string;
+  createdAt: number | null;
+}
+
 export interface FleetMemberRecord {
   uid: string;
   displayName: string;

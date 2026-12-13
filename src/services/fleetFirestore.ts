@@ -4,6 +4,7 @@ import {
   deleteDoc,
   doc,
   getDoc,
+  getDocFromCache,
   limit,
   onSnapshot,
   query,
@@ -24,10 +25,12 @@ import {
   OperationType,
 } from '../firebase';
 import type {
+  ActivityCategory,
   AppState,
   DueEntry,
   FleetMemberRecord,
   MaintenanceEntry,
+  MemberActivityRecord,
   QuickEntryConfig,
   UserRole,
   Vehicle,
@@ -237,27 +240,49 @@ async function seedFleetCollections(uid: string, initialState: AppState): Promis
   }
 }
 
+async function appendMemberActivityDoc(
+  uid: string,
+  category: ActivityCategory,
+  action: string,
+  detail?: string
+): Promise<void> {
+  if (!uid || !action.trim()) return;
+  const actId = makeSafeDocId('act');
+  const cleanAction = action.trim().slice(0, 160);
+  const cleanDetail = detail ? detail.trim().slice(0, 240) : '';
+  const payload: Record<string, unknown> = {
+    id: actId,
+    fleetId: FLEET_ID,
+    uid,
+    category,
+    action: cleanAction,
+    createdAt: serverTimestamp(),
+  };
+  if (cleanDetail) {
+    payload.detail = cleanDetail;
+  }
+  try {
+    await setDoc(
+      doc(db, 'fleets', FLEET_ID, 'members', uid, 'activities', actId),
+      payload
+    );
+  } catch {
+    // Silent fallback so audit write never blocks user UX
+  }
+}
+
 export async function ensureWorkspaceAndJoin(
   user: User,
-  localBootstrap: AppState
+  localBootstrap: AppState | (() => AppState)
 ): Promise<void> {
   const memberPath = `fleets/${FLEET_ID}/members/${user.uid}`;
   const memberRef = doc(db, 'fleets', FLEET_ID, 'members', user.uid);
-
-  let memberSnap;
-  try {
-    memberSnap = await getDoc(memberRef);
-  } catch (err) {
-    handleFirestoreError(err, OperationType.GET, memberPath);
-  }
-
   const isPrimaryAdmin = isVerifiedAdminUser(user);
   const displayName = (user.displayName || user.email || 'User').trim().slice(0, 80);
   const email = (user.email || '').trim().toLowerCase().slice(0, 160);
   const initialRole: UserRole = isPrimaryAdmin ? 'owner' : 'viewer';
 
-  if (memberSnap.exists()) {
-    const existingData = memberSnap.data();
+  const syncExistingMemberInBackground = (currentRole: unknown) => {
     const updatePayload: Record<string, unknown> = {
       displayName,
       lastActiveAt: serverTimestamp(),
@@ -266,14 +291,33 @@ export async function ensureWorkspaceAndJoin(
     if (email) {
       updatePayload.email = email;
     }
-    if (isPrimaryAdmin && existingData.role !== 'owner') {
+    if (isPrimaryAdmin && currentRole !== 'owner') {
       updatePayload.role = 'owner';
     }
-    try {
-      await updateDoc(memberRef, updatePayload);
-    } catch {
-      // Non-fatal: membership still exists; activity sync will retry on next action
+    void updateDoc(memberRef, updatePayload).catch(() => {});
+    void appendMemberActivityDoc(user.uid, 'auth', 'Signed in / Opened Aupna Auto');
+  };
+
+  // Fast path: check Firestore local IndexedDB cache first (~2ms) so app launch is never blocked
+  try {
+    const cachedSnap = await getDocFromCache(memberRef);
+    if (cachedSnap.exists()) {
+      syncExistingMemberInBackground(cachedSnap.data().role);
+      return;
     }
+  } catch {
+    // Cache miss — fall back to server check for first-time setup
+  }
+
+  let memberSnap;
+  try {
+    memberSnap = await getDoc(memberRef);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, memberPath);
+  }
+
+  if (memberSnap.exists()) {
+    syncExistingMemberInBackground(memberSnap.data().role);
     return;
   }
 
@@ -289,21 +333,24 @@ export async function ensureWorkspaceAndJoin(
       lastActiveAt: serverTimestamp(),
       lastAction: 'Joined Aupna Auto',
     });
+    void appendMemberActivityDoc(user.uid, 'auth', 'Joined Aupna Auto');
     return;
   } catch {
     // If fleets/main does not exist yet, initialize it atomically with member doc
   }
 
+  const seedData =
+    typeof localBootstrap === 'function' ? localBootstrap() : localBootstrap;
   const fleetRef = doc(db, 'fleets', FLEET_ID);
   try {
     const batch = writeBatch(db);
     batch.set(fleetRef, {
       fleetId: FLEET_ID,
       ownerUid: user.uid,
-      target: Math.max(0, Number(localBootstrap.target) || 30000),
-      veh: sanitizeVehicles(localBootstrap.veh),
-      drList: sanitizeDrivers(localBootstrap.dr),
-      qf: sanitizeQuickEntry(localBootstrap.qf),
+      target: Math.max(0, Number(seedData.target) || 30000),
+      veh: sanitizeVehicles(seedData.veh),
+      drList: sanitizeDrivers(seedData.dr),
+      qf: sanitizeQuickEntry(seedData.qf),
       seeded: true,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
@@ -320,7 +367,8 @@ export async function ensureWorkspaceAndJoin(
       lastAction: 'Initialized Aupna Auto workspace',
     });
     await batch.commit();
-    await seedFleetCollections(user.uid, localBootstrap);
+    void appendMemberActivityDoc(user.uid, 'auth', 'Initialized Aupna Auto workspace');
+    await seedFleetCollections(user.uid, seedData);
   } catch (err) {
     // Handle rare race where another user initialized fleets/main milliseconds earlier
     try {
@@ -334,6 +382,7 @@ export async function ensureWorkspaceAndJoin(
         lastActiveAt: serverTimestamp(),
         lastAction: 'Joined Aupna Auto',
       });
+      void appendMemberActivityDoc(user.uid, 'auth', 'Joined Aupna Auto');
     } catch (joinErr) {
       handleFirestoreError(joinErr || err, OperationType.WRITE, `fleets/${FLEET_ID}`);
     }
@@ -342,14 +391,17 @@ export async function ensureWorkspaceAndJoin(
 
 export async function recordMemberActivityCloud(
   uid: string,
-  action: string
+  action: string,
+  category: ActivityCategory = 'visit',
+  detail?: string
 ): Promise<void> {
   if (!uid || !action.trim()) return;
   const memberRef = doc(db, 'fleets', FLEET_ID, 'members', uid);
   const currentUser = auth.currentUser;
+  const cleanAction = action.trim().slice(0, 160);
   const payload: Record<string, unknown> = {
     lastActiveAt: serverTimestamp(),
-    lastAction: action.trim().slice(0, 160),
+    lastAction: cleanAction,
   };
   if (currentUser?.uid === uid) {
     const cleanName = (currentUser.displayName || currentUser.email || 'User').trim().slice(0, 80);
@@ -358,11 +410,55 @@ export async function recordMemberActivityCloud(
       payload.email = currentUser.email.trim().toLowerCase().slice(0, 160);
     }
   }
-  try {
-    await updateDoc(memberRef, payload);
-  } catch {
-    // Silent fallback so background activity logging never disrupts user actions
-  }
+  await Promise.all([
+    updateDoc(memberRef, payload).catch(() => {}),
+    appendMemberActivityDoc(uid, category, cleanAction, detail),
+  ]);
+}
+
+export function subscribeMemberActivitiesCloud(
+  memberUid: string,
+  onActivities: (activities: MemberActivityRecord[]) => void,
+  onAsyncError: (error: Error) => void
+): Unsubscribe {
+  const path = `fleets/${FLEET_ID}/members/${memberUid}/activities`;
+  return onSnapshot(
+    query(collection(db, path), where('uid', '==', memberUid), limit(200)),
+    (snap) => {
+      const list: MemberActivityRecord[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const createdAt =
+          d.createdAt && typeof d.createdAt.toMillis === 'function'
+            ? d.createdAt.toMillis()
+            : snap.metadata.hasPendingWrites
+            ? Date.now()
+            : null;
+        const cat = d.category;
+        const category: ActivityCategory =
+          cat === 'entry' || cat === 'doc' || cat === 'visit' || cat === 'auth' || cat === 'admin'
+            ? cat
+            : 'visit';
+        list.push({
+          id: String(d.id || docSnap.id),
+          uid: String(d.uid || memberUid),
+          category,
+          action: String(d.action || 'Activity'),
+          detail: typeof d.detail === 'string' ? d.detail : undefined,
+          createdAt,
+        });
+      });
+      list.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      onActivities(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onAsyncError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
 }
 
 export function subscribeCurrentMemberRole(

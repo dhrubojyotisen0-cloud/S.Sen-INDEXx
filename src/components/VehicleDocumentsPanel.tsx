@@ -32,7 +32,11 @@ import { Modal } from './Modal';
 interface VehicleDocumentsPanelProps {
   state: AppState;
   canEdit: boolean;
-  onSaveDocRecord: (vehicle: string, record: VehicleDocRecord) => void;
+  onSaveDocRecord: (
+    vehicle: string,
+    record: VehicleDocRecord,
+    actionKind?: 'scan' | 'edit'
+  ) => void;
   onDeleteDocRecord: (vehicle: string) => void;
   onConfirm: (msg: string, action: () => void) => void;
   onNotice?: (msg: string) => void;
@@ -108,7 +112,8 @@ export function VehicleDocumentsPanel({
     incomingItems: VehicleDocumentItem[],
     thumbDataUrl: string,
     vehicleClass?: string,
-    registrationDate?: string
+    registrationDate?: string,
+    actionKind: 'scan' | 'edit' = 'scan'
   ) => {
     const normalizedKey = normalizePlateKey(exactPlate) || exactPlate;
     const existingEntry = Object.entries(state.docs || {}).find(
@@ -136,7 +141,7 @@ export function VehicleDocumentsPanel({
       items: Array.from(mergedItemsMap.values()),
     };
 
-    onSaveDocRecord(recordKey, record);
+    onSaveDocRecord(recordKey, record, actionKind);
   };
 
   const handleUploadClick = () => {
@@ -277,13 +282,17 @@ export function VehicleDocumentsPanel({
       return;
     }
 
-    onSaveDocRecord(editRecordModal.recordKey, {
-      ...existing,
-      vehicle: cleanVehicle,
-      detectedNumber: cleanVehicle,
-      updatedAt: new Date().toISOString().slice(0, 10),
-      items: cleanItems,
-    });
+    onSaveDocRecord(
+      editRecordModal.recordKey,
+      {
+        ...existing,
+        vehicle: cleanVehicle,
+        detectedNumber: cleanVehicle,
+        updatedAt: new Date().toISOString().slice(0, 10),
+        items: cleanItems,
+      },
+      'edit'
+    );
     setEditRecordModal(null);
     onNotice?.(`Updated mParivahan documents for ${cleanVehicle}.`);
   };
