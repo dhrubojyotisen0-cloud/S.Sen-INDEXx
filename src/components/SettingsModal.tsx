@@ -1,6 +1,7 @@
 import { Modal } from './Modal';
 import { Moon, Sun, ShieldCheck, LogOut, LogIn, User } from 'lucide-react';
 import type { AppSettings, PageView } from '../types/fleet';
+import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
   open: boolean;
@@ -151,6 +152,7 @@ export function SettingsModal({
             <LogOut className="h-4 w-4" />
             <span>Sign Out</span>
           </button>
+          <PWAInstallButton variant="full" />
         </div>
       </div>
     </Modal>

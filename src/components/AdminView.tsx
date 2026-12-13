@@ -1,51 +1,159 @@
-import React, { useState } from 'react';
-import { Plus, Download, Upload } from 'lucide-react';
-import type { AppState, QuickEntryConfig, Vehicle } from '../types/fleet';
-import { applyHistoricalImports, formatCurrency } from '../data/seed';
+import React, { useEffect, useMemo, useState } from 'react';
+import {
+  Plus,
+  Download,
+  Upload,
+  Pencil,
+  Trash2,
+  ArrowLeftRight,
+  CheckCircle2,
+  Clock,
+} from 'lucide-react';
+import type {
+  AppState,
+  DueEntry,
+  MaintenanceEntry,
+  QuickEntryConfig,
+} from '../types/fleet';
+import {
+  MONTHS,
+  applyHistoricalImports,
+  formatCurrency,
+  formatDateDisplay,
+  ikey,
+} from '../data/seed';
 import { Modal } from './Modal';
+
+export interface OnboardVehicleInput {
+  name: string;
+  dailyAmount: number;
+  autoSetupAll: boolean;
+  startKm?: number;
+  openingDue?: number;
+  initialIncomeAmount?: number;
+  initialIncomeDate?: string;
+}
 
 interface AdminViewProps {
   state: AppState;
   onUpdateTarget: (target: number) => void;
-  onAddVehicle: (vehicle: Vehicle) => void;
-  onUpdateVehicleAmount: (index: number, amount: number) => void;
+  onOnboardVehicle: (input: OnboardVehicleInput) => void;
+  onExchangeVehicle: (oldName: string, newName: string, newDailyAmount: number) => void;
   onToggleVehicleActive: (index: number) => void;
-  onDeleteVehicle: (index: number) => void;
-  onDeleteDocRecord: (key: string) => void;
+  onDeleteVehicleWithOption: (vehName: string, deleteHistory: boolean) => void;
+  onSetIncomeCell: (ym: string, day: number, vehicle: string, amount: number | null) => void;
+  onClearIncomeMonth: (ym: string) => void;
+  onAddMaintenance: (entry: MaintenanceEntry) => void;
+  onUpdateMaintenanceById: (id: string, entry: MaintenanceEntry) => void;
+  onDeleteMaintenanceById: (id: string) => void;
+  onAddDueEntryAdmin: (driver: string, entry: DueEntry) => void;
+  onUpdateDueEntryById: (id: string, driver: string, entry: DueEntry) => void;
+  onApproveDueEntryById: (id: string) => void;
+  onDeleteDueEntryById: (id: string) => void;
   onAddDriver: (name: string) => void;
+  onRenameDriver: (oldDriver: string, newDriver: string) => void;
+  onDeleteDriver: (driverName: string) => void;
+  onDeleteDocRecord: (key: string) => void;
   onUpdateQuickEntry: (qf: QuickEntryConfig) => void;
   onImportState: (next: AppState) => void;
   onConfirm: (msg: string, action: () => void) => void;
   onNotice: (msg: string) => void;
 }
 
+type DataManagerTab = 'inc' | 'mt' | 'due';
+
 export function AdminView({
   state,
   onUpdateTarget,
-  onAddVehicle,
-  onUpdateVehicleAmount,
+  onOnboardVehicle,
+  onExchangeVehicle,
   onToggleVehicleActive,
-  onDeleteVehicle,
-  onDeleteDocRecord,
+  onDeleteVehicleWithOption,
+  onSetIncomeCell,
+  onClearIncomeMonth,
+  onAddMaintenance,
+  onUpdateMaintenanceById,
+  onDeleteMaintenanceById,
+  onAddDueEntryAdmin,
+  onUpdateDueEntryById,
+  onApproveDueEntryById,
+  onDeleteDueEntryById,
   onAddDriver,
+  onRenameDriver,
+  onDeleteDriver,
+  onDeleteDocRecord,
   onUpdateQuickEntry,
   onImportState,
   onConfirm,
   onNotice,
 }: AdminViewProps) {
-  const [targetInput, setTargetInput] = useState(String(state.target));
+  const todayStr = new Date().toISOString().slice(0, 10);
+  const currentYmDefault = todayStr.slice(0, 7);
 
+  const [targetInput, setTargetInput] = useState(String(state.target));
+  useEffect(() => {
+    setTargetInput(String(state.target));
+  }, [state.target]);
+
+  // New Vehicle Onboarding Modal
   const [newVehOpen, setNewVehOpen] = useState(false);
   const [newVehName, setNewVehName] = useState('');
   const [newVehAmount, setNewVehAmount] = useState('400');
+  const [autoSetupAll, setAutoSetupAll] = useState(true);
+  const [newVehStartKm, setNewVehStartKm] = useState('0');
+  const [newVehOpeningDue, setNewVehOpeningDue] = useState('0');
+  const [newVehIncAmt, setNewVehIncAmt] = useState('');
+  const [newVehIncDate, setNewVehIncDate] = useState(todayStr);
 
-  const [editVeh, setEditVeh] = useState<{ index: number; name: string; amount: string } | null>(
-    null
-  );
+  // Edit / Exchange Vehicle Modal
+  const [editVeh, setEditVeh] = useState<{
+    oldName: string;
+    newName: string;
+    amount: string;
+  } | null>(null);
 
+  // Delete Vehicle Modal (with option to keep or wipe history)
+  const [deleteVehTarget, setDeleteVehTarget] = useState<string | null>(null);
+
+  // Data Manager Tabs & Filters
+  const [dataTab, setDataTab] = useState<DataManagerTab>('inc');
+
+  // Income Editor State
+  const [incYm, setIncYm] = useState(currentYmDefault);
+  const [incDay, setIncDay] = useState(new Date().getDate());
+  const [incVeh, setIncVeh] = useState(state.veh[0]?.n || '');
+  const [incAmt, setIncAmt] = useState('');
+
+  // Maintenance Editor State
+  const [mtFilterVeh, setMtFilterVeh] = useState('ALL');
+  const [mtModal, setMtModal] = useState<{
+    id: string | null;
+    entry: MaintenanceEntry;
+  } | null>(null);
+
+  // Driver / Due List Editor State
+  const driverNames = useMemo(() => Object.keys(state.dr || {}), [state.dr]);
+  const [selectedDriver, setSelectedDriver] = useState<string>(driverNames[0] || '');
+  const activeLedgerDriver = driverNames.includes(selectedDriver)
+    ? selectedDriver
+    : driverNames[0] || '';
   const [newDriverOpen, setNewDriverOpen] = useState(false);
   const [newDriverName, setNewDriverName] = useState('');
+  const [renameDriverModal, setRenameDriverModal] = useState<{
+    oldName: string;
+    newName: string;
+  } | null>(null);
+  const [dueModal, setDueModal] = useState<{
+    id: string | null;
+    driver: string;
+    d: string;
+    type: 'du' | 're';
+    amount: string;
+    r: string;
+    ok: boolean;
+  } | null>(null);
 
+  // Quick Entry Modal
   const [qfModal, setQfModal] = useState<
     | { kind: 'addName'; value: string }
     | { kind: 'editName'; index: number; value: string }
@@ -56,6 +164,67 @@ export function AdminView({
 
   const qf = state.qf || { v: ['4532', '8087', '9996', 'Rohit'], a: [200, 380, 400, 450] };
 
+  // Available vehicles for Income Editor (configured + historical in selected month)
+  const incomeMonthData = state.inc[incYm] || {};
+  const incomeVehicles = useMemo(() => {
+    const names = new Set<string>(
+      state.veh.map((v) => v.n).filter((n) => n && n !== 'Other')
+    );
+    Object.keys(incomeMonthData).forEach((k) => {
+      const vehPart = k.split('|')[1];
+      if (vehPart && vehPart !== 'Other') names.add(vehPart);
+    });
+    return Array.from(names);
+  }, [state.veh, incomeMonthData]);
+
+  useEffect(() => {
+    if (incomeVehicles.length > 0 && !incomeVehicles.includes(incVeh)) {
+      setIncVeh(incomeVehicles[0]);
+    }
+  }, [incomeVehicles, incVeh]);
+
+  const incomeRows = useMemo(() => {
+    const list: Array<{ day: number; vehicle: string; amount: number }> = [];
+    Object.entries(incomeMonthData).forEach(([k, val]) => {
+      const [dStr, vehPart] = k.split('|');
+      const day = Number(dStr);
+      const amount = Number(val) || 0;
+      if (day > 0 && vehPart && vehPart !== 'Other') {
+        list.push({ day, vehicle: vehPart, amount });
+      }
+    });
+    list.sort((a, b) => (a.day !== b.day ? a.day - b.day : a.vehicle.localeCompare(b.vehicle)));
+    return list;
+  }, [incomeMonthData]);
+
+  const incomeMonthTotal = useMemo(
+    () => incomeRows.reduce((s, r) => s + r.amount, 0),
+    [incomeRows]
+  );
+
+  const availableMonths = useMemo(() => {
+    const set = new Set<string>([currentYmDefault, ...Object.keys(state.inc || {})]);
+    return Array.from(set).sort().reverse();
+  }, [state.inc, currentYmDefault]);
+
+  const filteredMtRows = useMemo(() => {
+    return state.mt.filter((row) => mtFilterVeh === 'ALL' || row.v === mtFilterVeh);
+  }, [state.mt, mtFilterVeh]);
+
+  const activeDriverEntries = state.dr[activeLedgerDriver] || [];
+  const activeDriverTotals = useMemo(() => {
+    let du = 0;
+    let re = 0;
+    activeDriverEntries.forEach((e) => {
+      if (e.ok) {
+        du += e.du;
+        re += e.re;
+      }
+    });
+    return { du, re, bal: du - re };
+  }, [activeDriverEntries]);
+
+  // Handlers
   const handleSaveTarget = (e: React.FormEvent) => {
     e.preventDefault();
     const val = Number(targetInput);
@@ -70,25 +239,141 @@ export function AdminView({
   const handleAddVehicle = (e: React.FormEvent) => {
     e.preventDefault();
     const name = newVehName.trim();
-    if (!name) return;
-    if (state.veh.some((v) => v.n === name)) {
+    if (!name || name === 'Other') {
+      onNotice('Enter a valid vehicle number.');
+      return;
+    }
+    if (state.veh.some((v) => v.n.toLowerCase() === name.toLowerCase())) {
       onNotice('Vehicle already exists.');
       return;
     }
-    onAddVehicle({ n: name, e: Number(newVehAmount) || 400, active: true });
+    const initInc = Number(newVehIncAmt) || 0;
+    onOnboardVehicle({
+      name,
+      dailyAmount: Math.max(0, Number(newVehAmount) || 0),
+      autoSetupAll,
+      startKm: Math.max(0, Number(newVehStartKm) || 0),
+      openingDue: Math.max(0, Number(newVehOpeningDue) || 0),
+      initialIncomeAmount: initInc > 0 ? initInc : undefined,
+      initialIncomeDate: newVehIncDate || todayStr,
+    });
     setNewVehName('');
     setNewVehAmount('400');
+    setNewVehStartKm('0');
+    setNewVehOpeningDue('0');
+    setNewVehIncAmt('');
     setNewVehOpen(false);
+    onNotice(
+      autoSetupAll
+        ? `Vehicle ${name} added to Income, Revenue, Quick Entry, Maintenance & Due List.`
+        : `Vehicle ${name} added.`
+    );
   };
 
-  const handleSaveVehicleAmount = (e: React.FormEvent) => {
+  const handleSaveEditExchangeVehicle = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editVeh) return;
-    const val = Number(editVeh.amount);
-    if (!Number.isNaN(val) && val >= 0) {
-      onUpdateVehicleAmount(editVeh.index, val);
-      setEditVeh(null);
+    const trimmedNew = editVeh.newName.trim();
+    const amt = Number(editVeh.amount);
+    if (!trimmedNew || trimmedNew === 'Other') {
+      onNotice('Enter a valid vehicle number.');
+      return;
     }
+    if (
+      trimmedNew !== editVeh.oldName &&
+      state.veh.some((v) => v.n.toLowerCase() === trimmedNew.toLowerCase())
+    ) {
+      onNotice('Another vehicle with this number already exists.');
+      return;
+    }
+    if (Number.isNaN(amt) || amt < 0) {
+      onNotice('Enter a valid daily amount.');
+      return;
+    }
+    onExchangeVehicle(editVeh.oldName, trimmedNew, amt);
+    setEditVeh(null);
+    onNotice(
+      trimmedNew !== editVeh.oldName
+        ? `Vehicle ${editVeh.oldName} exchanged with ${trimmedNew} across all records.`
+        : `Vehicle ${trimmedNew} updated.`
+    );
+  };
+
+  const handleSaveIncomeEntryAdmin = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!incVeh) {
+      onNotice('Select a vehicle.');
+      return;
+    }
+    const [yNum, mNum] = incYm.split('-').map(Number);
+    const maxDays = new Date(yNum, mNum, 0).getDate();
+    if (!incDay || incDay < 1 || incDay > maxDays) {
+      onNotice(`Day must be between 1 and ${maxDays} for ${incYm}.`);
+      return;
+    }
+    const trimmed = incAmt.trim();
+    if (trimmed === '') {
+      onSetIncomeCell(incYm, incDay, incVeh, null);
+      onNotice(`Cleared ${incVeh} on ${incDay}/${mNum}/${yNum}.`);
+      return;
+    }
+    const val = Number(trimmed);
+    if (Number.isNaN(val) || val < 0) {
+      onNotice('Enter a valid positive amount.');
+      return;
+    }
+    onSetIncomeCell(incYm, incDay, incVeh, val === 0 ? null : val);
+    onNotice(`Saved Rs ${formatCurrency(val)} for ${incVeh} on ${incDay}/${mNum}/${yNum}.`);
+  };
+
+  const handleSaveMtModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!mtModal) return;
+    const entry = mtModal.entry;
+    if (!entry.v || !entry.d) {
+      onNotice('Vehicle and date are required.');
+      return;
+    }
+    const clean: MaintenanceEntry = {
+      ...entry,
+      p: Math.max(0, Number(entry.p) || 0),
+      c: Math.max(0, Number(entry.c) || 0),
+      l: Math.max(0, Number(entry.l) || 5000),
+      k: Math.max(0, Number(entry.k) || 0),
+    };
+    if (mtModal.id) {
+      onUpdateMaintenanceById(mtModal.id, clean);
+      onNotice('Maintenance record updated.');
+    } else {
+      onAddMaintenance(clean);
+      onNotice('Maintenance record added.');
+    }
+    setMtModal(null);
+  };
+
+  const handleSaveDueModal = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!dueModal) return;
+    const amt = Number(dueModal.amount);
+    if (Number.isNaN(amt) || amt < 0) {
+      onNotice('Enter a valid amount.');
+      return;
+    }
+    const payload: DueEntry = {
+      d: dueModal.d,
+      du: dueModal.type === 'du' ? amt : 0,
+      re: dueModal.type === 're' ? amt : 0,
+      r: dueModal.r.trim(),
+      ok: dueModal.ok,
+    };
+    if (dueModal.id) {
+      onUpdateDueEntryById(dueModal.id, dueModal.driver, payload);
+      onNotice('Due ledger entry updated.');
+    } else {
+      onAddDueEntryAdmin(dueModal.driver, payload);
+      onNotice('Due ledger entry added.');
+    }
+    setDueModal(null);
   };
 
   const handleAddDriver = (e: React.FormEvent) => {
@@ -100,8 +385,24 @@ export function AdminView({
       return;
     }
     onAddDriver(clean);
+    setSelectedDriver(clean);
     setNewDriverName('');
     setNewDriverOpen(false);
+  };
+
+  const handleRenameDriverSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameDriverModal) return;
+    const clean = renameDriverModal.newName.trim().toUpperCase();
+    if (!clean) return;
+    if (clean !== renameDriverModal.oldName && state.dr[clean]) {
+      onNotice('Driver / ledger with this name already exists.');
+      return;
+    }
+    onRenameDriver(renameDriverModal.oldName, clean);
+    setSelectedDriver(clean);
+    setRenameDriverModal(null);
+    onNotice(`Ledger renamed to ${clean}.`);
   };
 
   const handleSaveQfModal = (e: React.FormEvent) => {
@@ -164,8 +465,16 @@ export function AdminView({
     e.target.value = '';
   };
 
+  const allMtVehicles = useMemo(() => {
+    const set = new Set<string>(state.veh.map((v) => v.n));
+    state.mt.forEach((m) => {
+      if (m.v) set.add(m.v);
+    });
+    return Array.from(set);
+  }, [state.veh, state.mt]);
+
   return (
-    <div className="space-y-6 max-w-4xl">
+    <div className="space-y-6 max-w-5xl">
       {/* Monthly Target */}
       <section className="glass-panel rounded-2xl p-5">
         <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">
@@ -194,13 +503,21 @@ export function AdminView({
 
       {/* Vehicles Management */}
       <section className="glass-panel rounded-2xl p-5 space-y-4">
-        <div className="flex items-center justify-between gap-4">
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Vehicles (Fixed Daily Amount)
-          </h2>
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Vehicles (Fleet Control &amp; Auto-Setup)
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Only Admin can add, exchange/rename, activate/deactivate, or delete vehicles across Income, Revenue, Maintenance &amp; Due List.
+            </p>
+          </div>
           <button
             type="button"
-            onClick={() => setNewVehOpen(true)}
+            onClick={() => {
+              setNewVehIncDate(todayStr);
+              setNewVehOpen(true);
+            }}
             className="inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap shrink-0"
           >
             <Plus className="h-3.5 w-3.5" />
@@ -256,17 +573,20 @@ export function AdminView({
                       <button
                         type="button"
                         onClick={() =>
-                          setEditVeh({ index: idx, name: v.n, amount: String(v.e) })
+                          setEditVeh({
+                            oldName: v.n,
+                            newName: v.n,
+                            amount: String(v.e),
+                          })
                         }
-                        className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                        className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
                       >
-                        Change amount
+                        <ArrowLeftRight className="h-3 w-3" />
+                        <span>Edit / Exchange</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() =>
-                          onConfirm(`Remove vehicle ${v.n}?`, () => onDeleteVehicle(idx))
-                        }
+                        onClick={() => setDeleteVehTarget(v.n)}
                         className="text-red-600 dark:text-red-400 hover:underline font-medium"
                       >
                         Delete
@@ -278,6 +598,604 @@ export function AdminView({
             </tbody>
           </table>
         </div>
+      </section>
+
+      {/* Admin Data Manager (Income, Maintenance, Due List) */}
+      <section className="glass-panel rounded-2xl p-5 space-y-5">
+        <div className="flex flex-wrap items-center justify-between gap-4">
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Admin Data Manager (Add, Edit, Adjust, Exchange &amp; Remove)
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Directly add, increase/decrease, modify, or delete any Income, Maintenance, or Due List data.
+            </p>
+          </div>
+          <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+            {(
+              [
+                { id: 'inc', label: 'Income Data' },
+                { id: 'mt', label: 'Maintenance Data' },
+                { id: 'due', label: 'Due List & Drivers' },
+              ] as const
+            ).map((tab) => (
+              <button
+                key={tab.id}
+                type="button"
+                onClick={() => setDataTab(tab.id)}
+                className={`px-3 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  dataTab === tab.id
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                {tab.label}
+              </button>
+            ))}
+          </div>
+        </div>
+
+        {/* TAB 1: INCOME DATA */}
+        {dataTab === 'inc' && (
+          <div className="space-y-4">
+            <form
+              onSubmit={handleSaveIncomeEntryAdmin}
+              className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-4 space-y-3"
+            >
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Month (YYYY-MM)
+                  </label>
+                  <select
+                    value={incYm}
+                    onChange={(e) => setIncYm(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                  >
+                    {availableMonths.map((mStr) => {
+                      const [yr, mo] = mStr.split('-').map(Number);
+                      return (
+                        <option key={mStr} value={mStr}>
+                          {MONTHS[(mo || 1) - 1]} {yr} ({mStr})
+                        </option>
+                      );
+                    })}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Day (1–31)
+                  </label>
+                  <select
+                    value={incDay}
+                    onChange={(e) => {
+                      const nextD = Number(e.target.value);
+                      setIncDay(nextD);
+                      const existing = incomeMonthData[ikey(nextD, incVeh)];
+                      setIncAmt(existing ? String(existing) : '');
+                    }}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                  >
+                    {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                      <option key={d} value={d}>
+                        Day {d}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Vehicle
+                  </label>
+                  <select
+                    value={incVeh}
+                    onChange={(e) => {
+                      const nextV = e.target.value;
+                      setIncVeh(nextV);
+                      const existing = incomeMonthData[ikey(incDay, nextV)];
+                      setIncAmt(existing ? String(existing) : '');
+                    }}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                  >
+                    {incomeVehicles.map((v) => (
+                      <option key={v} value={v}>
+                        {v}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    Amount (Rs)
+                  </label>
+                  <input
+                    type="number"
+                    min="0"
+                    value={incAmt}
+                    onChange={(e) => setIncAmt(e.target.value)}
+                    placeholder="e.g. 400"
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center justify-between gap-2 pt-1">
+                <div className="flex flex-wrap items-center gap-1.5">
+                  {[-100, -50, 50, 100].map((delta) => (
+                    <button
+                      key={delta}
+                      type="button"
+                      onClick={() => {
+                        const curr = Number(incAmt) || 0;
+                        setIncAmt(String(Math.max(0, curr + delta)));
+                      }}
+                      className="rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2.5 py-1 text-xs font-mono font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      {delta > 0 ? `+${delta}` : delta}
+                    </button>
+                  ))}
+                </div>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (!incVeh) return;
+                      onSetIncomeCell(incYm, incDay, incVeh, null);
+                      setIncAmt('');
+                      onNotice(`Removed ${incVeh} entry on Day ${incDay} (${incYm}).`);
+                    }}
+                    className="px-3 py-1.5 text-xs font-medium rounded-lg border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                  >
+                    Remove Cell
+                  </button>
+                  <button
+                    type="submit"
+                    className="px-4 py-1.5 text-xs font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+                  >
+                    Save Entry
+                  </button>
+                </div>
+              </div>
+            </form>
+
+            <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+              <span className="text-slate-500 dark:text-slate-400">
+                {incomeRows.length} entries in <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">{incYm}</span> — Month Total:{' '}
+                <span className="font-mono font-semibold text-emerald-600 dark:text-emerald-400">
+                  Rs {formatCurrency(incomeMonthTotal)}
+                </span>
+              </span>
+              {incomeRows.length > 0 && (
+                <button
+                  type="button"
+                  onClick={() =>
+                    onConfirm(
+                      `Delete ALL income records for ${incYm}? This cannot be undone.`,
+                      () => onClearIncomeMonth(incYm)
+                    )
+                  }
+                  className="text-red-600 dark:text-red-400 hover:underline font-medium"
+                >
+                  Clear Entire Month ({incYm})
+                </button>
+              )}
+            </div>
+
+            {incomeRows.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center border border-slate-200 dark:border-slate-800 rounded-lg">
+                No income entries recorded in {incYm}. Use the form above to add one.
+              </p>
+            ) : (
+              <div className="max-h-72 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                <table className="w-full border-collapse text-xs sm:text-sm">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="py-2 px-3 text-left font-semibold">Day</th>
+                      <th className="py-2 px-3 text-left font-semibold">Vehicle</th>
+                      <th className="py-2 px-3 text-right font-semibold">Amount</th>
+                      <th className="py-2 px-3 text-right font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {incomeRows.map((row) => (
+                      <tr
+                        key={`${row.day}-${row.vehicle}`}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                      >
+                        <td className="py-2 px-3 font-mono text-slate-700 dark:text-slate-300">
+                          {String(row.day).padStart(2, '0')} ({incYm})
+                        </td>
+                        <td className="py-2 px-3 font-mono font-semibold text-slate-900 dark:text-slate-100">
+                          {row.vehicle}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-semibold">
+                          Rs {formatCurrency(row.amount)}
+                        </td>
+                        <td className="py-2 px-3 text-right whitespace-nowrap space-x-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSetIncomeCell(
+                                incYm,
+                                row.day,
+                                row.vehicle,
+                                Math.max(0, row.amount - 50) || null
+                              )
+                            }
+                            className="font-mono text-slate-600 dark:text-slate-300 hover:underline"
+                          >
+                            -50
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onSetIncomeCell(incYm, row.day, row.vehicle, row.amount + 50)
+                            }
+                            className="font-mono text-slate-600 dark:text-slate-300 hover:underline"
+                          >
+                            +50
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setIncDay(row.day);
+                              setIncVeh(row.vehicle);
+                              setIncAmt(String(row.amount));
+                            }}
+                            className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              onConfirm(
+                                `Remove income entry for ${row.vehicle} on Day ${row.day}?`,
+                                () => onSetIncomeCell(incYm, row.day, row.vehicle, null)
+                              )
+                            }
+                            className="text-red-600 dark:text-red-400 hover:underline font-medium"
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 2: MAINTENANCE DATA */}
+        {dataTab === 'mt' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex items-center gap-2">
+                <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
+                  Vehicle:
+                </label>
+                <select
+                  value={mtFilterVeh}
+                  onChange={(e) => setMtFilterVeh(e.target.value)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs font-mono text-slate-900 dark:text-slate-100"
+                >
+                  <option value="ALL">All Vehicles</option>
+                  {allMtVehicles.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <button
+                type="button"
+                onClick={() =>
+                  setMtModal({
+                    id: null,
+                    entry: {
+                      v: mtFilterVeh !== 'ALL' ? mtFilterVeh : state.veh[0]?.n || '4532',
+                      d: todayStr,
+                      p: 0,
+                      c: 0,
+                      b: '',
+                      l: 5000,
+                      g: '',
+                      k: 0,
+                      y: 'Yes',
+                      ph: '',
+                    },
+                  })
+                }
+                className="inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-3 py-1.5 text-xs font-medium text-white"
+              >
+                <Plus className="h-3.5 w-3.5" />
+                <span>Add Maintenance</span>
+              </button>
+            </div>
+
+            {filteredMtRows.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center border border-slate-200 dark:border-slate-800 rounded-lg">
+                No maintenance records found.
+              </p>
+            ) : (
+              <div className="max-h-80 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                <table className="w-full border-collapse text-xs sm:text-sm">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="py-2 px-3 text-left font-semibold">Vehicle</th>
+                      <th className="py-2 px-3 text-left font-semibold">Date</th>
+                      <th className="py-2 px-3 text-right font-semibold">KM (Past → Curr)</th>
+                      <th className="py-2 px-3 text-left font-semibold">Brand / Garage</th>
+                      <th className="py-2 px-3 text-right font-semibold">Cost</th>
+                      <th className="py-2 px-3 text-right font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {filteredMtRows.map((row, idx) => (
+                      <tr
+                        key={row.id || `${row.v}-${row.d}-${idx}`}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                      >
+                        <td className="py-2 px-3 font-mono font-semibold text-slate-900 dark:text-slate-100">
+                          {row.v}
+                        </td>
+                        <td className="py-2 px-3 font-mono text-slate-600 dark:text-slate-300">
+                          {formatDateDisplay(row.d)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
+                          {formatCurrency(row.p)} → {formatCurrency(row.c)}
+                        </td>
+                        <td className="py-2 px-3 text-slate-700 dark:text-slate-300">
+                          {row.b || '—'} {row.g ? `(${row.g})` : ''}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                          Rs {formatCurrency(row.k)}
+                        </td>
+                        <td className="py-2 px-3 text-right whitespace-nowrap space-x-2 text-xs">
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setMtModal({
+                                id: row.id || null,
+                                entry: { ...row },
+                              })
+                            }
+                            className="inline-flex items-center gap-1 text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            <span>Edit</span>
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!row.id) {
+                                onNotice('Unable to locate maintenance record ID.');
+                                return;
+                              }
+                              const docId = row.id;
+                              onConfirm(
+                                `Delete maintenance entry for ${row.v} (${formatDateDisplay(row.d)})?`,
+                                () => onDeleteMaintenanceById(docId)
+                              );
+                            }}
+                            className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 hover:underline font-medium"
+                          >
+                            <Trash2 className="h-3 w-3" />
+                            <span>Delete</span>
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
+
+        {/* TAB 3: DUE LIST & DRIVERS */}
+        {dataTab === 'due' && (
+          <div className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <select
+                  value={activeLedgerDriver}
+                  onChange={(e) => setSelectedDriver(e.target.value)}
+                  className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-1.5 text-xs font-mono font-semibold text-slate-900 dark:text-slate-100"
+                >
+                  {driverNames.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+                {activeLedgerDriver && (
+                  <>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setRenameDriverModal({
+                          oldName: activeLedgerDriver,
+                          newName: activeLedgerDriver,
+                        })
+                      }
+                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    >
+                      Rename / Exchange
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        onConfirm(
+                          `Delete driver / ledger "${activeLedgerDriver}" and all its due entries?`,
+                          () => onDeleteDriver(activeLedgerDriver)
+                        )
+                      }
+                      className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                    >
+                      Delete Ledger
+                    </button>
+                  </>
+                )}
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setNewDriverOpen(true)}
+                  className="px-3 py-1.5 text-xs font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  + New Driver
+                </button>
+                {activeLedgerDriver && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setDueModal({
+                        id: null,
+                        driver: activeLedgerDriver,
+                        d: todayStr,
+                        type: 'du',
+                        amount: '',
+                        r: '',
+                        ok: true,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-3 py-1.5 text-xs font-medium text-white"
+                  >
+                    <Plus className="h-3.5 w-3.5" />
+                    <span>Add Due / Recovery</span>
+                  </button>
+                )}
+              </div>
+            </div>
+
+            {activeLedgerDriver && (
+              <div className="flex flex-wrap items-center gap-6 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/40 px-4 py-2.5 text-xs">
+                <span>
+                  Approved Due:{' '}
+                  <strong className="font-mono text-red-600 dark:text-red-400">
+                    Rs {formatCurrency(activeDriverTotals.du)}
+                  </strong>
+                </span>
+                <span>
+                  Approved Recovery:{' '}
+                  <strong className="font-mono text-emerald-600 dark:text-emerald-400">
+                    Rs {formatCurrency(activeDriverTotals.re)}
+                  </strong>
+                </span>
+                <span>
+                  Net Balance:{' '}
+                  <strong className="font-mono text-slate-900 dark:text-slate-100">
+                    Rs {formatCurrency(activeDriverTotals.bal)}
+                  </strong>
+                </span>
+              </div>
+            )}
+
+            {activeDriverEntries.length === 0 ? (
+              <p className="text-xs text-slate-500 dark:text-slate-400 py-4 text-center border border-slate-200 dark:border-slate-800 rounded-lg">
+                No due or recovery entries for {activeLedgerDriver || 'this ledger'}.
+              </p>
+            ) : (
+              <div className="max-h-80 overflow-y-auto border border-slate-200 dark:border-slate-800 rounded-lg">
+                <table className="w-full border-collapse text-xs sm:text-sm">
+                  <thead className="sticky top-0 bg-slate-100 dark:bg-slate-800 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                    <tr>
+                      <th className="py-2 px-3 text-left font-semibold">Date</th>
+                      <th className="py-2 px-3 text-right font-semibold">Due</th>
+                      <th className="py-2 px-3 text-right font-semibold">Recovery</th>
+                      <th className="py-2 px-3 text-left font-semibold">Remarks</th>
+                      <th className="py-2 px-3 text-left font-semibold">Status</th>
+                      <th className="py-2 px-3 text-right font-semibold">Actions</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+                    {activeDriverEntries.map((row, idx) => (
+                      <tr
+                        key={row.id || `${row.d}-${idx}`}
+                        className="hover:bg-slate-50 dark:hover:bg-slate-800/40"
+                      >
+                        <td className="py-2 px-3 font-mono text-slate-700 dark:text-slate-300">
+                          {formatDateDisplay(row.d)}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-red-600 dark:text-red-400">
+                          {row.du > 0 ? `Rs ${formatCurrency(row.du)}` : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
+                          {row.re > 0 ? `Rs ${formatCurrency(row.re)}` : '—'}
+                        </td>
+                        <td className="py-2 px-3 text-slate-700 dark:text-slate-300">
+                          {row.r || '—'}
+                        </td>
+                        <td className="py-2 px-3">
+                          {row.ok ? (
+                            <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium text-xs">
+                              <CheckCircle2 className="h-3.5 w-3.5" />
+                              Approved
+                            </span>
+                          ) : (
+                            <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium text-xs">
+                              <Clock className="h-3.5 w-3.5" />
+                              Pending
+                            </span>
+                          )}
+                        </td>
+                        <td className="py-2 px-3 text-right whitespace-nowrap space-x-2 text-xs">
+                          {!row.ok && row.id && (
+                            <button
+                              type="button"
+                              onClick={() => onApproveDueEntryById(row.id!)}
+                              className="text-emerald-600 dark:text-emerald-400 hover:underline font-medium"
+                            >
+                              Approve
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setDueModal({
+                                id: row.id || null,
+                                driver: activeLedgerDriver,
+                                d: row.d || todayStr,
+                                type: row.re > 0 && row.du === 0 ? 're' : 'du',
+                                amount: String(row.re > 0 && row.du === 0 ? row.re : row.du),
+                                r: row.r || '',
+                                ok: Boolean(row.ok),
+                              })
+                            }
+                            className="text-blue-600 dark:text-blue-400 hover:underline font-medium"
+                          >
+                            Edit
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              if (!row.id) {
+                                onNotice('Unable to locate due entry ID.');
+                                return;
+                              }
+                              const docId = row.id;
+                              onConfirm('Delete this due entry?', () => onDeleteDueEntryById(docId));
+                            }}
+                            className="text-red-600 dark:text-red-400 hover:underline font-medium"
+                          >
+                            Delete
+                          </button>
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        )}
       </section>
 
       {/* mParivahan Vehicle Records (Admin-only Delete) */}
@@ -320,28 +1238,6 @@ export function AdminView({
             ))}
           </div>
         )}
-      </section>
-
-      {/* Drivers Management */}
-      <section className="glass-panel rounded-2xl p-5 space-y-3">
-        <div className="flex items-center justify-between gap-4">
-          <div>
-            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-              Drivers (Due List)
-            </h2>
-            <p className="mt-1 text-xs text-slate-500 dark:text-slate-400 font-mono">
-              {Object.keys(state.dr).join(' · ')}
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setNewDriverOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-blue px-3.5 py-2 text-xs font-medium text-white whitespace-nowrap shrink-0"
-          >
-            <Plus className="h-3.5 w-3.5" />
-            <span>New Driver</span>
-          </button>
-        </div>
       </section>
 
       {/* Quick Entry Options */}
@@ -459,7 +1355,7 @@ export function AdminView({
       <section className="glass-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
         <div>
           <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Local Data Backup
+            Data Backup &amp; Restore
           </h2>
           <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
             Export or restore all vehicle accounts, maintenance records, and driver ledgers as JSON.
@@ -487,37 +1383,112 @@ export function AdminView({
         </div>
       </section>
 
-      {/* Modals */}
+      {/* MODALS */}
+
+      {/* New Vehicle Onboarding Modal */}
       <Modal
         open={newVehOpen}
         onClose={() => setNewVehOpen(false)}
-        title="New Vehicle"
-        maxWidthClass="max-w-sm"
+        title="New Vehicle — Full Setup"
+        maxWidthClass="max-w-md"
       >
         <form onSubmit={handleAddVehicle} className="space-y-4">
-          <div>
-            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-              Vehicle Number (last 4 digits)
-            </label>
-            <input
-              type="text"
-              value={newVehName}
-              onChange={(e) => setNewVehName(e.target.value)}
-              placeholder="e.g. 1234"
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
-            />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Vehicle Number
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={newVehName}
+                onChange={(e) => setNewVehName(e.target.value)}
+                placeholder="e.g. 1234"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Fixed Daily Amount (Rs)
+              </label>
+              <input
+                type="number"
+                min="0"
+                value={newVehAmount}
+                onChange={(e) => setNewVehAmount(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
           </div>
-          <div>
-            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-              Fixed Daily Amount (Rs)
-            </label>
+
+          <label className="flex items-start gap-2.5 rounded-lg border border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 p-3 cursor-pointer">
             <input
-              type="number"
-              value={newVehAmount}
-              onChange={(e) => setNewVehAmount(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              type="checkbox"
+              checked={autoSetupAll}
+              onChange={(e) => setAutoSetupAll(e.target.checked)}
+              className="mt-0.5 h-4 w-4 rounded border-slate-300 text-blue-600"
             />
+            <span className="text-xs text-slate-700 dark:text-slate-300 leading-relaxed">
+              Automatically setup across <strong>Income, Revenue, Quick Entry, Maintenance &amp; Due List</strong>
+            </span>
+          </label>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Opening Income (Rs, Optional)
+              </label>
+              <input
+                type="number"
+                min="0"
+                value={newVehIncAmt}
+                onChange={(e) => setNewVehIncAmt(e.target.value)}
+                placeholder="0"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Income Date
+              </label>
+              <input
+                type="date"
+                value={newVehIncDate}
+                onChange={(e) => setNewVehIncDate(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
           </div>
+
+          {autoSetupAll && (
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Starting KM (Maintenance)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={newVehStartKm}
+                  onChange={(e) => setNewVehStartKm(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Opening Due (Rs, 0 = No due)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={newVehOpeningDue}
+                  onChange={(e) => setNewVehOpeningDue(e.target.value)}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+          )}
+
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -530,35 +1501,308 @@ export function AdminView({
               type="submit"
               className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
             >
-              Save
+              Add &amp; Setup Vehicle
             </button>
           </div>
         </form>
       </Modal>
 
+      {/* Edit / Exchange Vehicle Modal */}
       <Modal
         open={Boolean(editVeh)}
         onClose={() => setEditVeh(null)}
-        title={editVeh ? `Vehicle ${editVeh.name}` : ''}
+        title={editVeh ? `Edit / Exchange — ${editVeh.oldName}` : ''}
         maxWidthClass="max-w-sm"
       >
         {editVeh && (
-          <form onSubmit={handleSaveVehicleAmount} className="space-y-4">
+          <form onSubmit={handleSaveEditExchangeVehicle} className="space-y-4">
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                Daily Amount (Rs)
+                Vehicle Number (Rename / Exchange across all records)
+              </label>
+              <input
+                type="text"
+                value={editVeh.newName}
+                onChange={(e) => setEditVeh({ ...editVeh, newName: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Fixed Daily Amount (Rs)
               </label>
               <input
                 type="number"
+                min="0"
                 value={editVeh.amount}
                 onChange={(e) => setEditVeh({ ...editVeh, amount: e.target.value })}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
+              <div className="mt-2 flex flex-wrap gap-1.5">
+                {[-100, -50, 50, 100].map((delta) => (
+                  <button
+                    key={delta}
+                    type="button"
+                    onClick={() => {
+                      const curr = Number(editVeh.amount) || 0;
+                      setEditVeh({
+                        ...editVeh,
+                        amount: String(Math.max(0, curr + delta)),
+                      });
+                    }}
+                    className="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-mono text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                  >
+                    {delta > 0 ? `+${delta}` : delta}
+                  </button>
+                ))}
+              </div>
             </div>
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"
                 onClick={() => setEditVeh(null)}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Delete Vehicle Modal */}
+      <Modal
+        open={Boolean(deleteVehTarget)}
+        onClose={() => setDeleteVehTarget(null)}
+        title={deleteVehTarget ? `Delete Vehicle ${deleteVehTarget}` : ''}
+        maxWidthClass="max-w-sm"
+      >
+        {deleteVehTarget && (
+          <div className="space-y-4">
+            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+              Choose whether to remove only vehicle <strong>{deleteVehTarget}</strong> from the active list, or wipe all its Income, Maintenance &amp; Due List history as well.
+            </p>
+            <div className="flex flex-col gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteVehicleWithOption(deleteVehTarget, false);
+                  setDeleteVehTarget(null);
+                  onNotice(`Removed vehicle ${deleteVehTarget} (history kept).`);
+                }}
+                className="w-full px-4 py-2.5 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-800 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Remove Vehicle Only (Keep History)
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  onDeleteVehicleWithOption(deleteVehTarget, true);
+                  setDeleteVehTarget(null);
+                  onNotice(`Deleted vehicle ${deleteVehTarget} and wiped all its records.`);
+                }}
+                className="w-full px-4 py-2.5 text-sm font-medium rounded-lg bg-red-600 text-white hover:bg-red-700"
+              >
+                Delete Vehicle + Wipe All Its History
+              </button>
+              <button
+                type="button"
+                onClick={() => setDeleteVehTarget(null)}
+                className="w-full px-4 py-2 text-sm font-medium rounded-lg text-slate-500 dark:text-slate-400 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Cancel
+              </button>
+            </div>
+          </div>
+        )}
+      </Modal>
+
+      {/* Add / Edit Maintenance Modal */}
+      <Modal
+        open={Boolean(mtModal)}
+        onClose={() => setMtModal(null)}
+        title={mtModal?.id ? 'Edit Maintenance Record' : 'Add Maintenance Record'}
+        maxWidthClass="max-w-md"
+      >
+        {mtModal && (
+          <form onSubmit={handleSaveMtModal} className="space-y-3.5">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Vehicle
+                </label>
+                <select
+                  value={mtModal.entry.v}
+                  onChange={(e) =>
+                    setMtModal({
+                      ...mtModal,
+                      entry: { ...mtModal.entry, v: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                >
+                  {allMtVehicles.map((v) => (
+                    <option key={v} value={v}>
+                      {v}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={mtModal.entry.d}
+                  onChange={(e) =>
+                    setMtModal({
+                      ...mtModal,
+                      entry: { ...mtModal.entry, d: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Past KM
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={mtModal.entry.p}
+                  onChange={(e) =>
+                    setMtModal({
+                      ...mtModal,
+                      entry: { ...mtModal.entry, p: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Current KM
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={mtModal.entry.c}
+                  onChange={(e) =>
+                    setMtModal({
+                      ...mtModal,
+                      entry: { ...mtModal.entry, c: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Oil Brand / Part
+                </label>
+                <input
+                  type="text"
+                  value={mtModal.entry.b}
+                  onChange={(e) =>
+                    setMtModal({
+                      ...mtModal,
+                      entry: { ...mtModal.entry, b: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Next Limit (KM)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={mtModal.entry.l}
+                  onChange={(e) =>
+                    setMtModal({
+                      ...mtModal,
+                      entry: { ...mtModal.entry, l: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-3 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Garage
+                </label>
+                <input
+                  type="text"
+                  value={mtModal.entry.g}
+                  onChange={(e) =>
+                    setMtModal({
+                      ...mtModal,
+                      entry: { ...mtModal.entry, g: e.target.value },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Cost (Rs)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={mtModal.entry.k}
+                  onChange={(e) =>
+                    setMtModal({
+                      ...mtModal,
+                      entry: { ...mtModal.entry, k: Number(e.target.value) },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Changed?
+                </label>
+                <select
+                  value={mtModal.entry.y}
+                  onChange={(e) =>
+                    setMtModal({
+                      ...mtModal,
+                      entry: { ...mtModal.entry, y: e.target.value as 'Yes' | 'No' },
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                >
+                  <option value="Yes">Yes</option>
+                  <option value="No">No</option>
+                </select>
+              </div>
+            </div>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setMtModal(null)}
                 className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
               >
                 Cancel
@@ -574,19 +1818,150 @@ export function AdminView({
         )}
       </Modal>
 
+      {/* Add / Edit Due Entry Modal */}
+      <Modal
+        open={Boolean(dueModal)}
+        onClose={() => setDueModal(null)}
+        title={dueModal?.id ? 'Edit Due / Recovery Entry' : 'Add Due / Recovery Entry'}
+        maxWidthClass="max-w-sm"
+      >
+        {dueModal && (
+          <form onSubmit={handleSaveDueModal} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Driver / Vehicle Ledger
+                </label>
+                <select
+                  value={dueModal.driver}
+                  onChange={(e) => setDueModal({ ...dueModal, driver: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                >
+                  {driverNames.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={dueModal.d}
+                  onChange={(e) => setDueModal({ ...dueModal, d: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Type
+                </label>
+                <select
+                  value={dueModal.type}
+                  onChange={(e) =>
+                    setDueModal({ ...dueModal, type: e.target.value as 'du' | 're' })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                >
+                  <option value="du">Due</option>
+                  <option value="re">Recovery</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Amount (Rs)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  value={dueModal.amount}
+                  onChange={(e) => setDueModal({ ...dueModal, amount: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[-100, -50, 50, 100].map((delta) => (
+                <button
+                  key={delta}
+                  type="button"
+                  onClick={() => {
+                    const curr = Number(dueModal.amount) || 0;
+                    setDueModal({
+                      ...dueModal,
+                      amount: String(Math.max(0, curr + delta)),
+                    });
+                  }}
+                  className="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-mono text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  {delta > 0 ? `+${delta}` : delta}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Remarks
+              </label>
+              <input
+                type="text"
+                value={dueModal.r}
+                onChange={(e) => setDueModal({ ...dueModal, r: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={dueModal.ok}
+                onChange={(e) => setDueModal({ ...dueModal, ok: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300 text-blue-600"
+              />
+              <span>Approved (included in total balance)</span>
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setDueModal(null)}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+              >
+                Save
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* New Driver Modal */}
       <Modal
         open={newDriverOpen}
         onClose={() => setNewDriverOpen(false)}
-        title="New Driver"
+        title="New Driver / Due Ledger"
         maxWidthClass="max-w-sm"
       >
         <form onSubmit={handleAddDriver} className="space-y-4">
           <div>
             <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-              Driver Name
+              Driver / Vehicle Name
             </label>
             <input
               type="text"
+              autoFocus
               value={newDriverName}
               onChange={(e) => setNewDriverName(e.target.value)}
               placeholder="e.g. RAHUL"
@@ -611,6 +1986,49 @@ export function AdminView({
         </form>
       </Modal>
 
+      {/* Rename Driver Modal */}
+      <Modal
+        open={Boolean(renameDriverModal)}
+        onClose={() => setRenameDriverModal(null)}
+        title="Rename / Exchange Driver Ledger"
+        maxWidthClass="max-w-sm"
+      >
+        {renameDriverModal && (
+          <form onSubmit={handleRenameDriverSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                New Name
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={renameDriverModal.newName}
+                onChange={(e) =>
+                  setRenameDriverModal({ ...renameDriverModal, newName: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRenameDriverModal(null)}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-sm font-medium rounded-lg bg-blue-600 text-white hover:bg-blue-700"
+              >
+                Save
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Quick Entry Modal */}
       <Modal
         open={Boolean(qfModal)}
         onClose={() => setQfModal(null)}

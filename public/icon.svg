@@ -1,0 +1,18 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" width="512" height="512">
+  <defs>
+    <linearGradient id="bg" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#0f172a" />
+      <stop offset="100%" stop-color="#1e293b" />
+    </linearGradient>
+    <linearGradient id="badge" x1="0%" y1="0%" x2="100%" y2="100%">
+      <stop offset="0%" stop-color="#2563eb" />
+      <stop offset="100%" stop-color="#0ea5e9" />
+    </linearGradient>
+  </defs>
+  <rect width="512" height="512" rx="96" fill="url(#bg)" />
+  <rect x="76" y="76" width="360" height="360" rx="76" fill="url(#badge)" fill-opacity="0.16" stroke="#38bdf8" stroke-opacity="0.35" stroke-width="6" />
+  <!-- Sleek fleet cab / car silhouette -->
+  <path d="M148 274l24-68c6-17 22-28 40-28h88c18 0 34 11 40 28l24 68c11 4 18 14 18 26v46c0 9-7 16-16 16h-22c-9 0-16-7-16-16v-14H184v14c0 9-7 16-16 16h-22c-9 0-16-7-16-16v-46c0-12 7-22 18-26zm34-6h148l-16-46c-3-8-10-13-19-13h-78c-9 0-16 5-19 13l-16 46zm-4 44a14 14 0 1 0 0-28 14 14 0 0 0 0 28zm156 0a14 14 0 1 0 0-28 14 14 0 0 0 0 28z" fill="#f8fafc" />
+  <!-- Vibrant emerald lightning bolt accent -->
+  <path d="M276 112l-46 68h34l-14 52 50-70h-34l10-50z" fill="#10b981" stroke="#0f172a" stroke-width="5" stroke-linejoin="round" />
+</svg>

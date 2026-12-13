@@ -45,15 +45,22 @@ import {
   addDueEntryCloud,
   addMaintenanceCloud,
   approveDueEntryCloud,
+  clearIncomeMonthCloud,
+  deleteDriverCloud,
   deleteDueEntryCloud,
   deleteMaintenanceCloud,
+  deleteVehicleCloud,
   deleteVehicleDocCloud,
   ensureWorkspaceAndJoin,
+  exchangeVehicleCloud,
   importBackupToCloud,
+  onboardVehicleCloud,
+  renameDriverCloud,
   saveDayIncomeEntriesCloud,
   saveIncomeCellCloud,
   saveVehicleDocCloud,
   subscribeFleetWorkspace,
+  updateDueEntryCloud,
   updateFleetConfigCloud,
   updateMaintenanceCloud,
 } from './services/fleetFirestore';
@@ -68,6 +75,8 @@ import { AdminView } from './components/AdminView';
 import { LoginModal } from './components/LoginModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ConfirmDialog, NoticeDialog } from './components/Modal';
+import { PWAInstallButton } from './components/PWAInstallButton';
+import { OfflineIndicator } from './components/OfflineIndicator';
 
 const SETTINGS_STORAGE_KEY = 'va_ui_settings';
 
@@ -428,7 +437,10 @@ export default function App() {
               <span>Continue with Google</span>
             )}
           </button>
+
+          <PWAInstallButton variant="full" />
         </div>
+        <OfflineIndicator />
       </div>
     );
   }
@@ -544,6 +556,7 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
+            <PWAInstallButton variant="compact" />
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
@@ -660,15 +673,18 @@ export default function App() {
               onUpdateTarget={(nextTarget) =>
                 runCloudWrite(() => updateFleetConfigCloud({ target: nextTarget }))
               }
-              onAddVehicle={(v: Vehicle) =>
-                runCloudWrite(() => updateFleetConfigCloud({ veh: [...state.veh, v] }))
+              onOnboardVehicle={(input) =>
+                runCloudWrite(() =>
+                  onboardVehicleCloud({
+                    ...input,
+                    currentState: state,
+                  })
+                )
               }
-              onUpdateVehicleAmount={(index, amount) =>
-                runCloudWrite(() => {
-                  const next = [...state.veh];
-                  if (next[index]) next[index] = { ...next[index], e: amount };
-                  return updateFleetConfigCloud({ veh: next });
-                })
+              onExchangeVehicle={(oldName, newName, newDailyAmount) =>
+                runCloudWrite(() =>
+                  exchangeVehicleCloud(oldName, newName, newDailyAmount, state)
+                )
               }
               onToggleVehicleActive={(index) =>
                 runCloudWrite(() => {
@@ -680,14 +696,36 @@ export default function App() {
                   return updateFleetConfigCloud({ veh: next });
                 })
               }
-              onDeleteVehicle={(index) =>
+              onDeleteVehicleWithOption={(vehName, deleteHistory) =>
                 runCloudWrite(() =>
-                  updateFleetConfigCloud({
-                    veh: state.veh.filter((_, i) => i !== index),
-                  })
+                  deleteVehicleCloud(vehName, deleteHistory, state)
                 )
               }
-              onDeleteDocRecord={handleDeleteDocRecord}
+              onSetIncomeCell={(targetYm, day, vehicle, amount) =>
+                handleSetIncomeEntry(targetYm, day, vehicle, amount)
+              }
+              onClearIncomeMonth={(targetYm) =>
+                runCloudWrite(() => clearIncomeMonthCloud(targetYm))
+              }
+              onAddMaintenance={handleAddMaintenance}
+              onUpdateMaintenanceById={(id, entry) =>
+                runCloudWrite(() => updateMaintenanceCloud(id, entry))
+              }
+              onDeleteMaintenanceById={(id) =>
+                runCloudWrite(() => deleteMaintenanceCloud(id))
+              }
+              onAddDueEntryAdmin={(driver, entry) =>
+                runCloudWrite(() => addDueEntryCloud(driver, entry, true))
+              }
+              onUpdateDueEntryById={(id, driver, entry) =>
+                runCloudWrite(() => updateDueEntryCloud(id, driver, entry))
+              }
+              onApproveDueEntryById={(id) =>
+                runCloudWrite(() => approveDueEntryCloud(id))
+              }
+              onDeleteDueEntryById={(id) =>
+                runCloudWrite(() => deleteDueEntryCloud(id))
+              }
               onAddDriver={(name) =>
                 runCloudWrite(() => {
                   const clean = name.trim().toUpperCase();
@@ -696,6 +734,13 @@ export default function App() {
                   return updateFleetConfigCloud({ drList: nextDrivers });
                 })
               }
+              onRenameDriver={(oldDriver, newDriver) =>
+                runCloudWrite(() => renameDriverCloud(oldDriver, newDriver, state))
+              }
+              onDeleteDriver={(driverName) =>
+                runCloudWrite(() => deleteDriverCloud(driverName, state))
+              }
+              onDeleteDocRecord={handleDeleteDocRecord}
               onUpdateQuickEntry={(nextQf: QuickEntryConfig) =>
                 runCloudWrite(() => updateFleetConfigCloud({ qf: nextQf }))
               }
@@ -750,6 +795,8 @@ export default function App() {
         }}
         onCancel={() => setConfirmState(null)}
       />
+
+      <OfflineIndicator />
     </div>
   );
 }

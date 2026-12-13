@@ -740,3 +740,383 @@ export async function importBackupToCloud(nextState: AppState): Promise<void> {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
 }
+
+export interface OnboardVehicleParams {
+  name: string;
+  dailyAmount: number;
+  currentState: AppState;
+  autoSetupAll: boolean;
+  startKm?: number;
+  openingDue?: number;
+  initialIncomeAmount?: number;
+  initialIncomeDate?: string;
+}
+
+export async function onboardVehicleCloud(params: OnboardVehicleParams): Promise<void> {
+  const uid = requireUid();
+  const cleanName = params.name.trim().slice(0, 32);
+  if (!cleanName || cleanName === 'Other') {
+    throw new Error('Enter a valid vehicle number.');
+  }
+
+  const today = new Date().toISOString().slice(0, 10);
+  const nextVeh = sanitizeVehicles([
+    ...params.currentState.veh,
+    { n: cleanName, e: Math.max(0, Number(params.dailyAmount) || 0), active: true },
+  ]);
+
+  const currentQf = params.currentState.qf || { v: [], a: [200, 380, 400, 450] };
+  const nextQfV =
+    params.autoSetupAll && !currentQf.v.includes(cleanName)
+      ? [...currentQf.v, cleanName]
+      : currentQf.v;
+  const nextQf = sanitizeQuickEntry({ ...currentQf, v: nextQfV });
+
+  const upperKey = cleanName.toUpperCase().slice(0, 60);
+  const currentDrKeys = Object.keys(params.currentState.dr || {});
+  const nextDrList =
+    params.autoSetupAll && !currentDrKeys.includes(upperKey)
+      ? [...currentDrKeys, upperKey].slice(0, 50)
+      : currentDrKeys;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'fleets', FLEET_ID), {
+    veh: nextVeh,
+    qf: nextQf,
+    drList: nextDrList,
+    updatedAt: serverTimestamp(),
+    updatedBy: uid,
+  });
+
+  if (params.autoSetupAll) {
+    const startKm = Math.max(0, Number(params.startKm) || 0);
+    const mtId = makeSafeDocId('mt');
+    batch.set(doc(db, 'fleets', FLEET_ID, 'maintenance', mtId), {
+      ...sanitizeMaintenancePayload(mtId, {
+        v: cleanName,
+        d: today,
+        p: startKm,
+        c: startKm,
+        b: 'Initial Setup',
+        l: 5000,
+        g: 'Fleet Setup',
+        k: 0,
+        y: 'No',
+        ph: '',
+      }),
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+
+    const openingDue = Math.max(0, Number(params.openingDue) || 0);
+    const dueId = makeSafeDocId('due');
+    batch.set(doc(db, 'fleets', FLEET_ID, 'dueEntries', dueId), {
+      id: dueId,
+      fleetId: FLEET_ID,
+      driver: upperKey,
+      d: today,
+      du: openingDue,
+      re: 0,
+      r: openingDue > 0 ? 'Opening due balance' : 'Vehicle added (No due)',
+      ok: true,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  const initIncome = Number(params.initialIncomeAmount) || 0;
+  const initDate = (params.initialIncomeDate || today).trim();
+  if (initIncome > 0 && /^\d{4}-\d{2}-\d{2}$/.test(initDate)) {
+    const targetYm = initDate.slice(0, 7);
+    const dayNum = Number(initDate.slice(8, 10));
+    const key = ikey(dayNum, cleanName);
+    const monthRef = doc(db, 'fleets', FLEET_ID, 'incomeMonths', targetYm);
+    const monthSnap = await getDoc(monthRef);
+    const entries = monthSnap.exists()
+      ? { ...((monthSnap.data().entries as Record<string, number>) || {}), [key]: initIncome }
+      : { [key]: initIncome };
+    if (monthSnap.exists()) {
+      batch.update(monthRef, {
+        entries,
+        updatedAt: serverTimestamp(),
+        updatedBy: uid,
+      });
+    } else {
+      batch.set(monthRef, {
+        fleetId: FLEET_ID,
+        ym: targetYm,
+        entries,
+        updatedAt: serverTimestamp(),
+        updatedBy: uid,
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `fleets/${FLEET_ID}`);
+  }
+}
+
+export async function exchangeVehicleCloud(
+  oldName: string,
+  newNameRaw: string,
+  newDailyAmount: number,
+  currentState: AppState
+): Promise<void> {
+  const uid = requireUid();
+  const newName = newNameRaw.trim().slice(0, 32);
+  if (!newName || newName === 'Other') {
+    throw new Error('Enter a valid vehicle number.');
+  }
+
+  const nextVeh = sanitizeVehicles(
+    currentState.veh.map((v) =>
+      v.n === oldName
+        ? { ...v, n: newName, e: Math.max(0, Number(newDailyAmount) || 0) }
+        : v
+    )
+  );
+
+  const currentQf = currentState.qf || { v: [], a: [200, 380, 400, 450] };
+  const nextQf = sanitizeQuickEntry({
+    ...currentQf,
+    v: currentQf.v.map((item) => (item === oldName ? newName : item)),
+  });
+
+  const oldUpper = oldName.toUpperCase();
+  const newUpper = newName.toUpperCase();
+  const currentDrKeys = Object.keys(currentState.dr || {});
+  const nextDrList = Array.from(
+    new Set(currentDrKeys.map((d) => (d === oldUpper ? newUpper : d)))
+  ).slice(0, 50);
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'fleets', FLEET_ID), {
+    veh: nextVeh,
+    qf: nextQf,
+    drList: nextDrList,
+    updatedAt: serverTimestamp(),
+    updatedBy: uid,
+  });
+
+  if (oldName !== newName) {
+    for (const [ym, map] of Object.entries(currentState.inc || {})) {
+      if (!map) continue;
+      let changed = false;
+      const updatedMap: Record<string, number> = {};
+      for (const [k, val] of Object.entries(map)) {
+        const [dayPart, vehPart] = k.split('|');
+        if (vehPart === oldName) {
+          updatedMap[`${dayPart}|${newName}`] = val;
+          changed = true;
+        } else {
+          updatedMap[k] = val;
+        }
+      }
+      if (changed) {
+        batch.update(doc(db, 'fleets', FLEET_ID, 'incomeMonths', ym), {
+          entries: updatedMap,
+          updatedAt: serverTimestamp(),
+          updatedBy: uid,
+        });
+      }
+    }
+
+    for (const row of currentState.mt || []) {
+      if (row.v === oldName && row.id) {
+        batch.update(doc(db, 'fleets', FLEET_ID, 'maintenance', row.id), {
+          v: newName,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    for (const entry of currentState.dr?.[oldUpper] || []) {
+      if (entry.id) {
+        batch.update(doc(db, 'fleets', FLEET_ID, 'dueEntries', entry.id), {
+          driver: newUpper,
+          updatedAt: serverTimestamp(),
+        });
+      }
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `fleets/${FLEET_ID}`);
+  }
+}
+
+export async function deleteVehicleCloud(
+  vehName: string,
+  deleteHistory: boolean,
+  currentState: AppState
+): Promise<void> {
+  const uid = requireUid();
+  const nextVeh = sanitizeVehicles(currentState.veh.filter((v) => v.n !== vehName));
+  const currentQf = currentState.qf || { v: [], a: [200, 380, 400, 450] };
+  const nextQf = sanitizeQuickEntry({
+    ...currentQf,
+    v: currentQf.v.filter((item) => item !== vehName),
+  });
+  const upperName = vehName.toUpperCase();
+  const currentDrKeys = Object.keys(currentState.dr || {});
+  const nextDrList = deleteHistory
+    ? currentDrKeys.filter((d) => d !== upperName)
+    : currentDrKeys;
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'fleets', FLEET_ID), {
+    veh: nextVeh,
+    qf: nextQf,
+    drList: nextDrList,
+    updatedAt: serverTimestamp(),
+    updatedBy: uid,
+  });
+
+  if (deleteHistory) {
+    for (const [ym, map] of Object.entries(currentState.inc || {})) {
+      if (!map) continue;
+      let changed = false;
+      const updatedMap: Record<string, number> = {};
+      for (const [k, val] of Object.entries(map)) {
+        const [, vehPart] = k.split('|');
+        if (vehPart === vehName) {
+          changed = true;
+        } else {
+          updatedMap[k] = val;
+        }
+      }
+      if (changed) {
+        const monthRef = doc(db, 'fleets', FLEET_ID, 'incomeMonths', ym);
+        if (Object.keys(updatedMap).length === 0) {
+          batch.delete(monthRef);
+        } else {
+          batch.update(monthRef, {
+            entries: updatedMap,
+            updatedAt: serverTimestamp(),
+            updatedBy: uid,
+          });
+        }
+      }
+    }
+
+    for (const row of currentState.mt || []) {
+      if (row.v === vehName && row.id) {
+        batch.delete(doc(db, 'fleets', FLEET_ID, 'maintenance', row.id));
+      }
+    }
+
+    for (const entry of currentState.dr?.[upperName] || []) {
+      if (entry.id) {
+        batch.delete(doc(db, 'fleets', FLEET_ID, 'dueEntries', entry.id));
+      }
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `fleets/${FLEET_ID}`);
+  }
+}
+
+export async function updateDueEntryCloud(
+  id: string,
+  driver: string,
+  entry: DueEntry
+): Promise<void> {
+  requireUid();
+  const path = `fleets/${FLEET_ID}/dueEntries/${id}`;
+  try {
+    await updateDoc(doc(db, 'fleets', FLEET_ID, 'dueEntries', id), {
+      driver: driver.trim().toUpperCase().slice(0, 60),
+      d: String(entry.d || '').slice(0, 16),
+      du: Math.max(0, Math.min(10000000, Number(entry.du) || 0)),
+      re: Math.max(0, Math.min(10000000, Number(entry.re) || 0)),
+      r: String(entry.r || '').trim().slice(0, 300),
+      ok: Boolean(entry.ok),
+      updatedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function renameDriverCloud(
+  oldDriver: string,
+  newDriverRaw: string,
+  currentState: AppState
+): Promise<void> {
+  const uid = requireUid();
+  const newDriver = newDriverRaw.trim().toUpperCase().slice(0, 60);
+  if (!newDriver) throw new Error('Enter a valid driver/ledger name.');
+  const currentDrKeys = Object.keys(currentState.dr || {});
+  const nextDrList = Array.from(
+    new Set(currentDrKeys.map((d) => (d === oldDriver ? newDriver : d)))
+  ).slice(0, 50);
+
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'fleets', FLEET_ID), {
+    drList: nextDrList,
+    updatedAt: serverTimestamp(),
+    updatedBy: uid,
+  });
+
+  for (const entry of currentState.dr?.[oldDriver] || []) {
+    if (entry.id) {
+      batch.update(doc(db, 'fleets', FLEET_ID, 'dueEntries', entry.id), {
+        driver: newDriver,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `fleets/${FLEET_ID}`);
+  }
+}
+
+export async function deleteDriverCloud(
+  driverName: string,
+  currentState: AppState
+): Promise<void> {
+  const uid = requireUid();
+  const nextDrList = Object.keys(currentState.dr || {}).filter((d) => d !== driverName);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'fleets', FLEET_ID), {
+    drList: nextDrList,
+    updatedAt: serverTimestamp(),
+    updatedBy: uid,
+  });
+
+  for (const entry of currentState.dr?.[driverName] || []) {
+    if (entry.id) {
+      batch.delete(doc(db, 'fleets', FLEET_ID, 'dueEntries', entry.id));
+    }
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `fleets/${FLEET_ID}`);
+  }
+}
+
+export async function clearIncomeMonthCloud(ym: string): Promise<void> {
+  requireUid();
+  const path = `fleets/${FLEET_ID}/incomeMonths/${ym}`;
+  try {
+    await deleteDoc(doc(db, 'fleets', FLEET_ID, 'incomeMonths', ym));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+

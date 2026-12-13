@@ -52,6 +52,45 @@ export function RevenueView({
       ? ((inspectedAmount / target) * 100).toFixed(1)
       : '0.0';
 
+  const vehicleYearStats = (() => {
+    const totals: Record<string, number> = {};
+    const days: Record<string, number> = {};
+
+    state.veh
+      .filter((v) => v.active !== false && v.n !== 'Other')
+      .forEach((v) => {
+        totals[v.n] = 0;
+        days[v.n] = 0;
+      });
+
+    for (let idx = 0; idx < 12; idx++) {
+      const key = `${year}-${String(idx + 1).padStart(2, '0')}`;
+      const data = state.inc[key] || {};
+      Object.entries(data).forEach(([k, val]) => {
+        const vehPart = k.split('|')[1];
+        const amt = Number(val) || 0;
+        if (vehPart && vehPart !== 'Other' && amt > 0) {
+          totals[vehPart] = (totals[vehPart] || 0) + amt;
+          days[vehPart] = (days[vehPart] || 0) + 1;
+        }
+      });
+    }
+
+    return Object.keys(totals).map((name) => {
+      const vehTotal = totals[name] || 0;
+      const vehDays = days[name] || 0;
+      const cfg = state.veh.find((v) => v.n === name);
+      return {
+        name,
+        total: vehTotal,
+        days: vehDays,
+        avg: vehDays > 0 ? Math.round(vehTotal / vehDays) : 0,
+        sharePct: yearTotal > 0 ? ((vehTotal / yearTotal) * 100).toFixed(1) : '0.0',
+        active: cfg ? cfg.active !== false : true,
+      };
+    });
+  })();
+
   return (
     <div className="space-y-5">
       {/* Year Filter & KPIs */}
@@ -264,6 +303,60 @@ export function RevenueView({
                 .filter((s) => s.value > 0)}
             />
           </div>
+        </div>
+      </div>
+
+      {/* Vehicle-wise Annual Revenue Breakdown */}
+      <div className="glass-panel rounded-2xl overflow-hidden">
+        <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
+          <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Vehicle-wise Revenue ({year})
+          </h3>
+          <span className="text-xs text-slate-500 dark:text-slate-400">
+            {vehicleYearStats.length} vehicles
+          </span>
+        </div>
+        <div className="overflow-x-auto">
+          <table className="w-full border-collapse text-sm">
+            <thead>
+              <tr className="bg-slate-100 dark:bg-slate-800/80 text-slate-700 dark:text-slate-200 border-b border-slate-200 dark:border-slate-700">
+                <th className="py-2.5 px-4 text-left font-semibold">Vehicle</th>
+                <th className="py-2.5 px-4 text-right font-semibold">Year Total</th>
+                <th className="py-2.5 px-4 text-right font-semibold">Share %</th>
+                <th className="py-2.5 px-4 text-right font-semibold">Active Days</th>
+                <th className="py-2.5 px-4 text-right font-semibold">Avg / Day</th>
+              </tr>
+            </thead>
+            <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
+              {vehicleYearStats.map((row) => (
+                <tr
+                  key={row.name}
+                  className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
+                >
+                  <td className="py-2.5 px-4 font-mono font-semibold text-slate-900 dark:text-slate-100">
+                    {row.name}
+                    {!row.active && (
+                      <span className="ml-2 text-[11px] font-sans font-normal text-slate-400">
+                        (Inactive)
+                      </span>
+                    )}
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
+                    Rs {formatCurrency(row.total)}
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                    {row.sharePct}%
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
+                    {row.days}
+                  </td>
+                  <td className="py-2.5 px-4 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-medium">
+                    Rs {formatCurrency(row.avg)}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
         </div>
       </div>
     </div>
