@@ -1120,3 +1120,81 @@ export async function clearIncomeMonthCloud(ym: string): Promise<void> {
   }
 }
 
+export async function registerDuePersonCloud(params: {
+  name: string;
+  currentState: AppState;
+  date?: string;
+  type?: 'du' | 're';
+  amount?: number;
+  remarks?: string;
+}): Promise<void> {
+  const uid = requireUid();
+  const cleanName = params.name.trim().toUpperCase().slice(0, 60);
+  if (!cleanName) {
+    throw new Error('Enter a valid person / driver name.');
+  }
+
+  const currentDrKeys = Object.keys(params.currentState.dr || {});
+  if (currentDrKeys.includes(cleanName)) {
+    throw new Error(`${cleanName} already exists in Due List.`);
+  }
+
+  const nextDrList = Array.from(new Set([...currentDrKeys, cleanName])).slice(0, 50);
+  const batch = writeBatch(db);
+  batch.update(doc(db, 'fleets', FLEET_ID), {
+    drList: nextDrList,
+    updatedAt: serverTimestamp(),
+    updatedBy: uid,
+  });
+
+  const amt = Math.max(0, Math.min(10000000, Number(params.amount) || 0));
+  const cleanRemarks = (params.remarks || '').trim().slice(0, 300);
+  if (amt > 0 || cleanRemarks) {
+    const dueId = makeSafeDocId('due');
+    batch.set(doc(db, 'fleets', FLEET_ID, 'dueEntries', dueId), {
+      id: dueId,
+      fleetId: FLEET_ID,
+      driver: cleanName,
+      d: String(params.date || new Date().toISOString().slice(0, 10)).slice(0, 16),
+      du: params.type === 're' ? 0 : amt,
+      re: params.type === 're' ? amt : 0,
+      r: cleanRemarks || 'New registration',
+      ok: true,
+      createdBy: uid,
+      createdAt: serverTimestamp(),
+      updatedAt: serverTimestamp(),
+    });
+  }
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `fleets/${FLEET_ID}`);
+  }
+}
+
+export async function approveAllDueForDriverCloud(
+  entries: DueEntry[]
+): Promise<void> {
+  requireUid();
+  const pending = entries.filter((e) => !e.ok && e.id);
+  if (pending.length === 0) return;
+
+  const batch = writeBatch(db);
+  pending.forEach((entry) => {
+    if (entry.id) {
+      batch.update(doc(db, 'fleets', FLEET_ID, 'dueEntries', entry.id), {
+        ok: true,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, `fleets/${FLEET_ID}/dueEntries`);
+  }
+}
+
+

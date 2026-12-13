@@ -125,8 +125,8 @@ export function DashboardView({
 
   return (
     <div className="space-y-6">
-      {/* Sapphire 3D Glass Hero Card + Quick Entry */}
-      <div className="glass-hero rounded-2xl p-5 sm:p-6 text-white space-y-5">
+      {/* Olive-Lime Glass Hero Card + Quick Entry */}
+      <div className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
             <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 border border-emerald-400/40 shadow-inner">
@@ -173,7 +173,7 @@ export function DashboardView({
 
       {/* Module Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-        {modules.map((mod) => {
+        {modules.map((mod, idx) => {
           const Icon = mod.icon;
           const statClass =
             mod.statAlert === 'danger'
@@ -185,10 +185,11 @@ export function DashboardView({
             <button
               key={mod.id}
               type="button"
+              style={{ animationDelay: `${45 + idx * 45}ms` }}
               onClick={() =>
                 onNavigate(mod.id, mod.id === 'inc' ? { ym: activeYm } : undefined)
               }
-              className={`glass-panel group text-left rounded-2xl p-5 transition-colors duration-150 flex flex-col justify-between gap-4 cursor-pointer ${
+              className={`glass-panel glass-card-interactive card-stagger-in group text-left rounded-2xl p-5 flex flex-col justify-between gap-4 cursor-pointer ${
                 mod.spanFull ? 'sm:col-span-2' : ''
               }`}
             >

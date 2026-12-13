@@ -1,8 +1,24 @@
-import React, { useState } from 'react';
-import { Plus, CheckCircle2, Clock } from 'lucide-react';
+import React, { useMemo, useState } from 'react';
+import {
+  Plus,
+  CheckCircle2,
+  Clock,
+  Pencil,
+  Trash2,
+  UserPlus,
+  Bell,
+} from 'lucide-react';
 import type { AppState, DueEntry } from '../types/fleet';
 import { formatCurrency, formatDateDisplay } from '../data/seed';
 import { Modal } from './Modal';
+
+export interface DuePersonRegistrationInput {
+  name: string;
+  date: string;
+  type: 'du' | 're';
+  amount: number;
+  remarks: string;
+}
 
 interface DueListViewProps {
   state: AppState;
@@ -10,8 +26,13 @@ interface DueListViewProps {
   isAdmin: boolean;
   onSelectDriver: (driver: string) => void;
   onAddEntry: (driver: string, entry: DueEntry) => void;
+  onUpdateEntry: (id: string, driver: string, entry: DueEntry) => void;
   onApproveEntry: (driver: string, index: number) => void;
+  onApproveAllForDriver: (driver: string) => void;
   onDeleteEntry: (driver: string, index: number) => void;
+  onRegisterPerson: (input: DuePersonRegistrationInput) => void;
+  onRenamePerson: (oldName: string, newName: string) => void;
+  onDeletePerson: (name: string) => void;
   onConfirm: (msg: string, action: () => void) => void;
   onNotice: (msg: string) => void;
 }
@@ -22,20 +43,69 @@ export function DueListView({
   isAdmin,
   onSelectDriver,
   onAddEntry,
+  onUpdateEntry,
   onApproveEntry,
+  onApproveAllForDriver,
   onDeleteEntry,
+  onRegisterPerson,
+  onRenamePerson,
+  onDeletePerson,
   onConfirm,
   onNotice,
 }: DueListViewProps) {
+  const todayStr = new Date().toISOString().slice(0, 10);
   const drivers = Object.keys(state.dr);
   const currentDriver = drivers.includes(activeDriver) ? activeDriver : drivers[0] || '';
   const entries = state.dr[currentDriver] || [];
 
+  // New Entry Modal state
   const [newOpen, setNewOpen] = useState(false);
-  const [entryDate, setEntryDate] = useState(new Date().toISOString().slice(0, 10));
+  const [entryDriver, setEntryDriver] = useState(currentDriver);
+  const [entryDate, setEntryDate] = useState(todayStr);
   const [entryType, setEntryType] = useState<'du' | 're'>('du');
   const [entryAmount, setEntryAmount] = useState('');
   const [entryRemarks, setEntryRemarks] = useState('');
+
+  // Edit Entry Modal state (Admin)
+  const [editModal, setEditModal] = useState<{
+    id: string;
+    driver: string;
+    d: string;
+    type: 'du' | 're';
+    amount: string;
+    r: string;
+    ok: boolean;
+  } | null>(null);
+
+  // Register New Person Modal state (Admin)
+  const [newPersonOpen, setNewPersonOpen] = useState(false);
+  const [regName, setRegName] = useState('');
+  const [regDate, setRegDate] = useState(todayStr);
+  const [regType, setRegType] = useState<'du' | 're'>('du');
+  const [regAmount, setRegAmount] = useState('0');
+  const [regRemarks, setRegRemarks] = useState('New registration');
+
+  // Rename Person Modal state (Admin)
+  const [renameModal, setRenameModal] = useState<{
+    oldName: string;
+    newName: string;
+  } | null>(null);
+
+  const pendingByDriver = useMemo(() => {
+    const map: Record<string, number> = {};
+    drivers.forEach((d) => {
+      const count = (state.dr[d] || []).filter((e) => !e.ok).length;
+      if (count > 0) map[d] = count;
+    });
+    return map;
+  }, [drivers, state.dr]);
+
+  const totalPendingAll = useMemo(
+    () => Object.values(pendingByDriver).reduce((sum, n) => sum + n, 0),
+    [pendingByDriver]
+  );
+
+  const currentPendingCount = pendingByDriver[currentDriver] || 0;
 
   let totalDue = 0;
   let totalRecovery = 0;
@@ -46,53 +116,254 @@ export function DueListView({
     }
   });
 
+  const openNewEntryModal = () => {
+    setEntryDriver(currentDriver);
+    setEntryDate(todayStr);
+    setEntryType('du');
+    setEntryAmount('');
+    setEntryRemarks('');
+    setNewOpen(true);
+  };
+
+  const openEditRowModal = (row: DueEntry) => {
+    if (!isAdmin || !row.id) return;
+    const isRecovery = row.re > 0 && row.du === 0;
+    setEditModal({
+      id: row.id,
+      driver: currentDriver,
+      d: row.d || todayStr,
+      type: isRecovery ? 're' : 'du',
+      amount: String(isRecovery ? row.re : row.du),
+      r: row.r || '',
+      ok: Boolean(row.ok),
+    });
+  };
+
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    const targetDriver = entryDriver || currentDriver;
+    if (!targetDriver) {
+      onNotice('Register or select a person first.');
+      return;
+    }
     const amount = Number(entryAmount);
     if (!amount || amount <= 0) {
       onNotice('Enter a valid amount.');
       return;
     }
-    onAddEntry(currentDriver, {
+    onAddEntry(targetDriver, {
       d: entryDate,
       du: entryType === 'du' ? amount : 0,
       re: entryType === 're' ? amount : 0,
       r: entryRemarks.trim(),
       ok: isAdmin,
     });
+    onSelectDriver(targetDriver);
     setEntryAmount('');
     setEntryRemarks('');
     setNewOpen(false);
+    onNotice(
+      isAdmin
+        ? `Saved ${entryType === 'du' ? 'Due' : 'Recovery'} of Rs ${formatCurrency(amount)} for ${targetDriver}.`
+        : `Submitted ${entryType === 'du' ? 'Due' : 'Recovery'} of Rs ${formatCurrency(amount)} for ${targetDriver} (awaiting admin approval).`
+    );
+  };
+
+  const handleSaveEditEntry = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!editModal) return;
+    const amt = Number(editModal.amount);
+    if (Number.isNaN(amt) || amt < 0) {
+      onNotice('Enter a valid price / amount.');
+      return;
+    }
+    onUpdateEntry(editModal.id, editModal.driver, {
+      d: editModal.d,
+      du: editModal.type === 'du' ? amt : 0,
+      re: editModal.type === 're' ? amt : 0,
+      r: editModal.r.trim(),
+      ok: editModal.ok,
+    });
+    onSelectDriver(editModal.driver);
+    setEditModal(null);
+    onNotice(
+      `Updated ${editModal.type === 'du' ? 'Due' : 'Recovery'} for ${editModal.driver} to Rs ${formatCurrency(amt)}.`
+    );
+  };
+
+  const handleRegisterPersonSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    const clean = regName.trim().toUpperCase();
+    if (!clean) {
+      onNotice('Enter a valid person / driver name.');
+      return;
+    }
+    if (drivers.includes(clean)) {
+      onNotice(`${clean} is already registered in Due List.`);
+      return;
+    }
+    const amt = Number(regAmount) || 0;
+    if (amt < 0) {
+      onNotice('Enter a valid opening amount (0 or more).');
+      return;
+    }
+    onRegisterPerson({
+      name: clean,
+      date: regDate || todayStr,
+      type: regType,
+      amount: amt,
+      remarks: regRemarks.trim() || 'New registration',
+    });
+    onSelectDriver(clean);
+    setRegName('');
+    setRegAmount('0');
+    setRegRemarks('New registration');
+    setNewPersonOpen(false);
+    onNotice(
+      amt > 0
+        ? `Registered ${clean} in Due List with opening ${regType === 'du' ? 'Due' : 'Recovery'} of Rs ${formatCurrency(amt)}.`
+        : `Registered ${clean} in Due List.`
+    );
+  };
+
+  const handleRenameSubmit = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!renameModal) return;
+    const clean = renameModal.newName.trim().toUpperCase();
+    if (!clean) {
+      onNotice('Enter a valid name.');
+      return;
+    }
+    if (clean !== renameModal.oldName && drivers.includes(clean)) {
+      onNotice(`${clean} already exists in Due List.`);
+      return;
+    }
+    onRenamePerson(renameModal.oldName, clean);
+    onSelectDriver(clean);
+    setRenameModal(null);
+    onNotice(`Renamed "${renameModal.oldName}" to "${clean}" across all due & recovery records.`);
   };
 
   return (
     <div className="space-y-5">
-      {/* Driver Segmented Tabs + New Entry */}
-      <div className="glass-panel rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
-          {drivers.map((d) => (
+      {/* Pending Approval Notification Banner */}
+      {totalPendingAll > 0 && (
+        <div className="glass-panel rounded-2xl border-amber-500/35 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-2.5 min-w-0">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300">
+              <Bell className="h-4 w-4" />
+            </div>
+            <div className="text-xs sm:text-sm text-slate-800 dark:text-slate-100">
+              <span className="font-semibold">
+                {totalPendingAll} pending due / recovery {totalPendingAll === 1 ? 'entry' : 'entries'}
+              </span>{' '}
+              <span className="text-slate-600 dark:text-slate-300">
+                awaiting admin approval (
+                {Object.entries(pendingByDriver)
+                  .map(([name, cnt]) => `${name}: ${cnt}`)
+                  .join(', ')}
+                ).
+              </span>
+            </div>
+          </div>
+          {isAdmin && currentPendingCount > 0 && (
             <button
-              key={d}
               type="button"
-              onClick={() => onSelectDriver(d)}
-              className={`px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                d === currentDriver
-                  ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                  : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
-              }`}
+              onClick={() => {
+                onApproveAllForDriver(currentDriver);
+                onNotice(`Approved all ${currentPendingCount} pending entries for ${currentDriver}.`);
+              }}
+              className="rounded-lg glass-btn-accent px-3 py-1.5 text-xs font-semibold text-[#0c1206] whitespace-nowrap shrink-0"
             >
-              {d}
+              Approve All ({currentDriver})
             </button>
-          ))}
+          )}
+        </div>
+      )}
+
+      {/* Driver Segmented Tabs + New Registration & Entry Controls */}
+      <div className="glass-panel rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+          {drivers.map((d) => {
+            const pCount = pendingByDriver[d] || 0;
+            return (
+              <button
+                key={d}
+                type="button"
+                onClick={() => onSelectDriver(d)}
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                  d === currentDriver
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                }`}
+              >
+                <span>{d}</span>
+                {pCount > 0 && (
+                  <span className="rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 text-[10px] font-mono leading-none">
+                    {pCount}
+                  </span>
+                )}
+              </button>
+            );
+          })}
         </div>
 
-        <div className="flex items-center gap-3">
-          <span className="text-xs text-slate-500 dark:text-slate-400 hidden sm:inline">
-            Counted in totals only after admin approval
-          </span>
+        <div className="flex flex-wrap items-center gap-2">
+          {isAdmin && (
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setRegDate(todayStr);
+                  setRegName('');
+                  setRegType('du');
+                  setRegAmount('0');
+                  setRegRemarks('New registration');
+                  setNewPersonOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-lime-500/40 bg-lime-500/10 px-3 py-2 text-xs font-semibold text-lime-800 dark:text-lime-200 hover:bg-lime-500/20 transition-colors whitespace-nowrap shrink-0"
+              >
+                <UserPlus className="h-3.5 w-3.5" />
+                <span>New Person</span>
+              </button>
+              {currentDriver && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setRenameModal({
+                        oldName: currentDriver,
+                        newName: currentDriver,
+                      })
+                    }
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>Edit Name</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      onConfirm(
+                        `Delete "${currentDriver}" and all their due & recovery entries?`,
+                        () => {
+                          onDeletePerson(currentDriver);
+                          onNotice(`Removed "${currentDriver}" from Due List.`);
+                        }
+                      )
+                    }
+                    aria-label={`Delete ${currentDriver}`}
+                    className="inline-flex items-center justify-center rounded-lg border border-red-300/80 dark:border-red-900/70 px-2.5 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors shrink-0"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                  </button>
+                </>
+              )}
+            </>
+          )}
           <button
             type="button"
-            onClick={() => setNewOpen(true)}
+            onClick={openNewEntryModal}
             className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
           >
             <Plus className="h-4 w-4" />
@@ -106,11 +377,11 @@ export function DueListView({
         {entries.length === 0 ? (
           <div className="p-10 text-center">
             <p className="text-sm text-slate-500 dark:text-slate-400">
-              No due or recovery entries recorded for {currentDriver} yet.
+              No due or recovery entries recorded for {currentDriver || 'this person'} yet.
             </p>
             <button
               type="button"
-              onClick={() => setNewOpen(true)}
+              onClick={openNewEntryModal}
               className="mt-4 inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206]"
             >
               <Plus className="h-4 w-4" />
@@ -135,18 +406,28 @@ export function DueListView({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {entries.map((row, idx) => (
                   <tr
-                    key={`${row.d}-${idx}`}
+                    key={row.id || `${row.d}-${idx}`}
                     className={`transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
-                      row.ok ? '' : 'opacity-65'
+                      row.ok ? '' : 'opacity-70'
                     }`}
                   >
                     <td className="py-2.5 px-4 font-mono tabular-nums text-slate-700 dark:text-slate-300 whitespace-nowrap">
                       {formatDateDisplay(row.d)}
                     </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-red-600 dark:text-red-400 whitespace-nowrap">
+                    <td
+                      onClick={() => openEditRowModal(row)}
+                      className={`py-2.5 px-4 text-right font-mono tabular-nums text-red-600 dark:text-red-400 whitespace-nowrap ${
+                        isAdmin && row.id ? 'cursor-pointer hover:underline' : ''
+                      }`}
+                    >
                       {row.du > 0 ? `Rs ${formatCurrency(row.du)}` : ''}
                     </td>
-                    <td className="py-2.5 px-4 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400 whitespace-nowrap">
+                    <td
+                      onClick={() => openEditRowModal(row)}
+                      className={`py-2.5 px-4 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400 whitespace-nowrap ${
+                        isAdmin && row.id ? 'cursor-pointer hover:underline' : ''
+                      }`}
+                    >
                       {row.re > 0 ? `Rs ${formatCurrency(row.re)}` : ''}
                     </td>
                     <td className="py-2.5 px-4 text-slate-700 dark:text-slate-300">
@@ -170,18 +451,32 @@ export function DueListView({
                         {!row.ok && (
                           <button
                             type="button"
-                            onClick={() => onApproveEntry(currentDriver, idx)}
+                            onClick={() => {
+                              onApproveEntry(currentDriver, idx);
+                              onNotice(`Approved entry for ${currentDriver}.`);
+                            }}
                             className="text-emerald-600 dark:text-emerald-400 hover:underline font-medium"
                           >
                             Approve
                           </button>
                         )}
+                        {row.id && (
+                          <button
+                            type="button"
+                            onClick={() => openEditRowModal(row)}
+                            className="inline-flex items-center gap-1 text-lime-700 dark:text-lime-300 hover:underline font-medium"
+                          >
+                            <Pencil className="h-3 w-3" />
+                            <span>Edit</span>
+                          </button>
+                        )}
                         <button
                           type="button"
                           onClick={() =>
-                            onConfirm('Delete this driver ledger entry?', () =>
-                              onDeleteEntry(currentDriver, idx)
-                            )
+                            onConfirm('Delete this due / recovery entry?', () => {
+                              onDeleteEntry(currentDriver, idx);
+                              onNotice(`Deleted entry from ${currentDriver}.`);
+                            })
                           }
                           className="text-red-600 dark:text-red-400 hover:underline font-medium"
                         >
@@ -218,11 +513,27 @@ export function DueListView({
       <Modal
         open={newOpen}
         onClose={() => setNewOpen(false)}
-        title={`${currentDriver} — New Entry`}
+        title="New Due / Recovery Entry"
         maxWidthClass="max-w-sm"
       >
         <form onSubmit={handleSave} className="space-y-4">
           <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Person / Name
+              </label>
+              <select
+                value={entryDriver || currentDriver}
+                onChange={(e) => setEntryDriver(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              >
+                {drivers.map((d) => (
+                  <option key={d} value={d}>
+                    {d}
+                  </option>
+                ))}
+              </select>
+            </div>
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
                 Date
@@ -234,6 +545,9 @@ export function DueListView({
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
             </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
                 Type
@@ -247,20 +561,35 @@ export function DueListView({
                 <option value="re">Recovery</option>
               </select>
             </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Amount (Rs)
+              </label>
+              <input
+                type="number"
+                min="1"
+                value={entryAmount}
+                onChange={(e) => setEntryAmount(e.target.value)}
+                placeholder="e.g. 500"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-              Amount (Rs)
-            </label>
-            <input
-              type="number"
-              min="1"
-              value={entryAmount}
-              onChange={(e) => setEntryAmount(e.target.value)}
-              placeholder="e.g. 500"
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-            />
+          <div className="flex flex-wrap gap-1.5">
+            {[-100, -50, 50, 100].map((delta) => (
+              <button
+                key={delta}
+                type="button"
+                onClick={() => {
+                  const curr = Number(entryAmount) || 0;
+                  setEntryAmount(String(Math.max(0, curr + delta)));
+                }}
+                className="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-mono text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                {delta > 0 ? `+${delta}` : delta}
+              </button>
+            ))}
           </div>
 
           <div>
@@ -292,6 +621,285 @@ export function DueListView({
             </button>
           </div>
         </form>
+      </Modal>
+
+      {/* Admin: Edit Price / Entry Modal */}
+      <Modal
+        open={Boolean(editModal)}
+        onClose={() => setEditModal(null)}
+        title="Edit Due / Recovery Entry"
+        maxWidthClass="max-w-sm"
+      >
+        {editModal && (
+          <form onSubmit={handleSaveEditEntry} className="space-y-4">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Person / Name
+                </label>
+                <select
+                  value={editModal.driver}
+                  onChange={(e) => setEditModal({ ...editModal, driver: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                >
+                  {drivers.map((d) => (
+                    <option key={d} value={d}>
+                      {d}
+                    </option>
+                  ))}
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Date
+                </label>
+                <input
+                  type="date"
+                  value={editModal.d}
+                  onChange={(e) => setEditModal({ ...editModal, d: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Type
+                </label>
+                <select
+                  value={editModal.type}
+                  onChange={(e) =>
+                    setEditModal({ ...editModal, type: e.target.value as 'du' | 're' })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                >
+                  <option value="du">Due</option>
+                  <option value="re">Recovery</option>
+                </select>
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Price / Amount (Rs)
+                </label>
+                <input
+                  type="number"
+                  min="0"
+                  autoFocus
+                  value={editModal.amount}
+                  onChange={(e) => setEditModal({ ...editModal, amount: e.target.value })}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
+            <div className="flex flex-wrap gap-1.5">
+              {[-100, -50, 50, 100].map((delta) => (
+                <button
+                  key={delta}
+                  type="button"
+                  onClick={() => {
+                    const curr = Number(editModal.amount) || 0;
+                    setEditModal({
+                      ...editModal,
+                      amount: String(Math.max(0, curr + delta)),
+                    });
+                  }}
+                  className="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-mono text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                >
+                  {delta > 0 ? `+${delta}` : delta}
+                </button>
+              ))}
+            </div>
+
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Remarks
+              </label>
+              <input
+                type="text"
+                value={editModal.r}
+                onChange={(e) => setEditModal({ ...editModal, r: e.target.value })}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+              />
+            </div>
+
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={editModal.ok}
+                onChange={(e) => setEditModal({ ...editModal, ok: e.target.checked })}
+                className="h-4 w-4 rounded border-slate-300 accent-lime-500 text-lime-600"
+              />
+              <span>Approved (included in total balance)</span>
+            </label>
+
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setEditModal(null)}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
+              >
+                Save Changes
+              </button>
+            </div>
+          </form>
+        )}
+      </Modal>
+
+      {/* Admin: Register New Person in Due List */}
+      <Modal
+        open={newPersonOpen}
+        onClose={() => setNewPersonOpen(false)}
+        title="New Registration — Due List"
+        maxWidthClass="max-w-sm"
+      >
+        <form onSubmit={handleRegisterPersonSubmit} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Person / Driver Name
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={regName}
+                onChange={(e) => setRegName(e.target.value)}
+                placeholder="e.g. RAHUL"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Registration Date
+              </label>
+              <input
+                type="date"
+                value={regDate}
+                onChange={(e) => setRegDate(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Opening Type
+              </label>
+              <select
+                value={regType}
+                onChange={(e) => setRegType(e.target.value as 'du' | 're')}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+              >
+                <option value="du">Due</option>
+                <option value="re">Recovery</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Opening Price (Rs)
+              </label>
+              <input
+                type="number"
+                min="0"
+                value={regAmount}
+                onChange={(e) => setRegAmount(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
+          <div className="flex flex-wrap gap-1.5">
+            {[0, 200, 500, 1000].map((preset) => (
+              <button
+                key={preset}
+                type="button"
+                onClick={() => setRegAmount(String(preset))}
+                className="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-mono text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+              >
+                Rs {preset}
+              </button>
+            ))}
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+              Remarks
+            </label>
+            <input
+              type="text"
+              value={regRemarks}
+              onChange={(e) => setRegRemarks(e.target.value)}
+              placeholder="New registration"
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+            />
+          </div>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setNewPersonOpen(false)}
+              className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
+            >
+              Register Person
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Admin: Edit / Rename Person Modal */}
+      <Modal
+        open={Boolean(renameModal)}
+        onClose={() => setRenameModal(null)}
+        title={renameModal ? `Edit Name — ${renameModal.oldName}` : ''}
+        maxWidthClass="max-w-sm"
+      >
+        {renameModal && (
+          <form onSubmit={handleRenameSubmit} className="space-y-4">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Updated Name (syncs across all Due &amp; Recovery records)
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={renameModal.newName}
+                onChange={(e) =>
+                  setRenameModal({ ...renameModal, newName: e.target.value })
+                }
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div className="flex justify-end gap-2 pt-2">
+              <button
+                type="button"
+                onClick={() => setRenameModal(null)}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
+              >
+                Save Name
+              </button>
+            </div>
+          </form>
+        )}
       </Modal>
     </div>
   );

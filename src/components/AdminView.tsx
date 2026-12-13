@@ -23,6 +23,7 @@ import {
   ikey,
 } from '../data/seed';
 import { Modal } from './Modal';
+import type { DuePersonRegistrationInput } from './DueListView';
 
 export interface OnboardVehicleInput {
   name: string;
@@ -50,7 +51,7 @@ interface AdminViewProps {
   onUpdateDueEntryById: (id: string, driver: string, entry: DueEntry) => void;
   onApproveDueEntryById: (id: string) => void;
   onDeleteDueEntryById: (id: string) => void;
-  onAddDriver: (name: string) => void;
+  onAddDriver: (input: DuePersonRegistrationInput) => void;
   onRenameDriver: (oldDriver: string, newDriver: string) => void;
   onDeleteDriver: (driverName: string) => void;
   onDeleteDocRecord: (key: string) => void;
@@ -139,6 +140,10 @@ export function AdminView({
     : driverNames[0] || '';
   const [newDriverOpen, setNewDriverOpen] = useState(false);
   const [newDriverName, setNewDriverName] = useState('');
+  const [newDriverDate, setNewDriverDate] = useState(todayStr);
+  const [newDriverType, setNewDriverType] = useState<'du' | 're'>('du');
+  const [newDriverAmount, setNewDriverAmount] = useState('0');
+  const [newDriverRemarks, setNewDriverRemarks] = useState('New registration');
   const [renameDriverModal, setRenameDriverModal] = useState<{
     oldName: string;
     newName: string;
@@ -379,15 +384,32 @@ export function AdminView({
   const handleAddDriver = (e: React.FormEvent) => {
     e.preventDefault();
     const clean = newDriverName.trim().toUpperCase();
-    if (!clean) return;
-    if (state.dr[clean]) {
-      onNotice('Driver already exists.');
+    if (!clean) {
+      onNotice('Enter a valid driver / person name.');
       return;
     }
-    onAddDriver(clean);
+    if (state.dr[clean]) {
+      onNotice('Driver / person already exists in Due List.');
+      return;
+    }
+    const amt = Math.max(0, Number(newDriverAmount) || 0);
+    onAddDriver({
+      name: clean,
+      date: newDriverDate || todayStr,
+      type: newDriverType,
+      amount: amt,
+      remarks: newDriverRemarks.trim() || 'New registration',
+    });
     setSelectedDriver(clean);
     setNewDriverName('');
+    setNewDriverAmount('0');
+    setNewDriverRemarks('New registration');
     setNewDriverOpen(false);
+    onNotice(
+      amt > 0
+        ? `Registered ${clean} in Due List with opening ${newDriverType === 'du' ? 'Due' : 'Recovery'} of Rs ${formatCurrency(amt)}.`
+        : `Registered ${clean} in Due List.`
+    );
   };
 
   const handleRenameDriverSubmit = (e: React.FormEvent) => {
@@ -637,7 +659,7 @@ export function AdminView({
 
         {/* TAB 1: INCOME DATA */}
         {dataTab === 'inc' && (
-          <div className="space-y-4">
+          <div className="tab-panel-enter space-y-4">
             <form
               onSubmit={handleSaveIncomeEntryAdmin}
               className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/50 p-4 space-y-3"
@@ -873,7 +895,7 @@ export function AdminView({
 
         {/* TAB 2: MAINTENANCE DATA */}
         {dataTab === 'mt' && (
-          <div className="space-y-4">
+          <div className="tab-panel-enter space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex items-center gap-2">
                 <label className="text-xs font-medium text-slate-500 dark:text-slate-400">
@@ -1000,7 +1022,7 @@ export function AdminView({
 
         {/* TAB 3: DUE LIST & DRIVERS */}
         {dataTab === 'due' && (
-          <div className="space-y-4">
+          <div className="tab-panel-enter space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div className="flex flex-wrap items-center gap-2">
                 <select
@@ -1951,20 +1973,72 @@ export function AdminView({
       <Modal
         open={newDriverOpen}
         onClose={() => setNewDriverOpen(false)}
-        title="New Driver / Due Ledger"
+        title="New Person / Due Ledger Registration"
         maxWidthClass="max-w-sm"
       >
         <form onSubmit={handleAddDriver} className="space-y-4">
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Person / Driver Name
+              </label>
+              <input
+                type="text"
+                autoFocus
+                value={newDriverName}
+                onChange={(e) => setNewDriverName(e.target.value)}
+                placeholder="e.g. RAHUL"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Date
+              </label>
+              <input
+                type="date"
+                value={newDriverDate}
+                onChange={(e) => setNewDriverDate(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Opening Type
+              </label>
+              <select
+                value={newDriverType}
+                onChange={(e) => setNewDriverType(e.target.value as 'du' | 're')}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+              >
+                <option value="du">Due</option>
+                <option value="re">Recovery</option>
+              </select>
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Opening Price (Rs)
+              </label>
+              <input
+                type="number"
+                min="0"
+                value={newDriverAmount}
+                onChange={(e) => setNewDriverAmount(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
           <div>
             <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-              Driver / Vehicle Name
+              Remarks
             </label>
             <input
               type="text"
-              autoFocus
-              value={newDriverName}
-              onChange={(e) => setNewDriverName(e.target.value)}
-              placeholder="e.g. RAHUL"
+              value={newDriverRemarks}
+              onChange={(e) => setNewDriverRemarks(e.target.value)}
+              placeholder="New registration"
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
             />
           </div>
@@ -1980,7 +2054,7 @@ export function AdminView({
               type="submit"
               className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
             >
-              Save
+              Register
             </button>
           </div>
         </form>

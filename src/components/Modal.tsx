@@ -1,4 +1,4 @@
-import React, { useEffect } from 'react';
+import React, { useEffect, useState } from 'react';
 import { X } from 'lucide-react';
 
 interface ModalProps {
@@ -16,6 +16,24 @@ export function Modal({
   children,
   maxWidthClass = 'max-w-md',
 }: ModalProps) {
+  const [rendered, setRendered] = useState(open);
+  const [closing, setClosing] = useState(false);
+
+  useEffect(() => {
+    if (open) {
+      setRendered(true);
+      setClosing(false);
+      return;
+    }
+    if (!rendered) return;
+    setClosing(true);
+    const timer = window.setTimeout(() => {
+      setRendered(false);
+      setClosing(false);
+    }, 160);
+    return () => window.clearTimeout(timer);
+  }, [open, rendered]);
+
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
@@ -25,11 +43,13 @@ export function Modal({
     return () => window.removeEventListener('keydown', handleKey);
   }, [open, onClose]);
 
-  if (!open) return null;
+  if (!rendered) return null;
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-center justify-center bg-slate-950/60 backdrop-blur-[2px] p-4"
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-[3px] p-4 ${
+        closing ? 'modal-backdrop-out' : 'modal-backdrop-in'
+      }`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
       }}
@@ -38,7 +58,9 @@ export function Modal({
       aria-label={title || 'Dialog'}
     >
       <div
-        className={`glass-panel w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-2xl p-5 text-slate-900 dark:text-slate-100`}
+        className={`glass-panel w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-2xl p-5 text-slate-900 dark:text-slate-100 ${
+          closing ? 'modal-panel-out' : 'modal-panel-in'
+        }`}
       >
         {title && (
           <div className="mb-4 flex items-center justify-between gap-4 border-b border-slate-200 dark:border-slate-800 pb-3">

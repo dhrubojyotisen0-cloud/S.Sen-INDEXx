@@ -21,6 +21,7 @@
     --font-sans: 'Plus Jakarta Sans', 'Inter', system-ui, -apple-system, sans-serif;
     --font-mono: 'JetBrains Mono', ui-monospace, monospace;
     font-size: 15px;
+    scroll-behavior: smooth;
   }
 
   body {
@@ -39,6 +40,22 @@
   .font-mono,
   .tabular-nums {
     font-variant-numeric: tabular-nums;
+  }
+
+  button,
+  a,
+  select,
+  input {
+    transition:
+      background-color 180ms ease,
+      border-color 180ms ease,
+      color 180ms ease,
+      box-shadow 200ms ease,
+      transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  button:not(:disabled):active {
+    transform: scale(0.982);
   }
 }
 
@@ -75,6 +92,31 @@
       inset 0 1px 0 rgba(224, 250, 130, 0.09);
   }
 
+  .glass-card-interactive {
+    transition:
+      transform 220ms cubic-bezier(0.22, 1, 0.36, 1),
+      border-color 220ms ease,
+      box-shadow 240ms cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .glass-card-interactive:hover {
+    transform: translateY(-2px);
+    border-color: rgba(132, 204, 22, 0.55);
+    box-shadow:
+      0 14px 30px -12px rgba(20, 26, 14, 0.18),
+      0 0 0 1px rgba(163, 230, 53, 0.18),
+      inset 0 1px 0 rgba(255, 255, 255, 1);
+  }
+
+  .dark .glass-card-interactive:hover {
+    transform: translateY(-2px);
+    border-color: rgba(190, 242, 100, 0.42);
+    box-shadow:
+      0 18px 36px -12px rgba(4, 6, 3, 0.92),
+      0 0 24px -6px rgba(163, 230, 53, 0.18),
+      inset 0 1px 0 rgba(224, 250, 130, 0.16);
+  }
+
   .glass-hero {
     background-image:
       radial-gradient(circle at 84% 16%, rgba(212, 243, 74, 0.26) 0%, transparent 54%),
@@ -99,15 +141,152 @@
     box-shadow:
       0 6px 18px -4px rgba(173, 218, 42, 0.38),
       inset 0 1px 0 rgba(255, 255, 255, 0.55);
-    transition: transform 150ms cubic-bezier(0.16, 1, 0.3, 1), filter 150ms ease;
+    transition:
+      transform 180ms cubic-bezier(0.22, 1, 0.36, 1),
+      box-shadow 180ms ease,
+      filter 180ms ease;
   }
 
   .glass-btn-accent:hover {
     filter: brightness(1.05);
     transform: translateY(-1px);
+    box-shadow:
+      0 10px 24px -4px rgba(173, 218, 42, 0.48),
+      inset 0 1px 0 rgba(255, 255, 255, 0.65);
   }
 
   .glass-btn-accent:active {
-    transform: translateY(0);
+    transform: translateY(0) scale(0.975);
+  }
+
+  @keyframes panelSlideUp {
+    from {
+      opacity: 0;
+      transform: translateY(10px) scale(0.99);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .tab-panel-enter {
+    animation: panelSlideUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes viewSlideUp {
+    0% {
+      opacity: 0;
+      transform: translateY(20px) scale(0.984);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .view-enter {
+    animation: viewSlideUp 300ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes cardStaggerIn {
+    0% {
+      opacity: 0;
+      transform: translateY(16px) scale(0.975);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  .card-stagger-in {
+    animation: cardStaggerIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes titleSlideIn {
+    0% {
+      opacity: 0;
+      transform: translateY(6px);
+    }
+    100% {
+      opacity: 1;
+      transform: translateY(0);
+    }
+  }
+
+  .header-title-enter {
+    animation: titleSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  @keyframes modalBackdropIn {
+    from { opacity: 0; }
+    to { opacity: 1; }
+  }
+
+  @keyframes modalBackdropOut {
+    from { opacity: 1; }
+    to { opacity: 0; }
+  }
+
+  @keyframes modalPanelIn {
+    from {
+      opacity: 0;
+      transform: translateY(24px) scale(0.95);
+    }
+    to {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+  }
+
+  @keyframes modalPanelOut {
+    from {
+      opacity: 1;
+      transform: translateY(0) scale(1);
+    }
+    to {
+      opacity: 0;
+      transform: translateY(14px) scale(0.97);
+    }
+  }
+
+  .modal-backdrop-in {
+    animation: modalBackdropIn 180ms ease-out both;
+  }
+
+  .modal-backdrop-out {
+    animation: modalBackdropOut 160ms ease-in both;
+  }
+
+  .modal-panel-in {
+    animation: modalPanelIn 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+  }
+
+  .modal-panel-out {
+    animation: modalPanelOut 160ms ease-in both;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  :root {
+    scroll-behavior: auto;
+  }
+  .tab-panel-enter,
+  .view-enter,
+  .card-stagger-in,
+  .header-title-enter,
+  .modal-backdrop-in,
+  .modal-backdrop-out,
+  .modal-panel-in,
+  .modal-panel-out {
+    animation: none;
+  }
+  button,
+  a,
+  select,
+  input,
+  .glass-card-interactive {
+    transition: none;
   }
 }
