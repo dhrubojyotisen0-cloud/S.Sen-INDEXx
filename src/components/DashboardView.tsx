@@ -129,8 +129,8 @@ export function DashboardView({
       <div className="glass-hero rounded-2xl p-5 sm:p-6 text-white space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-4 min-w-0">
-            <div className="glass-subtile flex h-12 w-12 shrink-0 items-center justify-center rounded-xl">
-              <Zap className="h-6 w-6 text-white" />
+            <div className="flex h-12 w-12 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 border border-emerald-400/40 shadow-inner">
+              <Zap className="h-6 w-6 text-emerald-400 fill-emerald-400/25" />
             </div>
             <div className="min-w-0">
               <p className="text-xs text-blue-100/80 font-medium">Fleet Overview</p>
