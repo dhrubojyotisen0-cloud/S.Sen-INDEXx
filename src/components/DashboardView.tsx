@@ -143,11 +143,11 @@ export function DashboardView({
           <button
             type="button"
             onClick={() => onNavigate('quick')}
-            className="glass-subtile group inline-flex items-center gap-2.5 rounded-xl px-4 py-2.5 text-sm font-semibold text-white hover:bg-white/20 transition-all cursor-pointer whitespace-nowrap shrink-0"
+            className="glass-subtile group inline-flex items-center gap-3 rounded-xl px-5 sm:px-6 py-3 sm:py-3.5 text-base font-semibold text-white hover:bg-white/20 transition-all cursor-pointer whitespace-nowrap shrink-0"
           >
-            <Zap className="h-4 w-4 text-white" />
+            <Zap className="h-5 w-5 text-white shrink-0" />
             <span>Quick Entry</span>
-            <ArrowRight className="h-4 w-4 text-white/80 group-hover:translate-x-0.5 transition-transform" />
+            <ArrowRight className="h-5 w-5 text-white/85 group-hover:translate-x-0.5 transition-transform shrink-0" />
           </button>
         </div>
 
