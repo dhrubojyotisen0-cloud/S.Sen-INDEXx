@@ -15,6 +15,7 @@ import {
   User,
   Users,
   ShieldCheck,
+  Bell,
 } from 'lucide-react';
 import type {
   ActivityCategory,
@@ -22,6 +23,7 @@ import type {
   AppState,
   DueEntry,
   FleetMemberRecord,
+  FleetNotificationRecord,
   MaintenanceEntry,
   PageView,
   QuickEntryConfig,
@@ -31,6 +33,7 @@ import type {
 } from './types/fleet';
 import {
   createSeedState,
+  formatCurrency,
   getTargetForMonth,
   ikey,
   loadInitialState,
@@ -55,6 +58,7 @@ import {
   exchangeVehicleCloud,
   importBackupToCloud,
   onboardVehicleCloud,
+  publishFleetNotificationCloud,
   recordMemberActivityCloud,
   registerDuePersonCloud,
   renameDriverCloud,
@@ -63,6 +67,7 @@ import {
   saveVehicleDocCloud,
   subscribeCurrentMemberRole,
   subscribeFleetMembersCloud,
+  subscribeFleetNotificationsCloud,
   subscribeFleetWorkspace,
   updateDueEntryCloud,
   updateFleetConfigCloud,
@@ -78,6 +83,28 @@ import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ModuleLogo, type ModuleLogoVariant } from './components/ModuleLogo';
 import { AutoMechanicLoader } from './components/AutoMechanicLoader';
+import {
+  computeMparivahanAlerts,
+  computeRevenuePaceAlert,
+  computeTodayIncomeStatus,
+  formatEntryDateShort,
+  summarizeVehicleAmounts,
+} from './utils/fleetAlerts';
+import {
+  getNotificationPermission,
+  hasDispatchedNotifId,
+  isIOSDevice,
+  isStandalonePWA,
+  loadDeviceNotificationPrefs,
+  markDailyReminderSent,
+  markDispatchedNotifId,
+  playNotificationChime,
+  requestPhoneNotificationPermission,
+  saveDeviceNotificationPrefs,
+  shouldSendDailyReminder,
+  showDeviceNotification,
+  type DeviceNotificationPrefs,
+} from './services/deviceNotifications';
 
 const loadQuickEntryView = () =>
   import('./components/QuickEntryView').then((m) => ({ default: m.QuickEntryView }));
@@ -242,9 +269,14 @@ function loadLocalSettings(): AppSettings {
     const raw = localStorage.getItem(SETTINGS_STORAGE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as Partial<AppSettings>;
+      const rawFs = Number(parsed.fs);
+      const fs =
+        Number.isFinite(rawFs) && rawFs >= 12 && rawFs <= 20
+          ? Math.round(rawFs * 2) / 2
+          : 15;
       return {
         theme: parsed.theme === 'light' ? 'light' : 'dark',
-        fs: parsed.fs === 13 || parsed.fs === 18 ? parsed.fs : 15,
+        fs,
       };
     }
   } catch {
@@ -286,6 +318,20 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [notifications, setNotifications] = useState<FleetNotificationRecord[]>([]);
+  const [notifPrefs, setNotifPrefs] = useState<DeviceNotificationPrefs>(() =>
+    loadDeviceNotificationPrefs()
+  );
+  const [notifPermission, setNotifPermission] = useState<
+    NotificationPermission | 'unsupported'
+  >(() => getNotificationPermission());
+  const [liveToast, setLiveToast] = useState<{
+    id: string;
+    title: string;
+    body: string;
+    page: PageView;
+    ym?: string;
+  } | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<{
     message: string;
@@ -296,6 +342,11 @@ export default function App() {
   const userRef = useRef<FirebaseUser | null>(user);
   userRef.current = user;
   const lastActivityLogRef = useRef<{ action: string; at: number }>({ action: '', at: 0 });
+  const selfNotifRef = useRef<Map<string, number>>(new Map());
+  const notifHydratedRef = useRef(false);
+  const seenStreamIdsRef = useRef<Set<string>>(new Set());
+  const autoPromptAttemptedRef = useRef(false);
+  const sessionStartRef = useRef<number>(Date.now());
 
   if (syncError) {
     throw syncError;
@@ -331,6 +382,10 @@ export default function App() {
         joinedUidRef.current = null;
         setMemberRole('viewer');
         setMembers([]);
+        setNotifications([]);
+        notifHydratedRef.current = false;
+        seenStreamIdsRef.current.clear();
+        autoPromptAttemptedRef.current = false;
         setCloudReady(false);
       }
     });
@@ -421,6 +476,7 @@ export default function App() {
     let cancelled = false;
     let unsubSync: (() => void) | null = null;
     let unsubRole: (() => void) | null = null;
+    let unsubNotifs: (() => void) | null = null;
 
     const connect = async () => {
       try {
@@ -460,6 +516,11 @@ export default function App() {
           onVehicleDocs: (nextDocs) => setDocs(nextDocs),
           onAsyncError: (err) => setSyncError(err),
         });
+
+        unsubNotifs = subscribeFleetNotificationsCloud(
+          (items) => setNotifications(items),
+          (err) => setSyncError(err)
+        );
       } catch (err) {
         if (!cancelled) {
           setSyncError(err instanceof Error ? err : new Error(String(err)));
@@ -473,6 +534,7 @@ export default function App() {
       cancelled = true;
       if (unsubRole) unsubRole();
       if (unsubSync) unsubSync();
+      if (unsubNotifs) unsubNotifs();
     };
   }, [authReady, uid, emailVerified]);
 
@@ -528,6 +590,171 @@ export default function App() {
     };
   }, [target, targetHistory, veh, inc, mt, drList, dueMap, docs, qf, uiSettings]);
 
+  const todayStatus = useMemo(
+    () => computeTodayIncomeStatus(state, notifications),
+    [state, notifications]
+  );
+  const revenuePace = useMemo(() => computeRevenuePaceAlert(state), [state]);
+  const docAlerts = useMemo(() => computeMparivahanAlerts(state.docs), [state.docs]);
+
+  // Automatically request OS notification permission after sign-in (no extra confirmation popup)
+  useEffect(() => {
+    if (!cloudReady || !notifPrefs.enabled) return;
+    const perm = getNotificationPermission();
+    setNotifPermission(perm);
+    if (perm !== 'default') return;
+    if (isIOSDevice() && !isStandalonePWA()) return;
+
+    if (!autoPromptAttemptedRef.current) {
+      autoPromptAttemptedRef.current = true;
+      void requestPhoneNotificationPermission().then((res) => {
+        setNotifPermission(res);
+      });
+    }
+
+    const onFirstGesture = () => {
+      if (getNotificationPermission() === 'default') {
+        void requestPhoneNotificationPermission().then((res) => {
+          setNotifPermission(res);
+        });
+      }
+    };
+    window.addEventListener('pointerdown', onFirstGesture, { once: true, passive: true });
+    return () => window.removeEventListener('pointerdown', onFirstGesture);
+  }, [cloudReady, notifPrefs.enabled, notifPermission]);
+
+  // Mark notification feed hydrated shortly after workspace loads
+  useEffect(() => {
+    if (!cloudReady) return;
+    const timer = window.setTimeout(() => {
+      notifHydratedRef.current = true;
+    }, 1500);
+    return () => window.clearTimeout(timer);
+  }, [cloudReady]);
+
+  // Real-time incoming Income notification dispatcher (alerts all fleet members' devices)
+  useEffect(() => {
+    if (!cloudReady) return;
+
+    if (!notifHydratedRef.current) {
+      notifications.forEach((n) => seenStreamIdsRef.current.add(n.id));
+      if (notifications.length > 0) {
+        notifHydratedRef.current = true;
+      }
+      return;
+    }
+
+    const nowMs = Date.now();
+    // Clean stale self-entry fingerprints older than 15s
+    for (const [fp, ts] of selfNotifRef.current.entries()) {
+      if (nowMs - ts > 15000) {
+        selfNotifRef.current.delete(fp);
+      }
+    }
+
+    const freshItems = notifications.filter((n) => !seenStreamIdsRef.current.has(n.id));
+    freshItems.forEach((n) => seenStreamIdsRef.current.add(n.id));
+
+    for (const n of freshItems) {
+      if (n.createdAt && n.createdAt < sessionStartRef.current - 5000) continue;
+      if (hasDispatchedNotifId(n.id)) continue;
+
+      const fp = `${n.vehicle || ''}|${n.amount ?? ''}|${n.dateStr || ''}`;
+      const selfTs = selfNotifRef.current.get(fp);
+      if (selfTs && nowMs - selfTs < 15000) {
+        selfNotifRef.current.delete(fp);
+        markDispatchedNotifId(n.id);
+        continue;
+      }
+
+      markDispatchedNotifId(n.id);
+      if (!notifPrefs.enabled) continue;
+
+      setLiveToast({
+        id: n.id,
+        title: n.title,
+        body: n.body,
+        page: 'inc',
+        ym: n.dateStr && /^\d{4}-\d{2}/.test(n.dateStr) ? n.dateStr.slice(0, 7) : undefined,
+      });
+
+      if (notifPrefs.sound) {
+        playNotificationChime();
+      }
+      if (notifPermission === 'granted') {
+        void showDeviceNotification({
+          title: n.title,
+          body: n.body,
+          tag: `apna-inc-${n.id}`,
+          url: '/#inc',
+        });
+      }
+    }
+  }, [cloudReady, notifications, notifPrefs.enabled, notifPrefs.sound, notifPermission]);
+
+  // Auto-dismiss live in-app toast banner
+  useEffect(() => {
+    if (!liveToast) return;
+    const timer = window.setTimeout(() => setLiveToast(null), 6000);
+    return () => window.clearTimeout(timer);
+  }, [liveToast]);
+
+  // Daily phone reminder for Slow Revenue Pace and mParivahan Expired/Expiring docs
+  useEffect(() => {
+    if (!cloudReady || !notifPrefs.enabled || notifPermission !== 'granted') return;
+
+    if (revenuePace.isSlow && shouldSendDailyReminder('rev-pace', todayStatus.todayStr)) {
+      markDailyReminderSent('rev-pace', todayStatus.todayStr);
+      void showDeviceNotification({
+        title: revenuePace.headline,
+        body: revenuePace.detail,
+        tag: 'apna-auto-rev-pace',
+        url: '/#rev',
+      });
+    }
+
+    if (
+      docAlerts.urgentItems.length > 0 &&
+      shouldSendDailyReminder('doc-expiry', todayStatus.todayStr)
+    ) {
+      markDailyReminderSent('doc-expiry', todayStatus.todayStr);
+      const topList = docAlerts.urgentItems
+        .slice(0, 2)
+        .map((u) => `${u.vehicle} (${u.item.docType}: ${u.status.sublabel})`)
+        .join(', ');
+      void showDeviceNotification({
+        title: `mParivahan Alert · ${docAlerts.expiredCount} expired, ${docAlerts.expiringCount} expiring`,
+        body: topList || 'Check vehicle document expiry dates in APNA AUTO.',
+        tag: 'apna-auto-doc-alert',
+        url: '/#docs',
+      });
+    }
+  }, [
+    cloudReady,
+    notifPrefs.enabled,
+    notifPermission,
+    revenuePace.isSlow,
+    revenuePace.headline,
+    revenuePace.detail,
+    docAlerts.urgentItems,
+    docAlerts.expiredCount,
+    docAlerts.expiringCount,
+    todayStatus.todayStr,
+  ]);
+
+  const handleToggleNotifEnabled = () => {
+    setNotifPrefs((prev) => {
+      const next = { ...prev, enabled: !prev.enabled };
+      saveDeviceNotificationPrefs(next);
+      if (next.enabled && getNotificationPermission() === 'default') {
+        if (!(isIOSDevice() && !isStandalonePWA())) {
+          void requestPhoneNotificationPermission().then(setNotifPermission);
+        }
+      }
+      return next;
+    });
+  };
+
   const handleGoogleSignIn = async () => {
     setAuthLoading(true);
     setAuthMsg(null);
@@ -544,7 +771,7 @@ export default function App() {
   const handleSignOut = async () => {
     try {
       if (uid && emailVerified) {
-        await recordMemberActivityCloud(uid, 'Signed out of Aupna Auto', 'auth').catch(() => {});
+        await recordMemberActivityCloud(uid, 'Signed out of APNA AUTO', 'auth').catch(() => {});
       }
       if (uid) {
         try {
@@ -616,6 +843,28 @@ export default function App() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
 
+  const pushIncomeNotification = (
+    vehicle: string,
+    amount: number,
+    dateStr: string,
+    sourceLabel: string
+  ) => {
+    const activeUser = userRef.current;
+    const actorName =
+      activeUser?.displayName?.trim() ||
+      (activeUser?.email ? activeUser.email.split('@')[0] : 'Member');
+    const fp = `${vehicle}|${Math.round(amount)}|${dateStr}`;
+    selfNotifRef.current.set(fp, Date.now());
+    void publishFleetNotificationCloud({
+      title: `${vehicle} · Rs ${formatCurrency(amount)}`,
+      body: `${actorName} entered Income for ${formatEntryDateShort(dateStr)} (${sourceLabel})`,
+      actorName,
+      vehicle,
+      amount,
+      dateStr,
+    });
+  };
+
   const handleQuickSubmit = (dateStr: string, vehicle: string, amount: number): boolean => {
     if (!canQuickEntry) {
       setNoticeMsg('View-only account: only a Manager or Owner can submit Quick Entries.');
@@ -630,6 +879,7 @@ export default function App() {
     }
     runCloudWrite(async () => {
       await saveIncomeCellCloud(targetYm, dayNum, vehicle, amount, state.inc[targetYm]);
+      pushIncomeNotification(vehicle, amount, dateStr, 'Quick Entry');
       logActivity(
         `Quick Entry: ${vehicle} · Rs ${amount}`,
         'entry',
@@ -646,14 +896,18 @@ export default function App() {
     vehicle: string,
     amount: number | null
   ) => {
+    const dateStr = `${targetYm}-${String(day).padStart(2, '0')}`;
     runCloudWrite(async () => {
       await saveIncomeCellCloud(targetYm, day, vehicle, amount, state.inc[targetYm]);
+      if (amount !== null && amount > 0) {
+        pushIncomeNotification(vehicle, amount, dateStr, 'Income');
+      }
       logActivity(
         amount === null
           ? `Cleared Income: ${vehicle}`
           : `Updated Income: ${vehicle} · Rs ${amount}`,
         'entry',
-        `Date: ${targetYm}-${String(day).padStart(2, '0')}`
+        `Date: ${dateStr}`
       );
     });
   };
@@ -663,13 +917,40 @@ export default function App() {
     day: number,
     updates: Record<string, number | null>
   ) => {
+    const dateStr = `${targetYm}-${String(day).padStart(2, '0')}`;
+    const changedIncome = summarizeVehicleAmounts(updates, targetYm, day, state.inc);
     const changeSummary = Object.entries(updates)
       .map(([v, amt]) => `${v}: ${amt === null ? 'Cleared' : `Rs ${amt}`}`)
       .join(', ');
     runCloudWrite(async () => {
       await saveDayIncomeEntriesCloud(targetYm, day, updates);
+      if (changedIncome.length === 1) {
+        pushIncomeNotification(
+          changedIncome[0].vehicle,
+          changedIncome[0].amount,
+          dateStr,
+          'Income'
+        );
+      } else if (changedIncome.length > 1) {
+        const totalAmt = changedIncome.reduce((s, item) => s + item.amount, 0);
+        const activeUser = userRef.current;
+        const actorName =
+          activeUser?.displayName?.trim() ||
+          (activeUser?.email ? activeUser.email.split('@')[0] : 'Member');
+        const listStr = changedIncome
+          .map((item) => `${item.vehicle} Rs ${formatCurrency(item.amount)}`)
+          .join(', ');
+        selfNotifRef.current.set(`|${Math.round(totalAmt)}|${dateStr}`, Date.now());
+        void publishFleetNotificationCloud({
+          title: `Day Income · Rs ${formatCurrency(totalAmt)}`,
+          body: `${actorName} (${formatEntryDateShort(dateStr)}): ${listStr}`,
+          actorName,
+          amount: totalAmt,
+          dateStr,
+        });
+      }
       logActivity(
-        `Updated day Income (${targetYm}-${String(day).padStart(2, '0')})`,
+        `Updated day Income (${dateStr})`,
         'entry',
         changeSummary || undefined
       );
@@ -781,7 +1062,7 @@ export default function App() {
       <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
         <AutoMechanicLoader
           showLogo
-          label="Starting Aupna Auto…"
+          label="Starting APNA AUTO…"
           sublabel="Checking your session"
         />
       </div>
@@ -794,12 +1075,12 @@ export default function App() {
         <div className="glass-panel max-w-md w-full rounded-2xl p-6 sm:p-7 space-y-5 text-center">
           <img
             src="/logo.png"
-            alt="Aupna Auto"
+            alt="APNA AUTO"
             className="mx-auto h-20 w-20 rounded-2xl object-contain drop-shadow-md"
           />
           <div className="space-y-1.5">
             <h1 className="font-display text-xl font-bold text-slate-950 dark:text-white">
-              Aupna Auto
+              APNA AUTO
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-300">
               Shared real-time fleet ledger, maintenance log, and mParivahan expiry tracker.
@@ -938,12 +1219,12 @@ export default function App() {
           >
             <img
               src="/logo.png"
-              alt="Aupna Auto"
+              alt="APNA AUTO"
               className="h-8 w-8 rounded-lg object-contain shrink-0"
             />
             <div className="min-w-0 leading-tight">
               <span className="block font-display text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
-                Aupna Auto
+                APNA AUTO
               </span>
               <span className="block text-[10px] font-semibold tracking-wide text-lime-700 dark:text-lime-300 truncate">
                 Fleet Manager
@@ -980,12 +1261,12 @@ export default function App() {
             <div className="flex items-center gap-2.5 min-w-0">
               <img
                 src="/logo.png"
-                alt="Aupna Auto"
+                alt="APNA AUTO"
                 className="h-8 w-8 rounded-lg object-contain shrink-0"
               />
               <div className="min-w-0 leading-tight">
                 <span className="block font-display text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                  Aupna Auto
+                  APNA AUTO
                 </span>
                 <span className="block text-[10px] font-semibold text-lime-700 dark:text-lime-300 truncate">
                   Fleet Manager
@@ -1407,6 +1688,8 @@ export default function App() {
         userRole={userRole}
         userName={user.displayName}
         userEmail={user.email}
+        notifEnabled={notifPrefs.enabled}
+        onToggleNotifEnabled={handleToggleNotifEnabled}
         onToggleTheme={() =>
           setUiSettings((prev) => ({
             ...prev,
@@ -1420,6 +1703,40 @@ export default function App() {
         onLogout={handleSignOut}
         onNavigate={navigate}
       />
+
+      {liveToast && (
+        <div className="fixed bottom-4 right-4 z-50 max-w-sm w-[calc(100vw-2rem)]">
+          <div className="glass-panel rounded-xl border border-lime-500/45 bg-white/95 dark:bg-slate-900/95 p-3.5 shadow-xl flex items-start gap-3">
+            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lime-500/20 text-lime-700 dark:text-lime-300">
+              <Bell className="h-4 w-4" />
+            </div>
+            <button
+              type="button"
+              onClick={() => {
+                const target = liveToast;
+                setLiveToast(null);
+                navigate(target.page, target.ym ? { ym: target.ym } : undefined);
+              }}
+              className="flex-1 text-left min-w-0 cursor-pointer"
+            >
+              <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
+                {liveToast.title}
+              </p>
+              <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                {liveToast.body}
+              </p>
+            </button>
+            <button
+              type="button"
+              onClick={() => setLiveToast(null)}
+              aria-label="Dismiss notification"
+              className="text-slate-400 hover:text-slate-700 dark:hover:text-slate-200 p-0.5 cursor-pointer"
+            >
+              <X className="h-3.5 w-3.5" />
+            </button>
+          </div>
+        </div>
+      )}
 
       <NoticeDialog message={noticeMsg} onClose={() => setNoticeMsg(null)} />
 

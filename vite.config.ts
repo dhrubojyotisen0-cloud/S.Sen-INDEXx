@@ -22,11 +22,12 @@ export default defineConfig(() => {
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-512x512.png',
+          'sw-notifications.js',
         ],
         manifest: {
           id: '/',
-          name: 'Aupna Auto',
-          short_name: 'Aupna Auto',
+          name: 'APNA AUTO',
+          short_name: 'APNA AUTO',
           description:
             'Fleet income tracking, revenue analytics, engine oil maintenance logs, and mParivahan document tracker.',
           theme_color: '#0b0e08',
@@ -59,6 +60,7 @@ export default defineConfig(() => {
         workbox: {
           maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          importScripts: ['/sw-notifications.js'],
           navigateFallback: '/index.html',
           navigateFallbackDenylist: [/^\/api\//, /^\/__/],
           cleanupOutdatedCaches: true,

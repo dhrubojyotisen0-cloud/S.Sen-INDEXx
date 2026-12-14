@@ -389,7 +389,7 @@ export function DueListView({
         ? 'all-drivers'
         : (currentDriver || 'driver').replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
     const periodSlug = exportMonth === 'ALL' ? 'all-months' : exportMonth;
-    const filename = `aupna-auto-due-ledger-${safeDriverSlug}-${periodSlug}.csv`;
+    const filename = `apna-auto-due-ledger-${safeDriverSlug}-${periodSlug}.csv`;
 
     const link = document.createElement('a');
     link.href = url;

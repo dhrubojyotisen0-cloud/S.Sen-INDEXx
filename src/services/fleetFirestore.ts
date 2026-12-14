@@ -29,6 +29,7 @@ import type {
   AppState,
   DueEntry,
   FleetMemberRecord,
+  FleetNotificationRecord,
   MaintenanceEntry,
   MemberActivityRecord,
   QuickEntryConfig,
@@ -317,7 +318,7 @@ export async function ensureWorkspaceAndJoin(
     const updatePayload: Record<string, unknown> = {
       displayName,
       lastActiveAt: serverTimestamp(),
-      lastAction: 'Opened Aupna Auto',
+      lastAction: 'Opened APNA AUTO',
     };
     if (email) {
       updatePayload.email = email;
@@ -326,7 +327,7 @@ export async function ensureWorkspaceAndJoin(
       updatePayload.role = 'owner';
     }
     void updateDoc(memberRef, updatePayload).catch(() => {});
-    void appendMemberActivityDoc(user.uid, 'auth', 'Signed in / Opened Aupna Auto');
+    void appendMemberActivityDoc(user.uid, 'auth', 'Signed in / Opened APNA AUTO');
   };
 
   // Fast path: check Firestore local IndexedDB cache first (~2ms) so app launch is never blocked
@@ -362,9 +363,9 @@ export async function ensureWorkspaceAndJoin(
       role: initialRole,
       joinedAt: serverTimestamp(),
       lastActiveAt: serverTimestamp(),
-      lastAction: 'Joined Aupna Auto',
+      lastAction: 'Joined APNA AUTO',
     });
-    void appendMemberActivityDoc(user.uid, 'auth', 'Joined Aupna Auto');
+    void appendMemberActivityDoc(user.uid, 'auth', 'Joined APNA AUTO');
     return;
   } catch {
     // If fleets/main does not exist yet, initialize it atomically with member doc
@@ -395,10 +396,10 @@ export async function ensureWorkspaceAndJoin(
       role: initialRole,
       joinedAt: serverTimestamp(),
       lastActiveAt: serverTimestamp(),
-      lastAction: 'Initialized Aupna Auto workspace',
+      lastAction: 'Initialized APNA AUTO workspace',
     });
     await batch.commit();
-    void appendMemberActivityDoc(user.uid, 'auth', 'Initialized Aupna Auto workspace');
+    void appendMemberActivityDoc(user.uid, 'auth', 'Initialized APNA AUTO workspace');
     await seedFleetCollections(user.uid, seedData);
   } catch (err) {
     // Handle rare race where another user initialized fleets/main milliseconds earlier
@@ -411,9 +412,9 @@ export async function ensureWorkspaceAndJoin(
         role: initialRole,
         joinedAt: serverTimestamp(),
         lastActiveAt: serverTimestamp(),
-        lastAction: 'Joined Aupna Auto',
+        lastAction: 'Joined APNA AUTO',
       });
-      void appendMemberActivityDoc(user.uid, 'auth', 'Joined Aupna Auto');
+      void appendMemberActivityDoc(user.uid, 'auth', 'Joined APNA AUTO');
     } catch (joinErr) {
       handleFirestoreError(joinErr || err, OperationType.WRITE, `fleets/${FLEET_ID}`);
     }
@@ -1495,4 +1496,88 @@ export async function approveAllDueForDriverCloud(
   }
 }
 
+export async function publishFleetNotificationCloud(params: {
+  title: string;
+  body: string;
+  actorName: string;
+  vehicle?: string;
+  amount?: number;
+  dateStr?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+
+  const invertedTs = String(Math.max(0, 9999999999999 - Date.now())).padStart(13, '0');
+  const rand = Math.random().toString(36).slice(2, 8);
+  const notifId = makeSafeDocId(`ntf_${invertedTs}_${rand}`);
+
+  const payload: Record<string, unknown> = {
+    id: notifId,
+    fleetId: FLEET_ID,
+    kind: 'income',
+    title: params.title.trim().slice(0, 120) || 'Income Updated',
+    body: params.body.trim().slice(0, 240) || 'New income entry recorded.',
+    actorUid: user.uid,
+    actorName: params.actorName.trim().slice(0, 80) || 'Member',
+    createdAt: serverTimestamp(),
+  };
+
+  if (params.vehicle && params.vehicle.trim()) {
+    payload.vehicle = params.vehicle.trim().slice(0, 40);
+  }
+  if (typeof params.amount === 'number' && Number.isFinite(params.amount) && params.amount >= 0) {
+    payload.amount = Math.min(10000000, Math.round(params.amount));
+  }
+  if (params.dateStr && params.dateStr.trim()) {
+    payload.dateStr = params.dateStr.trim().slice(0, 16);
+  }
+
+  try {
+    await setDoc(doc(db, 'fleets', FLEET_ID, 'notifications', notifId), payload);
+  } catch {
+    // Keep income entry resilient if notification push write is blocked or offline
+  }
+}
+
+export function subscribeFleetNotificationsCloud(
+  onUpdate: (items: FleetNotificationRecord[]) => void,
+  onAsyncError: (err: Error) => void
+): Unsubscribe {
+  const path = `fleets/${FLEET_ID}/notifications`;
+  return onSnapshot(
+    query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(40)),
+    (snap) => {
+      const items: FleetNotificationRecord[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const createdMillis =
+          d.createdAt && typeof d.createdAt.toMillis === 'function'
+            ? d.createdAt.toMillis()
+            : null;
+        items.push({
+          id: docSnap.id,
+          fleetId: String(d.fleetId || FLEET_ID),
+          kind: 'income',
+          title: String(d.title || 'Income Entry'),
+          body: String(d.body || ''),
+          actorUid: String(d.actorUid || ''),
+          actorName: String(d.actorName || 'Member'),
+          vehicle: typeof d.vehicle === 'string' ? d.vehicle : undefined,
+          amount: typeof d.amount === 'number' ? d.amount : undefined,
+          dateStr: typeof d.dateStr === 'string' ? d.dateStr : undefined,
+          createdAt: createdMillis,
+        });
+      });
+      items.sort((a, b) => (b.createdAt || 0) - (a.createdAt || 0));
+      onUpdate(items);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onAsyncError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
 

@@ -2,6 +2,7 @@ import { useState } from 'react';
 import { TrendingUp, TrendingDown } from 'lucide-react';
 import type { AppState } from '../types/fleet';
 import { MONTHS, formatCurrency, getTargetForMonth } from '../data/seed';
+import { computeRevenuePaceAlert } from '../utils/fleetAlerts';
 import { DonutChart } from './Charts';
 
 interface RevenueViewProps {
@@ -97,8 +98,28 @@ export function RevenueView({
     });
   })();
 
+  const now = new Date();
+  const isCurrentYear = year === now.getFullYear();
+  const revenuePace = isCurrentYear ? computeRevenuePaceAlert(state, now) : null;
+
   return (
     <div className="space-y-5">
+      {revenuePace && revenuePace.isSlow && (
+        <div
+          className={`rounded-2xl border px-4 py-3.5 flex items-start gap-3 ${
+            revenuePace.severity === 'danger'
+              ? 'border-rose-500/40 bg-rose-500/10 text-rose-800 dark:text-rose-200'
+              : 'border-amber-500/40 bg-amber-500/10 text-amber-800 dark:text-amber-200'
+          }`}
+        >
+          <TrendingDown className="h-5 w-5 shrink-0 mt-0.5" />
+          <div className="text-xs sm:text-sm">
+            <p className="font-bold">{revenuePace.headline}</p>
+            <p className="mt-0.5 opacity-90">{revenuePace.detail}</p>
+          </div>
+        </div>
+      )}
+
       {/* Year Filter & KPIs */}
       <div className="glass-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-6">
         <div>

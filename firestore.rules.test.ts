@@ -115,4 +115,21 @@ export const DIRTY_DOZEN_SCENARIOS: DirtyDozenScenario[] = [
     auth: { uid: 'outsider', email: 'outsider@example.com', email_verified: true },
     expected: 'PERMISSION_DENIED',
   },
+  {
+    id: 13,
+    name: 'Viewer creating income notification or spoofing actorUid',
+    operation: 'create',
+    path: '/fleets/main/notifications/notif1',
+    auth: { uid: 'viewer1', email: 'viewer1@example.com', email_verified: true },
+    payload: {
+      id: 'notif1',
+      fleetId: 'main',
+      kind: 'income',
+      title: 'Income Added',
+      body: 'Spoofed entry',
+      actorUid: 'owner1',
+      actorName: 'Owner',
+    },
+    expected: 'PERMISSION_DENIED',
+  },
 ];

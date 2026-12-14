@@ -28,7 +28,7 @@ export function AutoMechanicLoader({
       {showLogo && !compact && (
         <img
           src="/logo.png"
-          alt="Aupna Auto"
+          alt="APNA AUTO"
           className="h-12 w-12 rounded-xl object-contain drop-shadow-sm"
         />
       )}

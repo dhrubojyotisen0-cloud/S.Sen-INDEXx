@@ -202,6 +202,26 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidFleetNotification(data, fleetId, notifId) {
+      return data.keys().hasAll([
+          'id', 'fleetId', 'kind', 'title', 'body', 'actorUid', 'actorName', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fleetId', 'kind', 'title', 'body', 'actorUid', 'actorName', 'vehicle', 'amount', 'dateStr', 'createdAt'
+        ]) &&
+        data.id is string && data.id == notifId && data.id.size() <= 128 &&
+        data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
+        data.kind == 'income' &&
+        data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
+        data.body is string && data.body.size() >= 1 && data.body.size() <= 240 &&
+        data.actorUid is string && data.actorUid == request.auth.uid && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        data.actorName is string && data.actorName.size() >= 1 && data.actorName.size() <= 80 &&
+        (!('vehicle' in data) || (data.vehicle is string && data.vehicle.size() <= 40)) &&
+        (!('amount' in data) || (data.amount is number && data.amount >= 0 && data.amount <= 10000000)) &&
+        (!('dateStr' in data) || (data.dateStr is string && data.dateStr.size() <= 16)) &&
+        data.createdAt is timestamp;
+    }
+
     // 4. Connection Probe & Admins Collection
     match /test/{docId} {
       allow get: if isVerifiedUser() && docId == 'connection';
@@ -373,6 +393,18 @@ service cloud.firestore {
             'registrationDate', 'updatedDate', 'screenshot', 'items', 'updatedBy', 'updatedAt'
           ]);
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isManagerOrAdmin(fleetId);
+      }
+
+      match /notifications/{notifId} {
+        allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(notifId) && (isAdmin() || isFleetMember(fleetId));
+        allow list: if isVerifiedUser() && (isAdmin() || isFleetMember(fleetId)) && existing().fleetId == fleetId;
+        allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(notifId) &&
+          isValidFleetNotification(incoming(), fleetId, notifId) &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
+          isManagerOrAdmin(fleetId);
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(notifId) && isAdmin();
       }
     }
   }

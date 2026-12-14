@@ -4,6 +4,20 @@ export type UserRole = 'viewer' | 'manager' | 'owner';
 
 export type ActivityCategory = 'entry' | 'doc' | 'visit' | 'auth' | 'admin';
 
+export interface FleetNotificationRecord {
+  id: string;
+  fleetId: string;
+  kind: 'income';
+  title: string;
+  body: string;
+  actorUid: string;
+  actorName: string;
+  vehicle?: string;
+  amount?: number;
+  dateStr?: string;
+  createdAt: number | null;
+}
+
 export interface MemberActivityRecord {
   id: string;
   uid: string;
@@ -59,7 +73,7 @@ export interface QuickEntryConfig {
 
 export interface AppSettings {
   theme: 'dark' | 'light';
-  fs: 13 | 15 | 18;
+  fs: number;
 }
 
 export interface VehicleDocumentItem {

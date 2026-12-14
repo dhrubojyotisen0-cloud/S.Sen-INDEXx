@@ -1,5 +1,15 @@
 import { Modal } from './Modal';
-import { Moon, Sun, ShieldCheck, LogOut, LogIn, User, Users } from 'lucide-react';
+import {
+  Moon,
+  Sun,
+  ShieldCheck,
+  LogOut,
+  LogIn,
+  User,
+  Users,
+  Bell,
+  BellOff,
+} from 'lucide-react';
 import type { AppSettings, PageView, UserRole } from '../types/fleet';
 import { PWAInstallButton } from './PWAInstallButton';
 
@@ -10,8 +20,10 @@ interface SettingsModalProps {
   userRole: UserRole;
   userName?: string | null;
   userEmail?: string | null;
+  notifEnabled: boolean;
+  onToggleNotifEnabled: () => void;
   onToggleTheme: () => void;
-  onChangeFontSize: (fs: 13 | 15 | 18) => void;
+  onChangeFontSize: (fs: number) => void;
   onOpenLogin: () => void;
   onLogout: () => void;
   onNavigate: (page: PageView) => void;
@@ -39,6 +51,8 @@ export function SettingsModal({
   userRole,
   userName,
   userEmail,
+  notifEnabled,
+  onToggleNotifEnabled,
   onToggleTheme,
   onChangeFontSize,
   onOpenLogin,
@@ -72,12 +86,55 @@ export function SettingsModal({
 
         <div>
           <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+            Notifications
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={notifEnabled}
+            onClick={onToggleNotifEnabled}
+            className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              {notifEnabled ? (
+                <Bell className="h-4 w-4 text-emerald-500" />
+              ) : (
+                <BellOff className="h-4 w-4 text-slate-400" />
+              )}
+              <span>Notifications</span>
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                {notifEnabled ? 'On' : 'Off'}
+              </span>
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  notifEnabled
+                    ? 'bg-emerald-500'
+                    : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                    notifEnabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+            </span>
+          </button>
+        </div>
+
+        <div>
+          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
             Appearance
           </span>
           <button
             type="button"
+            role="switch"
+            aria-checked={settings.theme === 'dark'}
             onClick={onToggleTheme}
-            className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
+            className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <span className="flex items-center gap-2.5">
               {settings.theme === 'dark' ? (
@@ -85,42 +142,66 @@ export function SettingsModal({
               ) : (
                 <Sun className="h-4 w-4 text-amber-500" />
               )}
-              <span>Color Theme</span>
+              <span>Dark Mode</span>
             </span>
-            <span className="text-xs text-slate-500 dark:text-slate-400">
-              {settings.theme === 'dark' ? 'Dark → Light' : 'Light → Dark'}
+            <span className="inline-flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                {settings.theme === 'dark' ? 'Dark' : 'Light'}
+              </span>
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  settings.theme === 'dark'
+                    ? 'bg-emerald-500'
+                    : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                    settings.theme === 'dark' ? 'translate-x-4.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
             </span>
           </button>
         </div>
 
         <div>
-          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
-            Text Size
-          </span>
-          <div className="grid grid-cols-3 gap-2">
-            {(
-              [
-                { label: 'Small', value: 13 },
-                { label: 'Normal', value: 15 },
-                { label: 'Large', value: 18 },
-              ] as const
-            ).map((opt) => {
-              const active = settings.fs === opt.value;
-              return (
-                <button
-                  key={opt.value}
-                  type="button"
-                  onClick={() => onChangeFontSize(opt.value)}
-                  className={`py-2 px-3 rounded-lg text-sm font-semibold border transition-colors ${
-                    active
-                      ? 'border-lime-400 bg-lime-400 text-[#0c1206]'
-                      : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
-                  }`}
-                >
-                  {opt.label}
-                </button>
-              );
-            })}
+          <div className="flex items-center justify-between mb-2">
+            <label
+              htmlFor="settings-text-size-slider"
+              className="text-xs font-medium text-slate-500 dark:text-slate-400"
+            >
+              Text Size
+            </label>
+            <span className="font-mono text-xs font-semibold text-slate-600 dark:text-slate-300">
+              {settings.fs}px
+            </span>
+          </div>
+          <div className="flex items-center gap-3 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5">
+            <span
+              aria-hidden="true"
+              className="text-xs font-semibold text-slate-500 dark:text-slate-400 select-none"
+            >
+              A
+            </span>
+            <input
+              id="settings-text-size-slider"
+              type="range"
+              min={12}
+              max={20}
+              step={0.5}
+              value={settings.fs}
+              aria-label="Text Size"
+              onChange={(e) => onChangeFontSize(Number(e.target.value))}
+              className="w-full h-1.5 rounded-full appearance-none bg-slate-300 dark:bg-slate-700 accent-lime-500 cursor-pointer"
+            />
+            <span
+              aria-hidden="true"
+              className="text-lg font-bold leading-none text-slate-800 dark:text-slate-100 select-none"
+            >
+              A
+            </span>
           </div>
         </div>
 

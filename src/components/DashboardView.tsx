@@ -117,7 +117,7 @@ export function DashboardView({
             </div>
             <div className="min-w-0">
               <h2 className="text-lg sm:text-xl font-semibold tracking-tight text-white">
-                Aupna Auto
+                APNA AUTO
               </h2>
             </div>
           </div>

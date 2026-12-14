@@ -127,6 +127,25 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["plateKey", "fleetId", "vehicle", "updatedDate", "items", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "FleetNotification": {
+      "title": "FleetNotification",
+      "description": "Shared real-time fleet notification emitted when a member logs or updates an Income entry.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "kind": { "type": "string", "enum": ["income"] },
+        "title": { "type": "string", "maxLength": 120 },
+        "body": { "type": "string", "maxLength": 240 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "actorName": { "type": "string", "maxLength": 80 },
+        "vehicle": { "type": "string", "maxLength": 40 },
+        "amount": { "type": "number" },
+        "dateStr": { "type": "string", "maxLength": 16 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fleetId", "kind", "title", "body", "actorUid", "actorName", "createdAt"]
     }
   },
   "firestore": {
@@ -157,6 +176,10 @@
     "/fleets/{fleetId}/vehicleDocs/{plateKey}": {
       "schema": { "$ref": "#/entities/VehicleDoc" },
       "description": "mParivahan scanned vehicle document records and previews."
+    },
+    "/fleets/{fleetId}/notifications/{notifId}": {
+      "schema": { "$ref": "#/entities/FleetNotification" },
+      "description": "Shared real-time notifications for fleet Income entries."
     }
   }
 }
