@@ -181,14 +181,16 @@ service cloud.firestore {
           'plateKey', 'fleetId', 'vehicle', 'updatedDate', 'items', 'updatedBy', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'plateKey', 'fleetId', 'vehicle', 'detectedNumber', 'vehicleClass',
-          'registrationDate', 'updatedDate', 'screenshot', 'items', 'updatedBy', 'createdAt', 'updatedAt'
+          'plateKey', 'fleetId', 'vehicle', 'detectedNumber', 'rcStatus', 'vehicleClass',
+          'fuelType', 'registrationDate', 'updatedDate', 'screenshot', 'items', 'updatedBy', 'createdAt', 'updatedAt'
         ]) &&
         data.plateKey is string && data.plateKey == plateKey && data.plateKey.size() <= 40 &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
         data.vehicle is string && data.vehicle.size() >= 1 && data.vehicle.size() <= 40 &&
         (!('detectedNumber' in data) || (data.detectedNumber is string && data.detectedNumber.size() <= 40)) &&
+        (!('rcStatus' in data) || (data.rcStatus is string && data.rcStatus.size() <= 32)) &&
         (!('vehicleClass' in data) || (data.vehicleClass is string && data.vehicleClass.size() <= 80)) &&
+        (!('fuelType' in data) || (data.fuelType is string && data.fuelType.size() <= 40)) &&
         (!('registrationDate' in data) || (data.registrationDate is string && data.registrationDate.size() <= 30)) &&
         data.updatedDate is string && data.updatedDate.size() <= 20 &&
         (!('screenshot' in data) || (data.screenshot is string && data.screenshot.size() <= 200000)) &&
@@ -365,7 +367,7 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           isManagerOrAdmin(fleetId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'vehicle', 'detectedNumber', 'vehicleClass', 'registrationDate',
+            'vehicle', 'detectedNumber', 'rcStatus', 'vehicleClass', 'fuelType', 'registrationDate',
             'updatedDate', 'screenshot', 'items', 'updatedBy', 'updatedAt'
           ]);
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isManagerOrAdmin(fleetId);

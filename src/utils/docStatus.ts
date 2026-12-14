@@ -30,6 +30,30 @@ export function formatVehiclePlate(raw: string): string {
   return raw.replace(/\s+/g, ' ').trim().toUpperCase();
 }
 
+export const MPARIVAHAN_STANDARD_DOCS = [
+  { key: 'fitness', shortLabel: 'Fitness', fullLabel: 'Fitness Valid UpTo' },
+  { key: 'tax', shortLabel: 'Tax', fullLabel: 'Tax Valid UpTo' },
+  { key: 'insurance', shortLabel: 'Insurance', fullLabel: 'Insurance Valid UpTo' },
+  { key: 'pucc', shortLabel: 'PUCC', fullLabel: 'PUCC Valid UpTo' },
+  { key: 'permit', shortLabel: 'Permit', fullLabel: 'Permit Valid UpTo' },
+] as const;
+
+export function normalizeDocTypeKey(raw: string): string {
+  const low = raw.trim().toLowerCase();
+  if (low.includes('fit')) return 'fitness';
+  if (low.includes('tax') || low.includes('mv')) return 'tax';
+  if (low.includes('ins')) return 'insurance';
+  if (low.includes('puc') || low.includes('pollut')) return 'pucc';
+  if (low.includes('perm')) return 'permit';
+  return low || 'document';
+}
+
+export function formatDocTypeFullLabel(raw: string): string {
+  const key = normalizeDocTypeKey(raw);
+  const found = MPARIVAHAN_STANDARD_DOCS.find((d) => d.key === key);
+  return found ? found.fullLabel : raw.trim() || 'Document';
+}
+
 export function parseIsoDateLocal(iso: string): Date | null {
   const m = iso.trim().match(/^(\d{4})-(\d{2})-(\d{2})$/);
   if (!m) return null;
@@ -292,67 +316,87 @@ export async function prepareDocImages(file: File): Promise<{
       reader.readAsDataURL(file);
     });
 
-  const renderScaled = (maxWidth: number, quality: number) =>
-    new Promise<string>((resolve, reject) => {
+  const drawAtWidth = (
+    img: HTMLImageElement,
+    maxWidth: number,
+    qualities: number[],
+    maxBytes?: number
+  ): string => {
+    const scale = Math.min(1, maxWidth / Math.max(1, img.width));
+    const canvas = document.createElement('canvas');
+    canvas.width = Math.max(1, Math.round(img.width * scale));
+    canvas.height = Math.max(1, Math.round(img.height * scale));
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return '';
+    ctx.fillStyle = '#ffffff';
+    ctx.fillRect(0, 0, canvas.width, canvas.height);
+    ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
+    let out = canvas.toDataURL('image/jpeg', qualities[0]);
+    if (maxBytes && out.length > maxBytes) {
+      for (let i = 1; i < qualities.length; i++) {
+        out = canvas.toDataURL('image/jpeg', qualities[i]);
+        if (out.length <= maxBytes) break;
+      }
+    }
+    return out;
+  };
+
+  const decodeImage = (): Promise<HTMLImageElement | null> =>
+    new Promise((resolve) => {
       let settled = false;
       const img = new Image();
       const url = URL.createObjectURL(file);
-
-      const finishWithFallback = () => {
+      const timer = window.setTimeout(() => {
         if (settled) return;
         settled = true;
         URL.revokeObjectURL(url);
-        readAsDataUrl().then(resolve).catch(reject);
-      };
-
-      const timer = window.setTimeout(finishWithFallback, 4500);
+        resolve(null);
+      }, 6000);
 
       img.onload = () => {
         if (settled) return;
         settled = true;
         window.clearTimeout(timer);
-        try {
-          const scale = Math.min(1, maxWidth / Math.max(1, img.width));
-          const canvas = document.createElement('canvas');
-          canvas.width = Math.max(1, Math.round(img.width * scale));
-          canvas.height = Math.max(1, Math.round(img.height * scale));
-          const ctx = canvas.getContext('2d');
-          if (!ctx) {
-            URL.revokeObjectURL(url);
-            readAsDataUrl().then(resolve).catch(reject);
-            return;
-          }
-          ctx.fillStyle = '#ffffff';
-          ctx.fillRect(0, 0, canvas.width, canvas.height);
-          ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-          const qualities = [quality, 0.62, 0.48, 0.36];
-          let out = canvas.toDataURL('image/jpeg', qualities[0]);
-          if (maxWidth <= 800 && out.length > 165000) {
-            for (let i = 1; i < qualities.length; i++) {
-              out = canvas.toDataURL('image/jpeg', qualities[i]);
-              if (out.length <= 165000) break;
-            }
-          }
-          URL.revokeObjectURL(url);
-          resolve(out);
-        } catch {
-          URL.revokeObjectURL(url);
-          readAsDataUrl().then(resolve).catch(reject);
-        }
+        URL.revokeObjectURL(url);
+        resolve(img);
       };
-
       img.onerror = () => {
+        if (settled) return;
+        settled = true;
         window.clearTimeout(timer);
-        finishWithFallback();
+        URL.revokeObjectURL(url);
+        resolve(null);
       };
-
       img.src = url;
     });
 
-  const [ocrDataUrl, thumbDataUrl] = await Promise.all([
-    renderScaled(960, 0.8),
-    renderScaled(720, 0.72),
-  ]);
+  const img = await decodeImage();
+  if (!img) {
+    const raw = await readAsDataUrl();
+    return {
+      ocrDataUrl: raw,
+      thumbDataUrl: raw.length <= 185000 ? raw : '',
+    };
+  }
 
-  return { ocrDataUrl, thumbDataUrl };
+  try {
+    const ocrDataUrl = drawAtWidth(img, 1080, [0.84, 0.7]) || (await readAsDataUrl());
+    let thumbDataUrl = drawAtWidth(img, 720, [0.72, 0.58, 0.44, 0.34], 180000);
+    if (!thumbDataUrl || thumbDataUrl.length > 180000) {
+      thumbDataUrl = drawAtWidth(img, 520, [0.58, 0.45, 0.34], 180000);
+    }
+    if (!thumbDataUrl || thumbDataUrl.length > 180000) {
+      thumbDataUrl = drawAtWidth(img, 400, [0.48, 0.36], 180000);
+    }
+    return {
+      ocrDataUrl,
+      thumbDataUrl: thumbDataUrl && thumbDataUrl.length <= 185000 ? thumbDataUrl : '',
+    };
+  } catch {
+    const raw = await readAsDataUrl();
+    return {
+      ocrDataUrl: raw,
+      thumbDataUrl: raw.length <= 185000 ? raw : '',
+    };
+  }
 }

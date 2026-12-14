@@ -8,8 +8,10 @@ export interface ExtractedDocumentItem {
 
 export interface ExtractedDocPayload {
   detectedVehicleNumber: string;
-  registrationDate: string;
+  rcStatus: string;
   vehicleClass: string;
+  fuelType: string;
+  registrationDate: string;
   documents: ExtractedDocumentItem[];
 }
 
@@ -66,18 +68,21 @@ export async function analyzeVehicleDocImage(input: {
   }
 
   const prompt = [
-    'Analyze this Indian vehicle document image carefully (it could be an mParivahan screenshot, Virtual RC, Insurance policy, PUCC certificate, Fitness certificate, Tax receipt, Permit, or Challan).',
-    'Extract accurately:',
-    '1. detectedVehicleNumber: Find the FULL vehicle registration number exactly as printed in the image (for example: "WB16BG9234", "WB 16 BG 9234", "KA02HC21", "MH12AB1234").',
-    '   - Check everywhere: top header, centered bold plate numbers, "Vehicle Number", "Vehicle No", "Reg. No.", "Registration No.", "Regn No".',
-    '   - Return the FULL plate verbatim (state code + RTO digits + series + number). NEVER shorten it to only the last 4 digits.',
-    '   - If no vehicle number is present or the field is blank, return "".',
-    '2. registrationDate: Registration / Issue Date normalized to YYYY-MM-DD if shown, otherwise "". Do NOT include Registration Date in the documents expiry list.',
-    '3. vehicleClass: Vehicle class/fuel summary if shown, otherwise "".',
-    '4. documents: Extract EVERY validity / expiry / due date shown (such as Fitness Valid UpTo, Tax Valid UpTo, Insurance Valid UpTo / Policy Expiry / Period of Insurance To, PUCC Valid UpTo / Valid Till, Permit Valid UpTo, RC Valid UpTo, Authorization Valid UpTo).',
-    '   - Normalize every date (e.g. "16-Mar-2023", "04/04/2024", "29-04-2027") into strict "YYYY-MM-DD" format.',
-    '   - If Tax Valid UpTo says "LTT" or "Life Time" or "Lifetime", set validUpto to "LTT".',
-    '   - Use clean short docType labels: "Fitness", "Tax", "Insurance", "PUCC", "Permit", "RC".',
+    'Analyze this Indian vehicle document image (mParivahan Virtual RC screenshot, Insurance policy, PUCC, Fitness, Tax, Permit, or Challan) carefully and return structured JSON.',
+    'Extract EVERY visible detail accurately:',
+    '1. detectedVehicleNumber: FULL registration plate printed in the image (e.g. "WB16BG9234", "WB 16 BG 9234"). Never shorten to only last 4 digits. Return "" if not visible.',
+    '2. rcStatus: RC Status printed in mParivahan (e.g. "ACTIVE", "NON-ACTIVE", "INACTIVE", "EXPIRED", "SUSPENDED"). Normalize active status to "ACTIVE" and inactive/expired/not-active status to "NON-ACTIVE". Return "" if not visible.',
+    '3. vehicleClass: Vehicle Class / Category printed (e.g. "Three Wheeler (Passenger)", "Three Wheeler (Goods)", "Auto Rickshaw", "Two Wheeler", "Motor Cab", "3WT"). Return "" if not visible.',
+    '4. fuelType: Fuel Type printed (e.g. "LPG", "CNG", "PETROL/LPG", "PETROL/CNG", "PETROL", "DIESEL", "ELECTRIC", "BIFUEL"). Return "" if not visible.',
+    '5. registrationDate: Registration Date normalized to "YYYY-MM-DD" if visible, else "". Do NOT include Registration Date inside documents.',
+    '6. documents: Extract EVERY validity / expiry date shown:',
+    '   - Fitness Valid UpTo / Fitness Valid Till -> docType: "Fitness"',
+    '   - Tax Valid UpTo / Tax Valid Till -> docType: "Tax" (if "LTT" or "Life Time" or "Lifetime", validUpto: "LTT")',
+    '   - Insurance Valid UpTo / Policy Expiry / Period of Insurance To -> docType: "Insurance"',
+    '   - PUCC Valid UpTo / PUC Valid Till -> docType: "PUCC"',
+    '   - Permit Valid UpTo / Permit Valid Till -> docType: "Permit"',
+    '   - RC Valid UpTo -> docType: "RC"',
+    '   - Normalize all dates (e.g. "16-Mar-2023", "04/04/2024", "29-Apr-2027") into strict "YYYY-MM-DD". Preserve original text in rawText.',
   ].join('\n');
 
   let response;
@@ -85,7 +90,7 @@ export async function analyzeVehicleDocImage(input: {
   for (let attempt = 0; attempt < 3; attempt++) {
     try {
       response = await ai.models.generateContent({
-        model: 'gemini-4-hydrogen',
+        model: 'gemini-3.5-flash-lite',
         contents: {
           parts: [
             {
@@ -98,9 +103,9 @@ export async function analyzeVehicleDocImage(input: {
           ],
         },
         config: {
-          thinkingConfig: { thinkingLevel: ThinkingLevel.LOW },
+          thinkingConfig: { thinkingLevel: ThinkingLevel.MINIMAL },
           systemInstruction:
-            'You are a precise vehicle document OCR extractor. Always extract the exact full vehicle registration number printed in the document without truncating or inventing anything.',
+            'You are a precise Indian mParivahan RC and vehicle document OCR extractor. Extract the full plate, RC active/non-active status, vehicle class, fuel type, registration date, and every document expiry date exactly as shown.',
           responseMimeType: 'application/json',
           responseSchema: {
             type: Type.OBJECT,
@@ -108,15 +113,26 @@ export async function analyzeVehicleDocImage(input: {
               detectedVehicleNumber: {
                 type: Type.STRING,
                 description:
-                  'Exact full vehicle registration number printed in the image (e.g. WB16BG9234 or KA02HC21), or empty string if blank/not shown.',
+                  'Exact full vehicle registration number printed in the image, or empty string if not shown.',
+              },
+              rcStatus: {
+                type: Type.STRING,
+                description:
+                  'Vehicle RC Status ("ACTIVE" or "NON-ACTIVE") if shown, else empty string.',
+              },
+              vehicleClass: {
+                type: Type.STRING,
+                description:
+                  'Vehicle Class (e.g. Three Wheeler (Passenger), Two Wheeler) if visible, else empty string.',
+              },
+              fuelType: {
+                type: Type.STRING,
+                description:
+                  'Fuel Type (e.g. LPG, CNG, PETROL, DIESEL, ELECTRIC) if visible, else empty string.',
               },
               registrationDate: {
                 type: Type.STRING,
                 description: 'Registration Date in YYYY-MM-DD format if visible, else empty string.',
-              },
-              vehicleClass: {
-                type: Type.STRING,
-                description: 'Short vehicle class and fuel type summary if visible, else empty string.',
               },
               documents: {
                 type: Type.ARRAY,
@@ -127,7 +143,7 @@ export async function analyzeVehicleDocImage(input: {
                     docType: {
                       type: Type.STRING,
                       description:
-                        'Short document name like Fitness, Tax, Insurance, PUCC, Permit, RC.',
+                        'Short document label: Fitness, Tax, Insurance, PUCC, Permit, or RC.',
                     },
                     validUpto: {
                       type: Type.STRING,
@@ -142,7 +158,14 @@ export async function analyzeVehicleDocImage(input: {
                 },
               },
             },
-            required: ['detectedVehicleNumber', 'registrationDate', 'vehicleClass', 'documents'],
+            required: [
+              'detectedVehicleNumber',
+              'rcStatus',
+              'vehicleClass',
+              'fuelType',
+              'registrationDate',
+              'documents',
+            ],
           },
         },
       });
@@ -152,7 +175,7 @@ export async function analyzeVehicleDocImage(input: {
       const msg = err instanceof Error ? err.message : String(err);
       const isTransient = msg.includes('503') || msg.includes('UNAVAILABLE') || msg.includes('429');
       if (isTransient && attempt < 2) {
-        await new Promise((r) => setTimeout(r, 800 * (attempt + 1)));
+        await new Promise((r) => setTimeout(r, 700 * (attempt + 1)));
         continue;
       }
       let cleanMsg = msg;

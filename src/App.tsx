@@ -109,6 +109,70 @@ const AdminView = lazy(() =>
 
 const SETTINGS_STORAGE_KEY = 'va_ui_settings';
 const WS_CACHE_PREFIX = 'va_ws_cache_v1_';
+const ACTIVE_PAGE_KEY = 'va_active_page_v1';
+const ACTIVE_YM_KEY = 'va_active_ym_v1';
+const ACTIVE_YEAR_KEY = 'va_active_year_v1';
+const ACTIVE_DRIVER_KEY = 'va_active_driver_v1';
+
+const VALID_PAGES: readonly PageView[] = [
+  'home',
+  'quick',
+  'inc',
+  'rev',
+  'mt',
+  'due',
+  'docs',
+  'users',
+  'admin',
+];
+
+function isValidPage(val: string | null | undefined): val is PageView {
+  return Boolean(val && (VALID_PAGES as readonly string[]).includes(val));
+}
+
+function loadInitialPage(): PageView {
+  try {
+    const fromHash = window.location.hash.replace(/^#\/?/, '').trim();
+    if (isValidPage(fromHash)) return fromHash;
+    const fromStorage = localStorage.getItem(ACTIVE_PAGE_KEY);
+    if (isValidPage(fromStorage)) return fromStorage;
+  } catch {
+    // Ignore storage or location read errors
+  }
+  return 'home';
+}
+
+function loadInitialYm(): string {
+  const now = new Date();
+  const fallback = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
+  try {
+    const saved = localStorage.getItem(ACTIVE_YM_KEY);
+    if (saved && /^\d{4}-\d{2}$/.test(saved)) return saved;
+  } catch {
+    // Ignore storage read errors
+  }
+  return fallback;
+}
+
+function loadInitialFiscalYear(): number {
+  try {
+    const saved = Number(localStorage.getItem(ACTIVE_YEAR_KEY));
+    if (Number.isInteger(saved) && saved >= 2000 && saved <= 2100) return saved;
+  } catch {
+    // Ignore storage read errors
+  }
+  return new Date().getFullYear();
+}
+
+function loadInitialDriver(): string {
+  try {
+    const saved = localStorage.getItem(ACTIVE_DRIVER_KEY);
+    if (saved && saved.trim()) return saved.trim();
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'SONJOY';
+}
 
 interface CachedWorkspaceConfig {
   target: number;
@@ -196,13 +260,10 @@ export default function App() {
   const [memberRole, setMemberRole] = useState<UserRole>('viewer');
   const [members, setMembers] = useState<FleetMemberRecord[]>([]);
 
-  const [page, setPage] = useState<PageView>('home');
-  const [ym, setYm] = useState<string>(() => {
-    const now = new Date();
-    return `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, '0')}`;
-  });
-  const [fiscalYear, setFiscalYear] = useState<number>(() => new Date().getFullYear());
-  const [activeDriver, setActiveDriver] = useState<string>('SONJOY');
+  const [page, setPage] = useState<PageView>(() => loadInitialPage());
+  const [ym, setYm] = useState<string>(() => loadInitialYm());
+  const [fiscalYear, setFiscalYear] = useState<number>(() => loadInitialFiscalYear());
+  const [activeDriver, setActiveDriver] = useState<string>(() => loadInitialDriver());
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
@@ -258,12 +319,63 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Redirect away from admin-only views if signed out or role is downgraded
+  // Persist active page across browser refreshes (localStorage + URL hash)
   useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVE_PAGE_KEY, page);
+      const targetHash = `#${page}`;
+      if (window.location.hash !== targetHash) {
+        window.history.replaceState(null, '', targetHash);
+      }
+    } catch {
+      // Ignore storage/history errors
+    }
+  }, [page]);
+
+  // Listen for browser back/forward hash changes
+  useEffect(() => {
+    const handleHashChange = () => {
+      const next = window.location.hash.replace(/^#\/?/, '').trim();
+      if (isValidPage(next)) {
+        setPage(next);
+      }
+    };
+    window.addEventListener('hashchange', handleHashChange);
+    return () => window.removeEventListener('hashchange', handleHashChange);
+  }, []);
+
+  // Persist active month, fiscal year, and driver selection across refreshes
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVE_YM_KEY, ym);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [ym]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(ACTIVE_YEAR_KEY, String(fiscalYear));
+    } catch {
+      // Ignore storage errors
+    }
+  }, [fiscalYear]);
+
+  useEffect(() => {
+    try {
+      if (activeDriver) localStorage.setItem(ACTIVE_DRIVER_KEY, activeDriver);
+    } catch {
+      // Ignore storage errors
+    }
+  }, [activeDriver]);
+
+  // Redirect away from admin-only views only after Firebase Auth resolves
+  useEffect(() => {
+    if (!authReady) return;
     if ((!user || (cloudReady && !isAdmin)) && (page === 'admin' || page === 'users')) {
       setPage('home');
     }
-  }, [user, cloudReady, isAdmin, page]);
+  }, [authReady, user, cloudReady, isAdmin, page]);
 
   // Bootstrap membership and attach live Firestore listeners once signed in
   const uid = user?.uid || null;
@@ -403,6 +515,11 @@ export default function App() {
         }
       }
       await signOut(auth);
+      try {
+        localStorage.removeItem(ACTIVE_PAGE_KEY);
+      } catch {
+        // Ignore storage errors
+      }
       setPage('home');
     } catch (err) {
       setNoticeMsg(err instanceof Error ? err.message : 'Failed to sign out.');
@@ -591,15 +708,22 @@ export default function App() {
     record: VehicleDocRecord,
     actionKind: 'scan' | 'edit' = 'scan'
   ) => {
+    const metaParts = [
+      record.rcStatus ? `RC: ${record.rcStatus}` : '',
+      record.vehicleClass ? `Class: ${record.vehicleClass}` : '',
+      record.fuelType ? `Fuel: ${record.fuelType}` : '',
+      record.registrationDate ? `Reg: ${record.registrationDate}` : '',
+    ].filter(Boolean);
     const docSummary = (record.items || [])
       .map((item) => `${item.docType}: ${item.validUpto}`)
       .join(', ');
+    const fullDetail = [...metaParts, docSummary].filter(Boolean).join(' · ');
     runCloudWrite(async () => {
       await saveVehicleDocCloud(vehicleKey, record);
       logActivity(
         `${actionKind === 'edit' ? 'Edited' : 'Scanned'} mParivahan: ${record.vehicle || vehicleKey}`,
         'doc',
-        docSummary || undefined
+        fullDetail || undefined
       );
     });
   };

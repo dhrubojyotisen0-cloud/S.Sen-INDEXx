@@ -72,7 +72,9 @@ export interface VehicleDocumentItem {
 export interface VehicleDocRecord {
   vehicle: string;
   detectedNumber?: string;
+  rcStatus?: string;
   vehicleClass?: string;
+  fuelType?: string;
   registrationDate?: string;
   updatedAt: string; // YYYY-MM-DD
   screenshot?: string; // Lightweight compressed preview data URL

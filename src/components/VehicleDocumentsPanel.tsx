@@ -14,6 +14,10 @@ import {
   Trash2,
   Plus,
   Lock,
+  Fuel,
+  Calendar,
+  ShieldCheck,
+  ShieldAlert,
 } from 'lucide-react';
 import type {
   AppState,
@@ -21,8 +25,12 @@ import type {
   VehicleDocumentItem,
 } from '../types/fleet';
 import {
+  MPARIVAHAN_STANDARD_DOCS,
+  formatDocDate,
+  formatDocTypeFullLabel,
   formatVehiclePlate,
   getVehicleSummaryRows,
+  normalizeDocTypeKey,
   normalizePlateKey,
   prepareDocImages,
   type VehicleSummaryRow,
@@ -45,14 +53,33 @@ interface VehicleDocumentsPanelProps {
 
 interface AnalyzeResponse {
   detectedVehicleNumber?: string;
-  registrationDate?: string;
+  rcStatus?: string;
   vehicleClass?: string;
+  fuelType?: string;
+  registrationDate?: string;
   documents?: Array<{
     docType: string;
     validUpto: string;
     rawText?: string;
   }>;
   error?: string;
+}
+
+function normalizeRcStatus(raw?: string): string {
+  const clean = (raw || '').trim().toUpperCase();
+  if (!clean) return '';
+  if (
+    clean.includes('NON') ||
+    clean.includes('INACTIVE') ||
+    clean.includes('NOT ACTIVE') ||
+    clean.includes('EXPIRED') ||
+    clean.includes('SUSPEND') ||
+    clean.includes('CANCEL')
+  ) {
+    return 'NON-ACTIVE';
+  }
+  if (clean.includes('ACTIVE')) return 'ACTIVE';
+  return clean;
 }
 
 export function VehicleDocumentsPanel({
@@ -74,7 +101,9 @@ export function VehicleDocumentsPanel({
   } | null>(null);
   const [pendingPlateModal, setPendingPlateModal] = useState<{
     plateInput: string;
+    rcStatus?: string;
     vehicleClass?: string;
+    fuelType?: string;
     registrationDate?: string;
     screenshot: string;
     items: VehicleDocumentItem[];
@@ -82,6 +111,10 @@ export function VehicleDocumentsPanel({
   const [editRecordModal, setEditRecordModal] = useState<{
     recordKey: string;
     vehicle: string;
+    rcStatus: string;
+    vehicleClass: string;
+    fuelType: string;
+    registrationDate: string;
     items: VehicleDocumentItem[];
   } | null>(null);
 
@@ -100,7 +133,9 @@ export function VehicleDocumentsPanel({
     return vehicleRows.filter(
       (row) =>
         (normQ && normalizePlateKey(row.displayVehicle).includes(normQ)) ||
-        row.displayVehicle.toLowerCase().includes(lowerQ)
+        row.displayVehicle.toLowerCase().includes(lowerQ) ||
+        (row.record.vehicleClass || '').toLowerCase().includes(lowerQ) ||
+        (row.record.fuelType || '').toLowerCase().includes(lowerQ)
     );
   }, [vehicleRows, searchQuery]);
 
@@ -113,10 +148,14 @@ export function VehicleDocumentsPanel({
     exactPlate: string,
     incomingItems: VehicleDocumentItem[],
     thumbDataUrl: string,
-    vehicleClass?: string,
-    registrationDate?: string,
+    meta: {
+      rcStatus?: string;
+      vehicleClass?: string;
+      fuelType?: string;
+      registrationDate?: string;
+    },
     actionKind: 'scan' | 'edit' = 'scan'
-  ) => {
+  ): string => {
     const normalizedKey = normalizePlateKey(exactPlate) || exactPlate;
     const existingEntry = Object.entries(state.docs || {}).find(
       ([k, rec]) =>
@@ -127,23 +166,26 @@ export function VehicleDocumentsPanel({
 
     const mergedItemsMap = new Map<string, VehicleDocumentItem>();
     for (const prevItem of existingRecord?.items || []) {
-      mergedItemsMap.set((prevItem.docType || 'Document').toLowerCase(), prevItem);
+      mergedItemsMap.set(normalizeDocTypeKey(prevItem.docType || 'Document'), prevItem);
     }
     for (const nextItem of incomingItems) {
-      mergedItemsMap.set((nextItem.docType || 'Document').toLowerCase(), nextItem);
+      mergedItemsMap.set(normalizeDocTypeKey(nextItem.docType || 'Document'), nextItem);
     }
 
     const record: VehicleDocRecord = {
       vehicle: exactPlate,
       detectedNumber: exactPlate,
-      vehicleClass: vehicleClass || existingRecord?.vehicleClass,
-      registrationDate: registrationDate || existingRecord?.registrationDate,
+      rcStatus: normalizeRcStatus(meta.rcStatus) || existingRecord?.rcStatus,
+      vehicleClass: meta.vehicleClass || existingRecord?.vehicleClass,
+      fuelType: meta.fuelType ? meta.fuelType.toUpperCase() : existingRecord?.fuelType,
+      registrationDate: meta.registrationDate || existingRecord?.registrationDate,
       updatedAt: new Date().toISOString().slice(0, 10),
-      screenshot: thumbDataUrl,
+      screenshot: thumbDataUrl || existingRecord?.screenshot,
       items: Array.from(mergedItemsMap.values()),
     };
 
     onSaveDocRecord(recordKey, record, actionKind);
+    return recordKey;
   };
 
   const handleUploadClick = () => {
@@ -159,7 +201,7 @@ export function VehicleDocumentsPanel({
     setErrorMsg(null);
 
     const controller = new AbortController();
-    const timeoutId = window.setTimeout(() => controller.abort(), 30000);
+    const timeoutId = window.setTimeout(() => controller.abort(), 45000);
 
     try {
       const { ocrDataUrl, thumbDataUrl } = await prepareDocImages(file);
@@ -194,41 +236,73 @@ export function VehicleDocumentsPanel({
       }
 
       const rawDocs = Array.isArray(payload.documents) ? payload.documents : [];
-      if (rawDocs.length === 0) {
-        throw new Error(
-          'No expiry dates were found in this screenshot. Try a clearer document screenshot.'
-        );
-      }
-
-      const incomingItems: VehicleDocumentItem[] = rawDocs.map((doc, idx) => ({
-        id: `${Date.now()}-${idx}`,
-        docType: (doc.docType || 'Document').trim(),
-        validUpto: (doc.validUpto || doc.rawText || '').trim(),
-        rawText: doc.rawText?.trim(),
-      }));
-
+      const cleanRcStatus = normalizeRcStatus(payload.rcStatus);
+      const cleanVehicleClass = payload.vehicleClass?.trim() || undefined;
+      const cleanFuelType = payload.fuelType?.trim().toUpperCase() || undefined;
+      const cleanRegDate = payload.registrationDate?.trim() || undefined;
       const exactPlate = payload.detectedVehicleNumber
         ? formatVehiclePlate(payload.detectedVehicleNumber)
         : '';
 
+      if (
+        rawDocs.length === 0 &&
+        !exactPlate &&
+        !cleanRegDate &&
+        !cleanVehicleClass &&
+        !cleanFuelType &&
+        !cleanRcStatus
+      ) {
+        throw new Error(
+          'Could not read vehicle details from this image. Please upload a clearer mParivahan screenshot.'
+        );
+      }
+
+      const incomingItems: VehicleDocumentItem[] =
+        rawDocs.length > 0
+          ? rawDocs
+              .filter((d) => (d.validUpto || d.rawText || '').trim())
+              .map((doc, idx) => ({
+                id: `${Date.now()}-${idx}`,
+                docType: (doc.docType || 'Document').trim(),
+                validUpto: (doc.validUpto || doc.rawText || '').trim(),
+                rawText: doc.rawText?.trim(),
+              }))
+          : [
+              {
+                id: `${Date.now()}-0`,
+                docType: 'RC',
+                validUpto: cleanRegDate || new Date().toISOString().slice(0, 10),
+                rawText: 'RC Details',
+              },
+            ];
+
       if (!exactPlate) {
         setPendingPlateModal({
           plateInput: '',
-          vehicleClass: payload.vehicleClass?.trim() || undefined,
-          registrationDate: payload.registrationDate?.trim() || undefined,
+          rcStatus: cleanRcStatus || undefined,
+          vehicleClass: cleanVehicleClass,
+          fuelType: cleanFuelType,
+          registrationDate: cleanRegDate,
           screenshot: thumbDataUrl,
           items: incomingItems,
         });
         return;
       }
 
-      saveMergedRecord(
+      const savedKey = saveMergedRecord(
         exactPlate,
         incomingItems,
         thumbDataUrl,
-        payload.vehicleClass?.trim() || undefined,
-        payload.registrationDate?.trim() || undefined
+        {
+          rcStatus: cleanRcStatus || undefined,
+          vehicleClass: cleanVehicleClass,
+          fuelType: cleanFuelType,
+          registrationDate: cleanRegDate,
+        },
+        'scan'
       );
+      setSelectedRowKey(savedKey);
+      onNotice?.(`Saved mParivahan details & photo for ${exactPlate}.`);
     } catch (err: unknown) {
       if (err instanceof DOMException && err.name === 'AbortError') {
         setErrorMsg('Upload timed out. Please try uploading the screenshot again.');
@@ -253,14 +327,21 @@ export function VehicleDocumentsPanel({
     if (!pendingPlateModal) return;
     const exactPlate = formatVehiclePlate(pendingPlateModal.plateInput);
     if (!exactPlate) return;
-    saveMergedRecord(
+    const savedKey = saveMergedRecord(
       exactPlate,
       pendingPlateModal.items,
       pendingPlateModal.screenshot,
-      pendingPlateModal.vehicleClass,
-      pendingPlateModal.registrationDate
+      {
+        rcStatus: pendingPlateModal.rcStatus,
+        vehicleClass: pendingPlateModal.vehicleClass,
+        fuelType: pendingPlateModal.fuelType,
+        registrationDate: pendingPlateModal.registrationDate,
+      },
+      'scan'
     );
     setPendingPlateModal(null);
+    setSelectedRowKey(savedKey);
+    onNotice?.(`Saved mParivahan details & photo for ${exactPlate}.`);
   };
 
   const handleSaveEditedRecord = (e: React.FormEvent) => {
@@ -290,6 +371,10 @@ export function VehicleDocumentsPanel({
         ...existing,
         vehicle: cleanVehicle,
         detectedNumber: cleanVehicle,
+        rcStatus: normalizeRcStatus(editRecordModal.rcStatus) || undefined,
+        vehicleClass: editRecordModal.vehicleClass.trim() || undefined,
+        fuelType: editRecordModal.fuelType.trim().toUpperCase() || undefined,
+        registrationDate: editRecordModal.registrationDate.trim() || undefined,
         updatedAt: new Date().toISOString().slice(0, 10),
         items: cleanItems,
       },
@@ -297,6 +382,42 @@ export function VehicleDocumentsPanel({
     );
     setEditRecordModal(null);
     onNotice?.(`Updated mParivahan documents for ${cleanVehicle}.`);
+  };
+
+  const openEditModalForRow = (row: VehicleSummaryRow) => {
+    // Ensure standard 5 mParivahan doc rows appear cleanly in edit modal so missing ones can be filled
+    const existingByKey = new Map<string, VehicleDocumentItem>();
+    const extras: VehicleDocumentItem[] = [];
+    for (const item of row.record.items) {
+      const k = normalizeDocTypeKey(item.docType);
+      if (MPARIVAHAN_STANDARD_DOCS.some((std) => std.key === k) && !existingByKey.has(k)) {
+        existingByKey.set(k, { ...item });
+      } else {
+        extras.push({ ...item });
+      }
+    }
+
+    const mergedItems: VehicleDocumentItem[] = MPARIVAHAN_STANDARD_DOCS.map((std, idx) => {
+      const found = existingByKey.get(std.key);
+      return (
+        found || {
+          id: `${Date.now()}-${idx}`,
+          docType: std.shortLabel,
+          validUpto: '',
+        }
+      );
+    }).concat(extras);
+
+    setEditRecordModal({
+      recordKey: row.key,
+      vehicle: row.displayVehicle,
+      rcStatus: row.record.rcStatus || '',
+      vehicleClass: row.record.vehicleClass || '',
+      fuelType: row.record.fuelType || '',
+      registrationDate: row.record.registrationDate || '',
+      items: mergedItems,
+    });
+    setSelectedRowKey(null);
   };
 
   return (
@@ -307,9 +428,14 @@ export function VehicleDocumentsPanel({
           <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-teal-500/15 text-teal-700 dark:bg-teal-400/15 dark:text-teal-300 border border-teal-500/25">
             <Car className="h-5 w-5" />
           </div>
-          <h3 className="text-base font-bold text-slate-950 dark:text-white">
-            mParivahan
-          </h3>
+          <div>
+            <h3 className="text-base font-bold text-slate-950 dark:text-white">
+              mParivahan
+            </h3>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              RC status, class, fuel type, registration &amp; all validity dates
+            </p>
+          </div>
         </div>
 
         <input
@@ -354,7 +480,7 @@ export function VehicleDocumentsPanel({
         </div>
       )}
 
-      {/* Vehicle Search Bar directly below mParivahan header */}
+      {/* Vehicle Search Bar */}
       {vehicleRows.length > 0 && (
         <div className="relative">
           <Search className="pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 h-4 w-4 text-slate-400" />
@@ -362,7 +488,7 @@ export function VehicleDocumentsPanel({
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search vehicle number (e.g. WB16, 9234)"
+            placeholder="Search vehicle number, class, or fuel (e.g. WB16, LPG, Three Wheeler)"
             aria-label="Search vehicle number"
             className="w-full rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-900/80 pl-10 pr-9 py-2.5 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-lime-500/40"
           />
@@ -379,7 +505,7 @@ export function VehicleDocumentsPanel({
         </div>
       )}
 
-      {/* Minimal 2-Column List: Vehicle Number & Status */}
+      {/* Vehicle List */}
       {vehicleRows.length > 0 ? (
         filteredVehicleRows.length > 0 ? (
           <div className="overflow-hidden rounded-xl border border-slate-200/80 dark:border-slate-800/80">
@@ -387,10 +513,10 @@ export function VehicleDocumentsPanel({
               <thead>
                 <tr className="bg-slate-100/80 dark:bg-slate-800/70 text-slate-700 dark:text-slate-200 border-b border-slate-200/80 dark:border-slate-700/80">
                   <th className="py-3 px-4 text-left font-semibold">
-                    Vehicle Number
+                    Vehicle Details
                   </th>
                   <th className="py-3 px-4 text-right font-semibold">
-                    Status
+                    Document Status
                   </th>
                 </tr>
               </thead>
@@ -412,6 +538,9 @@ export function VehicleDocumentsPanel({
                     ? expiringCount - 1
                     : 0;
 
+                  const rcStat = normalizeRcStatus(row.record.rcStatus);
+                  const isRcInactive = rcStat === 'NON-ACTIVE';
+
                   return (
                     <tr
                       key={row.key}
@@ -423,11 +552,42 @@ export function VehicleDocumentsPanel({
                         isExpired ? 'border-b-2 border-b-rose-500/80' : ''
                       }`}
                     >
-                      <td className="py-3.5 px-4 whitespace-nowrap">
-                        <div className="flex flex-col items-start gap-1">
-                          <span className="font-mono font-bold text-slate-950 dark:text-white">
-                            {row.displayVehicle}
-                          </span>
+                      <td className="py-3.5 px-4">
+                        <div className="flex flex-col items-start gap-1.5">
+                          <div className="flex flex-wrap items-center gap-2">
+                            <span className="font-mono font-bold text-slate-950 dark:text-white">
+                              {row.displayVehicle}
+                            </span>
+                            {rcStat && (
+                              <span
+                                className={`inline-flex items-center gap-1 rounded-md px-1.5 py-0.5 text-[10px] font-bold uppercase tracking-wide ${
+                                  isRcInactive
+                                    ? 'border border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                                    : 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                                }`}
+                              >
+                                {isRcInactive ? 'Non-Active' : 'Active'}
+                              </span>
+                            )}
+                          </div>
+
+                          <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+                            {row.record.vehicleClass && (
+                              <span>{row.record.vehicleClass}</span>
+                            )}
+                            {row.record.fuelType && (
+                              <span className="inline-flex items-center gap-1 font-semibold text-lime-700 dark:text-lime-300">
+                                <Fuel className="h-3 w-3" />
+                                {row.record.fuelType}
+                              </span>
+                            )}
+                            {row.record.registrationDate && (
+                              <span className="font-mono text-slate-500 dark:text-slate-400">
+                                Reg: {formatDocDate(row.record.registrationDate)}
+                              </span>
+                            )}
+                          </div>
+
                           {row.record.screenshot && (
                             <button
                               type="button"
@@ -446,7 +606,7 @@ export function VehicleDocumentsPanel({
                           )}
                         </div>
                       </td>
-                      <td className={`py-3.5 px-4 text-right ${statusTextColor}`}>
+                      <td className={`py-3.5 px-4 text-right align-top ${statusTextColor}`}>
                         <div className="inline-flex flex-col items-end">
                           <span className="inline-flex items-center gap-1.5 font-semibold whitespace-nowrap">
                             {isExpired ? (
@@ -465,7 +625,7 @@ export function VehicleDocumentsPanel({
                               ? `Date Expired${extraUrgentCount > 0 ? ` (+${extraUrgentCount})` : ''}`
                               : isWarning
                               ? `Please Check${extraUrgentCount > 0 ? ` (+${extraUrgentCount})` : ''}`
-                              : 'Active'}
+                              : 'Valid'}
                           </span>
                         </div>
                       </td>
@@ -486,61 +646,223 @@ export function VehicleDocumentsPanel({
         </div>
       )}
 
-      {/* Vehicle Document Breakdown Modal (on clicking a vehicle row) */}
+      {/* Full mParivahan Virtual RC Detail Modal (Automatically shows every RC field & uploaded photo) */}
       <Modal
         open={Boolean(activeDetailRow)}
         onClose={() => setSelectedRowKey(null)}
-        title={activeDetailRow ? activeDetailRow.displayVehicle : ''}
-        maxWidthClass="max-w-lg"
+        title={activeDetailRow ? `mParivahan RC — ${activeDetailRow.displayVehicle}` : ''}
+        maxWidthClass="max-w-xl"
       >
-        {activeDetailRow && (
-          <div className="space-y-4">
-            <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800">
-              {activeDetailRow.allEvaluated.map(({ item, status }) => {
-                const isExp = status.kind === 'expired';
-                const isWarn = status.kind === 'expiring';
-                const colorClass = isExp
-                  ? 'text-rose-600 dark:text-rose-400'
-                  : isWarn
-                  ? 'text-amber-600 dark:text-amber-400'
-                  : 'text-emerald-600 dark:text-emerald-400';
+        {activeDetailRow && (() => {
+          const rcStat = normalizeRcStatus(activeDetailRow.record.rcStatus);
+          const isRcInactive = rcStat === 'NON-ACTIVE';
 
-                return (
-                  <div
-                    key={item.id}
-                    className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm ${
-                      isExp ? 'border-b-2 border-b-rose-500/75' : ''
+          // Map all items into the 5 canonical mParivahan slots + any extra custom documents
+          const evaluatedByKey = new Map<
+            string,
+            { item: VehicleDocumentItem; status: VehicleSummaryRow['primaryStatus'] }
+          >();
+          const extraEvaluated: Array<{
+            item: VehicleDocumentItem;
+            status: VehicleSummaryRow['primaryStatus'];
+          }> = [];
+
+          for (const entry of activeDetailRow.allEvaluated) {
+            const k = normalizeDocTypeKey(entry.item.docType);
+            if (MPARIVAHAN_STANDARD_DOCS.some((std) => std.key === k) && !evaluatedByKey.has(k)) {
+              evaluatedByKey.set(k, entry);
+            } else {
+              extraEvaluated.push(entry);
+            }
+          }
+
+          return (
+            <div className="space-y-4">
+              {/* Structured Vehicle Metadata Header Grid */}
+              <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/80 dark:bg-slate-950/70 p-3.5 space-y-3">
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div>
+                    <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                      Vehicle Number
+                    </span>
+                    <span className="font-mono text-base font-bold text-slate-950 dark:text-white">
+                      {activeDetailRow.displayVehicle}
+                    </span>
+                  </div>
+                  <span
+                    className={`inline-flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-xs font-bold ${
+                      isRcInactive
+                        ? 'border border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-300'
+                        : rcStat === 'ACTIVE'
+                        ? 'border border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                        : 'border border-slate-300 dark:border-slate-700 bg-slate-200/70 dark:bg-slate-800 text-slate-700 dark:text-slate-300'
                     }`}
                   >
-                    <div>
-                      <div className="font-semibold text-slate-900 dark:text-slate-100">
-                        {item.docType}
-                      </div>
-                      <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                        {status.formattedDate}
-                      </div>
-                    </div>
-                    <div className={`inline-flex items-center gap-1.5 text-xs font-semibold ${colorClass}`}>
-                      {isExp ? (
-                        <XCircle className="h-4 w-4 shrink-0" />
-                      ) : isWarn ? (
-                        <AlertTriangle className="h-4 w-4 shrink-0" />
-                      ) : (
-                        <CheckCircle2 className="h-4 w-4 shrink-0" />
-                      )}
-                      <span>{status.sublabel}</span>
+                    {isRcInactive ? (
+                      <ShieldAlert className="h-3.5 w-3.5" />
+                    ) : (
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                    )}
+                    <span>
+                      RC Status: {rcStat === 'NON-ACTIVE' ? 'Non-Active' : rcStat === 'ACTIVE' ? 'Active' : 'Not Specified'}
+                    </span>
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-2.5 pt-2 border-t border-slate-200/80 dark:border-slate-800">
+                  <div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <Calendar className="h-3 w-3" />
+                      Registration Date
+                    </span>
+                    <div className="mt-0.5 text-xs font-mono font-semibold text-slate-900 dark:text-slate-100">
+                      {activeDetailRow.record.registrationDate
+                        ? formatDocDate(activeDetailRow.record.registrationDate)
+                        : 'Not Listed'}
                     </div>
                   </div>
-                );
-              })}
-            </div>
+                  <div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <Car className="h-3 w-3" />
+                      Vehicle Class
+                    </span>
+                    <div className="mt-0.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {activeDetailRow.record.vehicleClass || 'Not Listed'}
+                    </div>
+                  </div>
+                  <div>
+                    <span className="inline-flex items-center gap-1 text-[11px] font-medium text-slate-500 dark:text-slate-400">
+                      <Fuel className="h-3 w-3" />
+                      Fuel Type
+                    </span>
+                    <div className="mt-0.5 text-xs font-semibold text-slate-900 dark:text-slate-100">
+                      {activeDetailRow.record.fuelType || 'Not Listed'}
+                    </div>
+                  </div>
+                </div>
+              </div>
 
-            {activeDetailRow.record.screenshot ? (
-              <div className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                    Uploaded Screenshot
-                  </span>
+              {/* All 5 Core mParivahan Validity Fields + Any Additional Docs */}
+              <div className="divide-y divide-slate-200 dark:divide-slate-800 rounded-xl border border-slate-200 dark:border-slate-800">
+                {MPARIVAHAN_STANDARD_DOCS.map((std) => {
+                  const found = evaluatedByKey.get(std.key);
+                  if (!found) {
+                    return (
+                      <div
+                        key={std.key}
+                        className="flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm"
+                      >
+                        <div>
+                          <div className="font-semibold text-slate-800 dark:text-slate-200">
+                            {std.fullLabel}
+                          </div>
+                          <div className="text-xs font-mono text-slate-400">
+                            Not listed in screenshot
+                          </div>
+                        </div>
+                        <span className="text-xs font-medium text-slate-400">—</span>
+                      </div>
+                    );
+                  }
+
+                  const { status } = found;
+                  const isExp = status.kind === 'expired';
+                  const isWarn = status.kind === 'expiring';
+                  const colorClass = isExp
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : isWarn
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-emerald-600 dark:text-emerald-400';
+
+                  return (
+                    <div
+                      key={std.key}
+                      className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm ${
+                        isExp ? 'border-b-2 border-b-rose-500/75' : ''
+                      }`}
+                    >
+                      <div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {std.fullLabel}
+                        </div>
+                        <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {status.formattedDate}
+                        </div>
+                      </div>
+                      <div className={`inline-flex items-center gap-1.5 text-xs font-semibold ${colorClass}`}>
+                        {isExp ? (
+                          <XCircle className="h-4 w-4 shrink-0" />
+                        ) : isWarn ? (
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                        ) : (
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>{status.sublabel}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+
+                {extraEvaluated.map(({ item, status }) => {
+                  const isExp = status.kind === 'expired';
+                  const isWarn = status.kind === 'expiring';
+                  const colorClass = isExp
+                    ? 'text-rose-600 dark:text-rose-400'
+                    : isWarn
+                    ? 'text-amber-600 dark:text-amber-400'
+                    : 'text-emerald-600 dark:text-emerald-400';
+
+                  return (
+                    <div
+                      key={item.id}
+                      className={`flex items-center justify-between gap-3 px-3.5 py-2.5 text-sm ${
+                        isExp ? 'border-b-2 border-b-rose-500/75' : ''
+                      }`}
+                    >
+                      <div>
+                        <div className="font-semibold text-slate-900 dark:text-slate-100">
+                          {formatDocTypeFullLabel(item.docType)}
+                        </div>
+                        <div className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400">
+                          {status.formattedDate}
+                        </div>
+                      </div>
+                      <div className={`inline-flex items-center gap-1.5 text-xs font-semibold ${colorClass}`}>
+                        {isExp ? (
+                          <XCircle className="h-4 w-4 shrink-0" />
+                        ) : isWarn ? (
+                          <AlertTriangle className="h-4 w-4 shrink-0" />
+                        ) : (
+                          <CheckCircle2 className="h-4 w-4 shrink-0" />
+                        )}
+                        <span>{status.sublabel}</span>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+
+              {/* Uploaded Screenshot Preview */}
+              {activeDetailRow.record.screenshot ? (
+                <div className="space-y-2">
+                  <div className="flex items-center justify-between">
+                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                      Uploaded Screenshot
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setFullPhotoModal({
+                          vehicle: activeDetailRow.displayVehicle,
+                          src: activeDetailRow.record.screenshot!,
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-lime-700 dark:text-lime-300 hover:underline"
+                    >
+                      <Maximize2 className="h-3.5 w-3.5" />
+                      <span>Open Large Photo</span>
+                    </button>
+                  </div>
                   <button
                     type="button"
                     onClick={() =>
@@ -549,78 +871,58 @@ export function VehicleDocumentsPanel({
                         src: activeDetailRow.record.screenshot!,
                       })
                     }
-                    className="inline-flex items-center gap-1.5 text-xs font-semibold text-lime-700 dark:text-lime-300 hover:underline"
+                    className="block w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-950/70 p-2 hover:border-lime-500/50 transition-colors cursor-zoom-in"
                   >
-                    <Maximize2 className="h-3.5 w-3.5" />
-                    <span>Open Large Photo</span>
+                    <img
+                      src={activeDetailRow.record.screenshot}
+                      alt={`Screenshot for ${activeDetailRow.displayVehicle}`}
+                      className="w-full max-h-[55vh] object-contain rounded-lg"
+                    />
                   </button>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    setFullPhotoModal({
-                      vehicle: activeDetailRow.displayVehicle,
-                      src: activeDetailRow.record.screenshot!,
-                    })
-                  }
-                  className="block w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-950/70 p-2 hover:border-lime-500/50 transition-colors cursor-zoom-in"
-                >
-                  <img
-                    src={activeDetailRow.record.screenshot}
-                    alt={`Screenshot for ${activeDetailRow.displayVehicle}`}
-                    className="w-full max-h-[55vh] object-contain rounded-lg"
-                  />
-                </button>
-              </div>
-            ) : (
-              <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
-                No screenshot saved for this entry.
-              </p>
-            )}
+              ) : (
+                <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
+                  No screenshot saved for this entry.
+                </p>
+              )}
 
-            {canEdit && (
-              <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
-                <button
-                  type="button"
-                  onClick={() => {
-                    const targetKey = activeDetailRow.key;
-                    const targetLabel = activeDetailRow.displayVehicle;
-                    onConfirm(
-                      `Delete all mParivahan document records for ${targetLabel}?`,
-                      () => {
-                        onDeleteDocRecord(targetKey);
-                        setSelectedRowKey(null);
-                        onNotice?.(`Deleted mParivahan record for ${targetLabel}.`);
-                      }
-                    );
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg border border-red-300/80 dark:border-red-900/70 px-3 py-2 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
-                >
-                  <Trash2 className="h-3.5 w-3.5" />
-                  <span>Delete Vehicle</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => {
-                    setEditRecordModal({
-                      recordKey: activeDetailRow.key,
-                      vehicle: activeDetailRow.displayVehicle,
-                      items: activeDetailRow.record.items.map((item) => ({ ...item })),
-                    });
-                    setSelectedRowKey(null);
-                  }}
-                  className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-xs font-semibold text-[#0c1206]"
-                >
-                  <Pencil className="h-3.5 w-3.5" />
-                  <span>Edit Details</span>
-                </button>
-              </div>
-            )}
-          </div>
-        )}
+              {canEdit && (
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      const targetKey = activeDetailRow.key;
+                      const targetLabel = activeDetailRow.displayVehicle;
+                      onConfirm(
+                        `Delete all mParivahan document records for ${targetLabel}?`,
+                        () => {
+                          onDeleteDocRecord(targetKey);
+                          setSelectedRowKey(null);
+                          onNotice?.(`Deleted mParivahan record for ${targetLabel}.`);
+                        }
+                      );
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-red-300/80 dark:border-red-900/70 px-3 py-2 text-xs font-semibold text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    <span>Delete Vehicle</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => openEditModalForRow(activeDetailRow)}
+                    className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-xs font-semibold text-[#0c1206]"
+                  >
+                    <Pencil className="h-3.5 w-3.5" />
+                    <span>Edit Details</span>
+                  </button>
+                </div>
+              )}
+            </div>
+          );
+        })()}
       </Modal>
 
-      {/* Edit Vehicle Documents Modal (Manager & Owner) */}
+      {/* Edit Vehicle Documents & RC Metadata Modal (Manager & Owner) */}
       <Modal
         open={Boolean(editRecordModal)}
         onClose={() => setEditRecordModal(null)}
@@ -629,25 +931,91 @@ export function VehicleDocumentsPanel({
       >
         {editRecordModal && (
           <form onSubmit={handleSaveEditedRecord} className="space-y-4">
-            <div>
-              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                Vehicle Number
-              </label>
-              <input
-                type="text"
-                required
-                value={editRecordModal.vehicle}
-                onChange={(e) =>
-                  setEditRecordModal({ ...editRecordModal, vehicle: e.target.value })
-                }
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono uppercase text-slate-900 dark:text-slate-100"
-              />
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Vehicle Number
+                </label>
+                <input
+                  type="text"
+                  required
+                  value={editRecordModal.vehicle}
+                  onChange={(e) =>
+                    setEditRecordModal({ ...editRecordModal, vehicle: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono uppercase text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  RC Status
+                </label>
+                <select
+                  value={editRecordModal.rcStatus}
+                  onChange={(e) =>
+                    setEditRecordModal({ ...editRecordModal, rcStatus: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                >
+                  <option value="">Not Specified</option>
+                  <option value="ACTIVE">Active</option>
+                  <option value="NON-ACTIVE">Non-Active</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Vehicle Class (e.g. Three Wheeler)
+                </label>
+                <input
+                  type="text"
+                  placeholder="Three Wheeler (Passenger)"
+                  value={editRecordModal.vehicleClass}
+                  onChange={(e) =>
+                    setEditRecordModal({ ...editRecordModal, vehicleClass: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Fuel Type (e.g. LPG / CNG)
+                </label>
+                <input
+                  type="text"
+                  placeholder="LPG / CNG / PETROL"
+                  value={editRecordModal.fuelType}
+                  onChange={(e) =>
+                    setEditRecordModal({ ...editRecordModal, fuelType: e.target.value })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm uppercase text-slate-900 dark:text-slate-100"
+                />
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Registration Date (YYYY-MM-DD)
+                </label>
+                <input
+                  type="date"
+                  value={editRecordModal.registrationDate}
+                  onChange={(e) =>
+                    setEditRecordModal({
+                      ...editRecordModal,
+                      registrationDate: e.target.value,
+                    })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
             </div>
 
-            <div className="space-y-2.5 max-h-[45vh] overflow-y-auto pr-1">
+            <div className="space-y-2.5 max-h-[38vh] overflow-y-auto pr-1">
               <div className="flex items-center justify-between">
                 <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
-                  Document Expiry Items
+                  Document Validity Dates (Fitness, Tax, Insurance, PUCC, Permit)
                 </span>
                 <button
                   type="button"
@@ -732,7 +1100,7 @@ export function VehicleDocumentsPanel({
         )}
       </Modal>
 
-      {/* Full-Size Screenshot Lightbox for Cross-Checking */}
+      {/* Full-Size Screenshot Lightbox */}
       <Modal
         open={Boolean(fullPhotoModal)}
         onClose={() => setFullPhotoModal(null)}
@@ -760,7 +1128,7 @@ export function VehicleDocumentsPanel({
         {pendingPlateModal && (
           <form onSubmit={handleConfirmPendingPlate} className="space-y-4">
             <p className="text-xs text-slate-600 dark:text-slate-300">
-              {pendingPlateModal.items.length} document dates extracted. Vehicle number was blank in the screenshot — enter the full vehicle number to save:
+              {pendingPlateModal.items.length} document item(s) extracted. Enter the full vehicle number to save:
             </p>
             <input
               type="text"

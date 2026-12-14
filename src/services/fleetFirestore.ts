@@ -151,8 +151,14 @@ function sanitizeVehicleDocPayload(
   if (record.detectedNumber) {
     payload.detectedNumber = String(record.detectedNumber).trim().slice(0, 40);
   }
+  if (record.rcStatus) {
+    payload.rcStatus = String(record.rcStatus).trim().slice(0, 32);
+  }
   if (record.vehicleClass) {
     payload.vehicleClass = String(record.vehicleClass).trim().slice(0, 80);
+  }
+  if (record.fuelType) {
+    payload.fuelType = String(record.fuelType).trim().slice(0, 40);
   }
   if (record.registrationDate) {
     payload.registrationDate = String(record.registrationDate).trim().slice(0, 30);
@@ -680,7 +686,9 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
         out[docSnap.id] = {
           vehicle: String(d.vehicle || docSnap.id),
           detectedNumber: typeof d.detectedNumber === 'string' ? d.detectedNumber : undefined,
+          rcStatus: typeof d.rcStatus === 'string' ? d.rcStatus : undefined,
           vehicleClass: typeof d.vehicleClass === 'string' ? d.vehicleClass : undefined,
+          fuelType: typeof d.fuelType === 'string' ? d.fuelType : undefined,
           registrationDate: typeof d.registrationDate === 'string' ? d.registrationDate : undefined,
           updatedAt: String(d.updatedDate || ''),
           screenshot: typeof d.screenshot === 'string' ? d.screenshot : undefined,
