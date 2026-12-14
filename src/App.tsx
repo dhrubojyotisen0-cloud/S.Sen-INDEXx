@@ -8,19 +8,13 @@ import {
 import {
   LayoutDashboard,
   Zap,
-  Wallet,
-  TrendingUp,
-  Wrench,
-  Receipt,
-  ShieldCheck,
   Menu,
   X,
   SlidersHorizontal,
   UserCheck,
   User,
   Users,
-  Car,
-  Loader2,
+  ShieldCheck,
 } from 'lucide-react';
 import type {
   ActivityCategory,
@@ -37,6 +31,7 @@ import type {
 } from './types/fleet';
 import {
   createSeedState,
+  getTargetForMonth,
   ikey,
   loadInitialState,
 } from './data/seed';
@@ -81,31 +76,52 @@ import { SettingsModal } from './components/SettingsModal';
 import { ConfirmDialog, NoticeDialog } from './components/Modal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
+import { ModuleLogo, type ModuleLogoVariant } from './components/ModuleLogo';
+import { AutoMechanicLoader } from './components/AutoMechanicLoader';
 
-const QuickEntryView = lazy(() =>
-  import('./components/QuickEntryView').then((m) => ({ default: m.QuickEntryView }))
-);
-const IncomeView = lazy(() =>
-  import('./components/IncomeView').then((m) => ({ default: m.IncomeView }))
-);
-const RevenueView = lazy(() =>
-  import('./components/RevenueView').then((m) => ({ default: m.RevenueView }))
-);
-const MaintenanceView = lazy(() =>
-  import('./components/MaintenanceView').then((m) => ({ default: m.MaintenanceView }))
-);
-const DueListView = lazy(() =>
-  import('./components/DueListView').then((m) => ({ default: m.DueListView }))
-);
-const VehicleDocumentsPanel = lazy(() =>
-  import('./components/VehicleDocumentsPanel').then((m) => ({ default: m.VehicleDocumentsPanel }))
-);
-const UsersView = lazy(() =>
-  import('./components/UsersView').then((m) => ({ default: m.UsersView }))
-);
-const AdminView = lazy(() =>
-  import('./components/AdminView').then((m) => ({ default: m.AdminView }))
-);
+const loadQuickEntryView = () =>
+  import('./components/QuickEntryView').then((m) => ({ default: m.QuickEntryView }));
+const loadIncomeView = () =>
+  import('./components/IncomeView').then((m) => ({ default: m.IncomeView }));
+const loadRevenueView = () =>
+  import('./components/RevenueView').then((m) => ({ default: m.RevenueView }));
+const loadMaintenanceView = () =>
+  import('./components/MaintenanceView').then((m) => ({ default: m.MaintenanceView }));
+const loadDueListView = () =>
+  import('./components/DueListView').then((m) => ({ default: m.DueListView }));
+const loadVehicleDocumentsPanel = () =>
+  import('./components/VehicleDocumentsPanel').then((m) => ({ default: m.VehicleDocumentsPanel }));
+const loadUsersView = () =>
+  import('./components/UsersView').then((m) => ({ default: m.UsersView }));
+const loadAdminView = () =>
+  import('./components/AdminView').then((m) => ({ default: m.AdminView }));
+
+const PAGE_PRELOADERS: Partial<Record<PageView, () => Promise<unknown>>> = {
+  quick: loadQuickEntryView,
+  inc: loadIncomeView,
+  rev: loadRevenueView,
+  mt: loadMaintenanceView,
+  due: loadDueListView,
+  docs: loadVehicleDocumentsPanel,
+  users: loadUsersView,
+  admin: loadAdminView,
+};
+
+function preloadPage(pageId: PageView): void {
+  const loader = PAGE_PRELOADERS[pageId];
+  if (loader) {
+    void loader().catch(() => {});
+  }
+}
+
+const QuickEntryView = lazy(loadQuickEntryView);
+const IncomeView = lazy(loadIncomeView);
+const RevenueView = lazy(loadRevenueView);
+const MaintenanceView = lazy(loadMaintenanceView);
+const DueListView = lazy(loadDueListView);
+const VehicleDocumentsPanel = lazy(loadVehicleDocumentsPanel);
+const UsersView = lazy(loadUsersView);
+const AdminView = lazy(loadAdminView);
 
 const SETTINGS_STORAGE_KEY = 'va_ui_settings';
 const WS_CACHE_PREFIX = 'va_ws_cache_v1_';
@@ -176,6 +192,7 @@ function loadInitialDriver(): string {
 
 interface CachedWorkspaceConfig {
   target: number;
+  targetHistory?: Record<string, number>;
   veh: Vehicle[];
   drList: string[];
   qf: QuickEntryConfig;
@@ -248,6 +265,7 @@ export default function App() {
 
   const seedDefaults = useMemo(() => createSeedState(), []);
   const [target, setTarget] = useState<number>(seedDefaults.target);
+  const [targetHistory, setTargetHistory] = useState<Record<string, number>>({});
   const [veh, setVeh] = useState<Vehicle[]>(seedDefaults.veh);
   const [qf, setQf] = useState<QuickEntryConfig>(
     seedDefaults.qf || { v: ['4532', '8087', '9996', 'Rohit'], a: [200, 380, 400, 450] }
@@ -393,6 +411,7 @@ export default function App() {
     const cachedConfig = loadWorkspaceCache(uid);
     if (cachedConfig) {
       setTarget(cachedConfig.target);
+      setTargetHistory(cachedConfig.targetHistory || {});
       setVeh(cachedConfig.veh);
       setDrList(cachedConfig.drList);
       setQf(cachedConfig.qf);
@@ -428,6 +447,7 @@ export default function App() {
         unsubSync = subscribeFleetWorkspace({
           onConfig: (cfg) => {
             setTarget(cfg.target);
+            setTargetHistory(cfg.targetHistory || {});
             setVeh(cfg.veh);
             setDrList(cfg.drList);
             setQf(cfg.qf);
@@ -469,6 +489,24 @@ export default function App() {
     return () => unsubMembers();
   }, [authReady, uid, emailVerified, cloudReady, isAdmin]);
 
+  // Quietly warm lazy view chunks once logged in so page navigation feels instant
+  useEffect(() => {
+    if (!cloudReady) return;
+    const timer = window.setTimeout(() => {
+      preloadPage('quick');
+      preloadPage('inc');
+      preloadPage('rev');
+      preloadPage('mt');
+      preloadPage('due');
+      preloadPage('docs');
+      if (isAdmin) {
+        preloadPage('users');
+        preloadPage('admin');
+      }
+    }, 180);
+    return () => window.clearTimeout(timer);
+  }, [cloudReady, isAdmin]);
+
   // Build combined AppState view for all existing UI components
   const state: AppState = useMemo(() => {
     const mergedDr: Record<string, DueEntry[]> = {};
@@ -479,6 +517,7 @@ export default function App() {
 
     return {
       target,
+      targetHistory,
       veh,
       inc,
       mt,
@@ -487,7 +526,7 @@ export default function App() {
       qf,
       set: uiSettings,
     };
-  }, [target, veh, inc, mt, drList, dueMap, docs, qf, uiSettings]);
+  }, [target, targetHistory, veh, inc, mt, drList, dueMap, docs, qf, uiSettings]);
 
   const handleGoogleSignIn = async () => {
     setAuthLoading(true);
@@ -712,6 +751,7 @@ export default function App() {
       record.rcStatus ? `RC: ${record.rcStatus}` : '',
       record.vehicleClass ? `Class: ${record.vehicleClass}` : '',
       record.fuelType ? `Fuel: ${record.fuelType}` : '',
+      record.vehicleAge ? `Age: ${record.vehicleAge}` : '',
       record.registrationDate ? `Reg: ${record.registrationDate}` : '',
     ].filter(Boolean);
     const docSummary = (record.items || [])
@@ -739,10 +779,11 @@ export default function App() {
   if (!authReady) {
     return (
       <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
-        <div className="glass-panel rounded-2xl px-6 py-5 flex items-center gap-3">
-          <Loader2 className="h-5 w-5 animate-spin text-lime-500" />
-          <span className="text-sm font-medium">Loading Aupna Auto…</span>
-        </div>
+        <AutoMechanicLoader
+          showLogo
+          label="Starting Aupna Auto…"
+          sublabel="Checking your session"
+        />
       </div>
     );
   }
@@ -774,21 +815,23 @@ export default function App() {
             </div>
           )}
 
-          <button
-            type="button"
-            disabled={authLoading}
-            onClick={handleGoogleSignIn}
-            className="glass-btn-accent inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-[#0c1206] disabled:opacity-60"
-          >
-            {authLoading ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Signing in…</span>
-              </>
-            ) : (
+          {authLoading ? (
+            <div className="rounded-2xl border border-lime-500/25 bg-lime-500/8 px-4 py-3">
+              <AutoMechanicLoader
+                compact
+                label="Signing you in…"
+                sublabel="Preparing your fleet dashboard"
+              />
+            </div>
+          ) : (
+            <button
+              type="button"
+              onClick={handleGoogleSignIn}
+              className="glass-btn-accent inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-[#0c1206]"
+            >
               <span>Continue with Google</span>
-            )}
-          </button>
+            </button>
+          )}
 
           <PWAInstallButton variant="full" />
         </div>
@@ -800,10 +843,11 @@ export default function App() {
   if (!cloudReady) {
     return (
       <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
-        <div className="glass-panel rounded-2xl px-6 py-5 flex items-center gap-3">
-          <Loader2 className="h-5 w-5 animate-spin text-emerald-500" />
-          <span className="text-sm font-medium">Syncing live fleet database…</span>
-        </div>
+        <AutoMechanicLoader
+          showLogo
+          label="Loading workspace…"
+          sublabel="Syncing live fleet data"
+        />
       </div>
     );
   }
@@ -812,14 +856,19 @@ export default function App() {
     user.displayName?.trim() ||
     (user.email ? user.email.split('@')[0] : 'User');
 
-  const navItems: { id: PageView; label: string; icon: typeof LayoutDashboard }[] = [
+  const navItems: {
+    id: PageView;
+    label: string;
+    icon: typeof LayoutDashboard;
+    logoVariant?: ModuleLogoVariant;
+  }[] = [
     { id: 'home', label: 'Dashboard', icon: LayoutDashboard },
     { id: 'quick', label: 'Quick Entry', icon: Zap },
-    { id: 'inc', label: 'Income', icon: Wallet },
-    { id: 'rev', label: 'Revenue', icon: TrendingUp },
-    { id: 'mt', label: 'Maintenance', icon: Wrench },
-    { id: 'due', label: 'Due List', icon: Receipt },
-    { id: 'docs', label: 'mParivahan', icon: Car },
+    { id: 'inc', label: 'Income', icon: LayoutDashboard, logoVariant: 'inc' },
+    { id: 'rev', label: 'Revenue', icon: LayoutDashboard, logoVariant: 'rev' },
+    { id: 'mt', label: 'Maintenance', icon: LayoutDashboard, logoVariant: 'mt' },
+    { id: 'due', label: 'Due List', icon: LayoutDashboard, logoVariant: 'due' },
+    { id: 'docs', label: 'mParivahan', icon: LayoutDashboard, logoVariant: 'docs' },
     ...(isAdmin
       ? [
           { id: 'users' as const, label: 'Users', icon: Users },
@@ -843,14 +892,21 @@ export default function App() {
             key={item.id}
             type="button"
             onClick={() => navigate(item.id)}
+            onMouseEnter={() => preloadPage(item.id)}
+            onFocus={() => preloadPage(item.id)}
+            onTouchStart={() => preloadPage(item.id)}
             className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold transition-all duration-200 whitespace-nowrap ${
               active
                 ? 'glass-btn-accent text-[#0c1206]'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
-            <span className="flex items-center gap-3 min-w-0">
-              <Icon className="h-4 w-4 shrink-0" />
+            <span className="flex items-center gap-2.5 min-w-0">
+              {item.logoVariant ? (
+                <ModuleLogo variant={item.logoVariant} size="xs" active={active} />
+              ) : (
+                <Icon className="h-4 w-4 shrink-0" />
+              )}
               <span>{item.label}</span>
             </span>
             {item.id === 'due' && pendingDueTotal > 0 && (
@@ -1017,15 +1073,18 @@ export default function App() {
               currentYm={ym}
               canQuickEntry={canQuickEntry}
               onNavigate={navigate}
+              onPrefetchPage={preloadPage}
             />
           )}
 
           {page !== 'home' && (
             <Suspense
               fallback={
-                <div className="glass-panel rounded-2xl p-8 flex items-center justify-center gap-2.5 text-sm text-slate-500 dark:text-slate-400">
-                  <Loader2 className="h-4 w-4 animate-spin text-lime-500" />
-                  <span>Loading {PAGE_TITLES[page]}…</span>
+                <div className="flex min-h-[260px] items-center justify-center">
+                  <AutoMechanicLoader
+                    compact
+                    label={`Loading ${PAGE_TITLES[page]}…`}
+                  />
                 </div>
               }
             >
@@ -1159,9 +1218,11 @@ export default function App() {
           {page === 'users' && isAdmin && (
             <Suspense
               fallback={
-                <div className="glass-panel rounded-2xl p-8 flex items-center justify-center gap-2.5 text-sm text-slate-500 dark:text-slate-400">
-                  <Loader2 className="h-4 w-4 animate-spin text-lime-500" />
-                  <span>Loading Users…</span>
+                <div className="flex min-h-[260px] items-center justify-center">
+                  <AutoMechanicLoader
+                    compact
+                    label="Loading Users…"
+                  />
                 </div>
               }
             >
@@ -1190,17 +1251,63 @@ export default function App() {
           {page === 'admin' && isAdmin && (
             <Suspense
               fallback={
-                <div className="glass-panel rounded-2xl p-8 flex items-center justify-center gap-2.5 text-sm text-slate-500 dark:text-slate-400">
-                  <Loader2 className="h-4 w-4 animate-spin text-lime-500" />
-                  <span>Loading Admin Panel…</span>
+                <div className="flex min-h-[260px] items-center justify-center">
+                  <AutoMechanicLoader
+                    compact
+                    label="Loading Admin Panel…"
+                  />
                 </div>
               }
             >
               <AdminView
                 state={state}
-                onUpdateTarget={(nextTarget) =>
-                  runCloudWrite(() => updateFleetConfigCloud({ target: nextTarget }))
-                }
+                onUpdateTarget={(nextTarget, effectiveYm) => {
+                  const cleanYm = /^\d{4}-\d{2}$/.test(effectiveYm)
+                    ? effectiveYm
+                    : new Date().toISOString().slice(0, 7);
+                  const nextHistory = { ...targetHistory };
+                  const hasEarlierMilestone = Object.keys(nextHistory).some((k) => k < cleanYm);
+                  if (!hasEarlierMilestone && !nextHistory['2000-01'] && cleanYm > '2000-01') {
+                    nextHistory['2000-01'] = target;
+                  }
+                  nextHistory[cleanYm] = nextTarget;
+                  const currentYmNow = new Date().toISOString().slice(0, 7);
+                  const resolvedCurrentTarget = getTargetForMonth(
+                    currentYmNow,
+                    nextTarget,
+                    nextHistory
+                  );
+                  runCloudWrite(async () => {
+                    await updateFleetConfigCloud({
+                      target: resolvedCurrentTarget,
+                      targetHistory: nextHistory,
+                    });
+                    logActivity(
+                      `Updated Monthly Target: Rs ${nextTarget} from ${cleanYm}`,
+                      'admin',
+                      `Historical months before ${cleanYm} preserved`
+                    );
+                  });
+                }}
+                onDeleteTargetMilestone={(ymKey) => {
+                  const nextHistory = { ...targetHistory };
+                  delete nextHistory[ymKey];
+                  const remainingKeys = Object.keys(nextHistory).sort();
+                  const currentYmNow = new Date().toISOString().slice(0, 7);
+                  const fallback = remainingKeys.length > 0 ? nextHistory[remainingKeys[0]] : target;
+                  const resolvedCurrentTarget = getTargetForMonth(
+                    currentYmNow,
+                    fallback,
+                    nextHistory
+                  );
+                  runCloudWrite(async () => {
+                    await updateFleetConfigCloud({
+                      target: resolvedCurrentTarget,
+                      targetHistory: nextHistory,
+                    });
+                    logActivity(`Removed Monthly Target milestone (${ymKey})`, 'admin');
+                  });
+                }}
                 onOnboardVehicle={(input) =>
                   runCloudWrite(() =>
                     onboardVehicleCloud({

@@ -266,6 +266,84 @@
   .modal-panel-out {
     animation: modalPanelOut 160ms ease-in both;
   }
+
+  @keyframes autoLineFill {
+    0% {
+      width: 28px;
+      opacity: 0.92;
+    }
+    80% {
+      width: 100%;
+      opacity: 1;
+    }
+    94% {
+      width: 100%;
+      opacity: 1;
+    }
+    100% {
+      width: 100%;
+      opacity: 0;
+    }
+  }
+
+  @keyframes autoLineRunner {
+    0% {
+      left: 0px;
+      opacity: 0.92;
+    }
+    80% {
+      left: calc(100% - 28px);
+      opacity: 1;
+    }
+    94% {
+      left: calc(100% - 28px);
+      opacity: 1;
+    }
+    100% {
+      left: calc(100% - 28px);
+      opacity: 0;
+    }
+  }
+
+  @keyframes autoWheelSpin {
+    from {
+      transform: rotate(0deg);
+    }
+    to {
+      transform: rotate(360deg);
+    }
+  }
+
+  @keyframes autoCruiseBob {
+    0%, 100% {
+      transform: translateY(0px);
+    }
+    50% {
+      transform: translateY(-0.6px);
+    }
+  }
+
+  .auto-line-fill {
+    animation: autoLineFill 2.2s cubic-bezier(0.35, 0.05, 0.25, 1) infinite;
+  }
+
+  .auto-line-runner {
+    animation: autoLineRunner 2.2s cubic-bezier(0.35, 0.05, 0.25, 1) infinite;
+  }
+
+  .auto-cruise-bob {
+    animation: autoCruiseBob 0.45s ease-in-out infinite;
+  }
+
+  .auto-wheel-rear {
+    transform-origin: 9.5px 20px;
+    animation: autoWheelSpin 0.55s linear infinite;
+  }
+
+  .auto-wheel-front {
+    transform-origin: 27.5px 20px;
+    animation: autoWheelSpin 0.55s linear infinite;
+  }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -279,7 +357,12 @@
   .modal-backdrop-in,
   .modal-backdrop-out,
   .modal-panel-in,
-  .modal-panel-out {
+  .modal-panel-out,
+  .auto-line-fill,
+  .auto-line-runner,
+  .auto-cruise-bob,
+  .auto-wheel-rear,
+  .auto-wheel-front {
     animation: none;
   }
   button,

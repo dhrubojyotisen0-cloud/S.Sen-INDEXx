@@ -75,6 +75,7 @@ export interface VehicleDocRecord {
   rcStatus?: string;
   vehicleClass?: string;
   fuelType?: string;
+  vehicleAge?: string;
   registrationDate?: string;
   updatedAt: string; // YYYY-MM-DD
   screenshot?: string; // Lightweight compressed preview data URL
@@ -83,6 +84,7 @@ export interface VehicleDocRecord {
 
 export interface AppState {
   target: number;
+  targetHistory?: Record<string, number>;
   veh: Vehicle[];
   inc: Record<string, Record<string, number>>; // YYYY-MM -> ("day|vehicle" -> amount)
   mt: MaintenanceEntry[];

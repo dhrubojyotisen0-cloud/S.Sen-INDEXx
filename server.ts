@@ -5,6 +5,7 @@ import { fileURLToPath } from 'node:url';
 import {
   AnalyzeDocError,
   analyzeVehicleDocImage,
+  verifyFirebaseBearerToken,
 } from './lib/analyzeVehicleDoc.ts';
 
 const __filename = fileURLToPath(import.meta.url);
@@ -18,6 +19,7 @@ async function startServer() {
 
   app.post('/api/analyze-vehicle-doc', async (req, res) => {
     try {
+      await verifyFirebaseBearerToken(req.headers.authorization);
       const body = (req.body || {}) as {
         imageBase64?: unknown;
         mimeType?: unknown;
@@ -32,12 +34,8 @@ async function startServer() {
         res.status(err.status).json({ error: err.message });
         return;
       }
-      const rawMessage =
-        err instanceof Error
-          ? err.message
-          : 'Failed to analyze vehicle document screenshot.';
       console.error('[analyze-vehicle-doc]', err);
-      res.status(500).json({ error: rawMessage });
+      res.status(500).json({ error: 'Failed to analyze vehicle document screenshot.' });
     }
   });
 

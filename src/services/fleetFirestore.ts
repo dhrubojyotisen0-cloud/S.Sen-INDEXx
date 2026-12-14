@@ -37,6 +37,7 @@ import type {
   VehicleDocRecord,
 } from '../types/fleet';
 import { ikey } from '../data/seed';
+import { isSafeImageDataUrl } from '../utils/docStatus';
 
 export function normalizeUserRole(rawRole: unknown, email?: string | null): UserRole {
   if (email && email.trim().toLowerCase() === ADMIN_EMAIL) {
@@ -54,6 +55,7 @@ export function normalizeUserRole(rawRole: unknown, email?: string | null): User
 export interface FleetSyncCallbacks {
   onConfig: (config: {
     target: number;
+    targetHistory?: Record<string, number>;
     veh: Vehicle[];
     drList: string[];
     qf: QuickEntryConfig;
@@ -108,6 +110,24 @@ function sanitizeDrivers(dr?: Record<string, DueEntry[]>): string[] {
   return keys.length > 0 ? keys : ['SONJOY', 'ARUN'];
 }
 
+function sanitizeTargetHistory(raw?: unknown): Record<string, number> {
+  const out: Record<string, number> = {};
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return out;
+  }
+  const entries = Object.entries(raw as Record<string, unknown>)
+    .filter(([k]) => /^\d{4}-\d{2}$/.test(k))
+    .sort(([a], [b]) => a.localeCompare(b))
+    .slice(0, 120);
+  for (const [ymKey, val] of entries) {
+    const num = Number(val);
+    if (Number.isFinite(num) && num >= 0 && num <= 100000000) {
+      out[ymKey] = Math.round(num);
+    }
+  }
+  return out;
+}
+
 function sanitizeMaintenancePayload(
   id: string,
   entry: MaintenanceEntry
@@ -125,7 +145,7 @@ function sanitizeMaintenancePayload(
     k: Math.max(0, Math.min(10000000, Number(entry.k) || 0)),
     y: entry.y === 'Yes' ? 'Yes' : 'No',
     ph:
-      typeof entry.ph === 'string' && entry.ph.length <= 195000
+      isSafeImageDataUrl(entry.ph) && entry.ph.length <= 195000
         ? entry.ph
         : '',
   };
@@ -160,10 +180,13 @@ function sanitizeVehicleDocPayload(
   if (record.fuelType) {
     payload.fuelType = String(record.fuelType).trim().slice(0, 40);
   }
+  if (record.vehicleAge) {
+    payload.vehicleAge = String(record.vehicleAge).trim().slice(0, 60);
+  }
   if (record.registrationDate) {
     payload.registrationDate = String(record.registrationDate).trim().slice(0, 30);
   }
-  if (typeof record.screenshot === 'string' && record.screenshot.length > 0 && record.screenshot.length <= 195000) {
+  if (isSafeImageDataUrl(record.screenshot) && record.screenshot.length <= 195000) {
     payload.screenshot = record.screenshot;
   }
 
@@ -198,6 +221,7 @@ async function seedFleetCollections(uid: string, initialState: AppState): Promis
 
   for (let i = 0; i < (initialState.mt || []).length && opCount < 450; i++) {
     const entry = initialState.mt[i];
+    if (!entry || typeof entry !== 'object') continue;
     const id = makeSafeDocId(`mt_seed_${i}`);
     batch.set(doc(db, 'fleets', FLEET_ID, 'maintenance', id), {
       ...sanitizeMaintenancePayload(id, entry),
@@ -211,6 +235,7 @@ async function seedFleetCollections(uid: string, initialState: AppState): Promis
   for (const [driver, list] of Object.entries(initialState.dr || {})) {
     for (let i = 0; i < (list || []).length && opCount < 470; i++) {
       const dEntry = list[i];
+      if (!dEntry || typeof dEntry !== 'object') continue;
       const id = makeSafeDocId(`due_seed_${i}`);
       batch.set(doc(db, 'fleets', FLEET_ID, 'dueEntries', id), {
         id,
@@ -574,6 +599,7 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
       const data = snap.data();
       callbacks.onConfig({
         target: typeof data.target === 'number' ? data.target : 30000,
+        targetHistory: sanitizeTargetHistory(data.targetHistory),
         veh: Array.isArray(data.veh) ? (data.veh as Vehicle[]) : [],
         drList: Array.isArray(data.drList) ? (data.drList as string[]) : ['SONJOY', 'ARUN'],
         qf:
@@ -689,6 +715,7 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
           rcStatus: typeof d.rcStatus === 'string' ? d.rcStatus : undefined,
           vehicleClass: typeof d.vehicleClass === 'string' ? d.vehicleClass : undefined,
           fuelType: typeof d.fuelType === 'string' ? d.fuelType : undefined,
+          vehicleAge: typeof d.vehicleAge === 'string' ? d.vehicleAge : undefined,
           registrationDate: typeof d.registrationDate === 'string' ? d.registrationDate : undefined,
           updatedAt: String(d.updatedDate || ''),
           screenshot: typeof d.screenshot === 'string' ? d.screenshot : undefined,
@@ -790,6 +817,7 @@ export async function saveDayIncomeEntriesCloud(
     });
 
     if (!existingSnap.exists()) {
+      if (Object.keys(entries).length === 0) return;
       await setDoc(docRef, {
         fleetId: FLEET_ID,
         ym,
@@ -957,6 +985,7 @@ export async function deleteVehicleDocCloud(plateKeyRaw: string): Promise<void> 
 
 export async function updateFleetConfigCloud(partial: {
   target?: number;
+  targetHistory?: Record<string, number>;
   veh?: Vehicle[];
   drList?: string[];
   qf?: QuickEntryConfig;
@@ -969,6 +998,9 @@ export async function updateFleetConfigCloud(partial: {
   };
   if (partial.target !== undefined) {
     updatePayload.target = Math.max(0, Math.min(100000000, Number(partial.target) || 0));
+  }
+  if (partial.targetHistory !== undefined) {
+    updatePayload.targetHistory = sanitizeTargetHistory(partial.targetHistory);
   }
   if (partial.veh !== undefined) {
     updatePayload.veh = sanitizeVehicles(partial.veh);
@@ -996,6 +1028,7 @@ export async function importBackupToCloud(nextState: AppState): Promise<void> {
   try {
     await updateFleetConfigCloud({
       target: nextState.target,
+      ...(nextState.targetHistory ? { targetHistory: nextState.targetHistory } : {}),
       veh: nextState.veh,
       drList: sanitizeDrivers(nextState.dr),
       qf: nextState.qf,

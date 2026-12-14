@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { TrendingUp, TrendingDown } from 'lucide-react';
 import type { AppState } from '../types/fleet';
-import { MONTHS, formatCurrency } from '../data/seed';
+import { MONTHS, formatCurrency, getTargetForMonth } from '../data/seed';
 import { DonutChart } from './Charts';
 
 interface RevenueViewProps {
@@ -40,17 +40,23 @@ export function RevenueView({
     return Object.values(data).reduce((sum, x) => sum + (+x || 0), 0);
   });
 
+  const monthlyTargets = Array.from({ length: 12 }, (_, idx) => {
+    const key = `${year}-${String(idx + 1).padStart(2, '0')}`;
+    return getTargetForMonth(key, state.target, state.targetHistory);
+  });
+
   const yearTotal = monthlyTotals.reduce((sum, x) => sum + x, 0);
-  const target = state.target;
-  const maxVal = Math.max(target, ...monthlyTotals, 1);
-  const targetLineBottomPct = Math.min(100, Math.max(0, (target / maxVal) * 100));
   const latestPopulatedIdx = monthlyTotals.reduce((acc, v, i) => (v > 0 ? i : acc), -1);
   const inspectedMonthIdx = selectedMonthIdx !== null ? selectedMonthIdx : latestPopulatedIdx;
   const inspectedAmount = inspectedMonthIdx >= 0 ? monthlyTotals[inspectedMonthIdx] : 0;
+  const inspectedTarget =
+    inspectedMonthIdx >= 0 ? monthlyTargets[inspectedMonthIdx] : monthlyTargets[11];
   const inspectedPct =
-    target > 0 && inspectedMonthIdx >= 0
-      ? ((inspectedAmount / target) * 100).toFixed(1)
+    inspectedTarget > 0 && inspectedMonthIdx >= 0
+      ? ((inspectedAmount / inspectedTarget) * 100).toFixed(1)
       : '0.0';
+  const maxVal = Math.max(...monthlyTargets, ...monthlyTotals, 1);
+  const targetLineBottomPct = Math.min(100, Math.max(0, (inspectedTarget / maxVal) * 100));
 
   const vehicleYearStats = (() => {
     const totals: Record<string, number> = {};
@@ -127,10 +133,10 @@ export function RevenueView({
           </div>
           <div className="border-l border-slate-200 dark:border-slate-800 pl-8">
             <span className="block text-xs text-slate-500 dark:text-slate-400">
-              Monthly Target
+              {inspectedMonthIdx >= 0 ? `Target (${MONTHS[inspectedMonthIdx].slice(0, 3)})` : 'Monthly Target'}
             </span>
             <span className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              Rs {formatCurrency(target)}
+              Rs {formatCurrency(inspectedTarget)}
             </span>
           </div>
         </div>
@@ -153,7 +159,8 @@ export function RevenueView({
                 {monthlyTotals.map((amt, idx) => {
                   const prev = idx > 0 ? monthlyTotals[idx - 1] : 0;
                   const growth = idx > 0 && prev > 0 ? ((amt - prev) / prev) * 100 : null;
-                  const targetPct = target > 0 ? ((amt / target) * 100).toFixed(1) : '0.0';
+                  const rowTarget = monthlyTargets[idx];
+                  const targetPct = rowTarget > 0 ? ((amt / rowTarget) * 100).toFixed(1) : '0.0';
                   const ymKey = `${year}-${String(idx + 1).padStart(2, '0')}`;
 
                   return (
@@ -206,7 +213,7 @@ export function RevenueView({
                 Monthly Graph
               </h3>
               <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                Target: Rs {formatCurrency(target)}
+                Target: Rs {formatCurrency(inspectedTarget)}
               </span>
             </div>
 
@@ -226,7 +233,7 @@ export function RevenueView({
             )}
 
             <div className="relative h-44 pt-2 pb-6">
-              {target > 0 && (
+              {inspectedTarget > 0 && (
                 <div
                   className="pointer-events-none absolute left-0 right-0 border-t border-dashed border-slate-400/70 dark:border-slate-500/70"
                   style={{ bottom: `calc(1.5rem + ${targetLineBottomPct}% * 0.82)` }}
@@ -235,7 +242,8 @@ export function RevenueView({
               <div className="relative z-10 grid grid-cols-12 items-end gap-1.5 h-full">
                 {monthlyTotals.map((val, idx) => {
                   const heightPct = val > 0 ? Math.max(4, (val / maxVal) * 100) : 0;
-                  const metTarget = target > 0 && val >= target;
+                  const barTarget = monthlyTargets[idx];
+                  const metTarget = barTarget > 0 && val >= barTarget;
                   const isSelected = inspectedMonthIdx === idx;
                   return (
                     <button

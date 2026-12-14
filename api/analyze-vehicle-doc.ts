@@ -2,6 +2,7 @@ import type { IncomingMessage, ServerResponse } from 'node:http';
 import {
   AnalyzeDocError,
   analyzeVehicleDocImage,
+  verifyFirebaseBearerToken,
 } from '../lib/analyzeVehicleDoc.js';
 
 interface VercelLikeRequest extends IncomingMessage {
@@ -13,6 +14,8 @@ interface VercelLikeResponse extends ServerResponse {
   status?: (code: number) => VercelLikeResponse;
   json?: (data: unknown) => void;
 }
+
+const MAX_BODY_BYTES = 12 * 1024 * 1024;
 
 function sendJson(res: VercelLikeResponse, statusCode: number, data: unknown) {
   if (typeof res.status === 'function') {
@@ -27,19 +30,41 @@ function sendJson(res: VercelLikeResponse, statusCode: number, data: unknown) {
   res.end(JSON.stringify(data));
 }
 
+function parseJsonBody(raw: string): Record<string, unknown> {
+  try {
+    const parsed = raw ? (JSON.parse(raw) as unknown) : {};
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      throw new AnalyzeDocError(400, 'Invalid request payload.');
+    }
+    return parsed as Record<string, unknown>;
+  } catch (err) {
+    if (err instanceof AnalyzeDocError) throw err;
+    throw new AnalyzeDocError(400, 'Invalid JSON request payload.');
+  }
+}
+
 async function readBody(req: VercelLikeRequest): Promise<Record<string, unknown>> {
-  if (req.body && typeof req.body === 'object') {
+  if (req.body && typeof req.body === 'object' && !Array.isArray(req.body)) {
     return req.body as Record<string, unknown>;
   }
   if (typeof req.body === 'string') {
-    return JSON.parse(req.body) as Record<string, unknown>;
+    if (Buffer.byteLength(req.body, 'utf8') > MAX_BODY_BYTES) {
+      throw new AnalyzeDocError(413, 'Image payload is too large.');
+    }
+    return parseJsonBody(req.body.trim());
   }
   const chunks: Buffer[] = [];
+  let totalBytes = 0;
   for await (const chunk of req) {
-    chunks.push(Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk));
+    const buf = Buffer.isBuffer(chunk) ? chunk : Buffer.from(chunk);
+    totalBytes += buf.length;
+    if (totalBytes > MAX_BODY_BYTES) {
+      throw new AnalyzeDocError(413, 'Image payload is too large.');
+    }
+    chunks.push(buf);
   }
   const raw = Buffer.concat(chunks).toString('utf8').trim();
-  return raw ? (JSON.parse(raw) as Record<string, unknown>) : {};
+  return parseJsonBody(raw);
 }
 
 export default async function handler(
@@ -52,6 +77,7 @@ export default async function handler(
   }
 
   try {
+    await verifyFirebaseBearerToken(req.headers.authorization);
     const body = await readBody(req);
     const result = await analyzeVehicleDocImage({
       imageBase64: body.imageBase64,
@@ -63,11 +89,7 @@ export default async function handler(
       sendJson(res, err.status, { error: err.message });
       return;
     }
-    const message =
-      err instanceof Error
-        ? err.message
-        : 'Failed to analyze vehicle document screenshot.';
     console.error('[vercel analyze-vehicle-doc]', err);
-    sendJson(res, 500, { error: message });
+    sendJson(res, 500, { error: 'Failed to analyze vehicle document screenshot.' });
   }
 }

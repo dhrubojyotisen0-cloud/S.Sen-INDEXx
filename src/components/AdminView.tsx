@@ -20,6 +20,7 @@ import {
   applyHistoricalImports,
   formatCurrency,
   formatDateDisplay,
+  getTargetForMonth,
   ikey,
 } from '../data/seed';
 import { Modal } from './Modal';
@@ -37,7 +38,8 @@ export interface OnboardVehicleInput {
 
 interface AdminViewProps {
   state: AppState;
-  onUpdateTarget: (target: number) => void;
+  onUpdateTarget: (target: number, effectiveYm: string) => void;
+  onDeleteTargetMilestone?: (ymKey: string) => void;
   onOnboardVehicle: (input: OnboardVehicleInput) => void;
   onExchangeVehicle: (oldName: string, newName: string, newDailyAmount: number) => void;
   onToggleVehicleActive: (index: number) => void;
@@ -66,6 +68,7 @@ type DataManagerTab = 'inc' | 'mt' | 'due';
 export function AdminView({
   state,
   onUpdateTarget,
+  onDeleteTargetMilestone,
   onOnboardVehicle,
   onExchangeVehicle,
   onToggleVehicleActive,
@@ -91,10 +94,15 @@ export function AdminView({
   const todayStr = new Date().toISOString().slice(0, 10);
   const currentYmDefault = todayStr.slice(0, 7);
 
-  const [targetInput, setTargetInput] = useState(String(state.target));
+  const [targetEffectiveYm, setTargetEffectiveYm] = useState(currentYmDefault);
+  const [targetInput, setTargetInput] = useState(() =>
+    String(getTargetForMonth(currentYmDefault, state.target, state.targetHistory))
+  );
   useEffect(() => {
-    setTargetInput(String(state.target));
-  }, [state.target]);
+    setTargetInput(
+      String(getTargetForMonth(targetEffectiveYm, state.target, state.targetHistory))
+    );
+  }, [targetEffectiveYm, state.target, state.targetHistory]);
 
   // New Vehicle Onboarding Modal
   const [newVehOpen, setNewVehOpen] = useState(false);
@@ -237,8 +245,15 @@ export function AdminView({
       onNotice('Enter a valid monthly target.');
       return;
     }
-    onUpdateTarget(val);
-    onNotice('Monthly target saved.');
+    const cleanYm = /^\d{4}-\d{2}$/.test(targetEffectiveYm)
+      ? targetEffectiveYm
+      : currentYmDefault;
+    onUpdateTarget(val, cleanYm);
+    const [yr, mo] = cleanYm.split('-').map(Number);
+    const monthLabel = `${MONTHS[(mo || 1) - 1]} ${yr}`;
+    onNotice(
+      `Monthly target Rs ${formatCurrency(val)} saved from ${monthLabel} onward. Earlier months remain unchanged.`
+    );
   };
 
   const handleAddVehicle = (e: React.FormEvent) => {
@@ -471,13 +486,43 @@ export function AdminView({
     reader.onload = () => {
       try {
         const parsed = JSON.parse(String(reader.result)) as AppState;
-        if (!parsed || typeof parsed !== 'object' || !Array.isArray(parsed.veh) || !parsed.inc) {
+        if (
+          !parsed ||
+          typeof parsed !== 'object' ||
+          Array.isArray(parsed) ||
+          !Array.isArray(parsed.veh) ||
+          !parsed.inc ||
+          typeof parsed.inc !== 'object' ||
+          Array.isArray(parsed.inc)
+        ) {
           onNotice('Invalid backup file format.');
           return;
         }
-        applyHistoricalImports(parsed);
-        onImportState(parsed);
-        setTargetInput(String(parsed.target || 30000));
+        const validVehicles = parsed.veh.filter(
+          (v) => v && typeof v === 'object' && typeof v.n === 'string' && v.n.trim() && v.n !== 'Other'
+        );
+        if (validVehicles.length === 0) {
+          onNotice('Backup file must include at least one valid vehicle.');
+          return;
+        }
+        const cleanBackup: AppState = {
+          ...parsed,
+          target:
+            Number.isFinite(Number(parsed.target)) && Number(parsed.target) >= 0
+              ? Math.round(Number(parsed.target))
+              : 30000,
+          veh: validVehicles,
+          mt: Array.isArray(parsed.mt)
+            ? parsed.mt.filter((row) => row && typeof row === 'object')
+            : [],
+          dr:
+            parsed.dr && typeof parsed.dr === 'object' && !Array.isArray(parsed.dr)
+              ? parsed.dr
+              : {},
+        };
+        applyHistoricalImports(cleanBackup);
+        onImportState(cleanBackup);
+        setTargetInput(String(cleanBackup.target));
         onNotice('Backup restored successfully.');
       } catch {
         onNotice('Could not read backup file.');
@@ -498,12 +543,17 @@ export function AdminView({
   return (
     <div className="space-y-6 max-w-5xl">
       {/* Monthly Target */}
-      <section className="glass-panel rounded-2xl p-5">
-        <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-3">
-          Monthly Target
-        </h2>
+      <section className="glass-panel rounded-2xl p-5 space-y-4">
+        <div>
+          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+            Monthly Target
+          </h2>
+          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+            Changes only apply from the chosen effective month onward — all past 2025–2026 records keep their original target.
+          </p>
+        </div>
         <form onSubmit={handleSaveTarget} className="flex flex-wrap items-end gap-3">
-          <div className="flex-1 min-w-[200px] max-w-xs">
+          <div className="flex-1 min-w-[160px] max-w-xs">
             <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
               Target Amount (Rs)
             </label>
@@ -514,6 +564,19 @@ export function AdminView({
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
             />
           </div>
+          <div className="min-w-[170px]">
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+              Effective From Month
+            </label>
+            <input
+              type="month"
+              value={targetEffectiveYm}
+              onChange={(e) =>
+                setTargetEffectiveYm(e.target.value || currentYmDefault)
+              }
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+            />
+          </div>
           <button
             type="submit"
             className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] whitespace-nowrap shrink-0"
@@ -521,6 +584,51 @@ export function AdminView({
             Save Target
           </button>
         </form>
+
+        {state.targetHistory && Object.keys(state.targetHistory).length > 0 && (
+          <div className="border-t border-slate-200/80 dark:border-slate-800 pt-3">
+            <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+              Target History Milestones
+            </span>
+            <div className="flex flex-wrap gap-2">
+              {Object.entries(state.targetHistory)
+                .sort(([a], [b]) => a.localeCompare(b))
+                .map(([ymKey, amt], idx, arr) => {
+                  const [yr, mo] = ymKey.split('-').map(Number);
+                  const label =
+                    ymKey <= '2000-01'
+                      ? 'Previous Baseline'
+                      : `From ${MONTHS[(mo || 1) - 1]?.slice(0, 3)} ${yr}`;
+                  return (
+                    <div
+                      key={ymKey}
+                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-950/60 px-3 py-1.5 text-xs"
+                    >
+                      <span className="text-slate-500 dark:text-slate-400">{label}:</span>
+                      <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                        Rs {formatCurrency(amt)}
+                      </span>
+                      {onDeleteTargetMilestone && arr.length > 1 && ymKey > '2000-01' && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onConfirm(
+                              `Remove target milestone (${label}: Rs ${formatCurrency(amt)})?`,
+                              () => onDeleteTargetMilestone(ymKey)
+                            )
+                          }
+                          title="Remove milestone"
+                          className="ml-0.5 text-slate-400 hover:text-red-500 transition-colors"
+                        >
+                          ×
+                        </button>
+                      )}
+                    </div>
+                  );
+                })}
+            </div>
+          </div>
+        )}
       </section>
 
       {/* Vehicles Management */}

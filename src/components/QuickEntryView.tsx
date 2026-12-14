@@ -98,9 +98,6 @@ export function QuickEntryView({
         <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
           Quick Entry
         </h2>
-        <p className="mt-1 text-xs text-slate-500 dark:text-slate-400">
-          Submit entries serially on this page. After submitting, only an Owner can edit or overwrite an existing cell.
-        </p>
       </div>
 
       {!canQuickEntry && (

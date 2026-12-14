@@ -2,6 +2,7 @@ import React, { useMemo, useRef, useState } from 'react';
 import { Plus, Eye, AlertTriangle, CheckCircle2, ImagePlus, Trash2, RefreshCw } from 'lucide-react';
 import type { AppState, MaintenanceEntry } from '../types/fleet';
 import { formatCurrency, formatDateDisplay } from '../data/seed';
+import { isSafeImageDataUrl } from '../utils/docStatus';
 import { Modal } from './Modal';
 
 interface MaintenanceViewProps {
@@ -147,16 +148,21 @@ export function MaintenanceView({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!formState.d || !formState.c) {
-      onNotice('Enter the date and Current KM.');
+    if (!formState.v) {
+      onNotice('Select a vehicle first.');
+      return;
+    }
+    if (!formState.d || Number(formState.c) <= 0) {
+      onNotice('Enter a valid date and Current KM.');
       return;
     }
     const cleanEntry: MaintenanceEntry = {
       ...formState,
-      p: Number(formState.p) || 0,
-      c: Number(formState.c) || 0,
-      l: Number(formState.l) || 5000,
-      k: Number(formState.k) || 0,
+      p: Math.max(0, Number(formState.p) || 0),
+      c: Math.max(0, Number(formState.c) || 0),
+      l: Math.max(100, Number(formState.l) || 5000),
+      k: Math.max(0, Number(formState.k) || 0),
+      ph: isSafeImageDataUrl(formState.ph) ? formState.ph : '',
     };
     if (editIndex !== null) {
       onUpdateEntry(editIndex, cleanEntry);
@@ -341,10 +347,10 @@ export function MaintenanceView({
                         {row.y}
                       </td>
                       <td className="py-2.5 px-3 text-center whitespace-nowrap">
-                        {row.ph ? (
+                        {isSafeImageDataUrl(row.ph) ? (
                           <button
                             type="button"
-                            onClick={() => setPhotoPreview(row.ph)}
+                            onClick={() => setPhotoPreview(row.ph!)}
                             className="inline-flex items-center gap-1 text-lime-700 dark:text-lime-300 hover:underline font-medium"
                           >
                             <Eye className="h-3.5 w-3.5" />
@@ -539,7 +545,7 @@ export function MaintenanceView({
               onChange={handlePhotoUpload}
               className="sr-only"
             />
-            {formState.ph ? (
+            {isSafeImageDataUrl(formState.ph) ? (
               <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2.5 space-y-2.5">
                 <img
                   src={formState.ph}
@@ -602,7 +608,7 @@ export function MaintenanceView({
         title="Odometer Photo"
         maxWidthClass="max-w-lg"
       >
-        {photoPreview && (
+        {photoPreview && isSafeImageDataUrl(photoPreview) && (
           <img
             src={photoPreview}
             alt="Vehicle odometer"

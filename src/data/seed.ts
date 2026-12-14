@@ -197,3 +197,28 @@ export const getLatestPopulatedMonth = (inc: Record<string, Record<string, numbe
     .sort();
   return keys.length > 0 ? keys[keys.length - 1] : new Date().toISOString().slice(0, 7);
 };
+
+export function getTargetForMonth(
+  ym: string,
+  fallbackTarget: number,
+  targetHistory?: Record<string, number>
+): number {
+  if (!targetHistory || typeof targetHistory !== 'object') {
+    return fallbackTarget;
+  }
+  const validKeys = Object.keys(targetHistory)
+    .filter((k) => /^\d{4}-\d{2}$/.test(k) && typeof targetHistory[k] === 'number' && targetHistory[k] >= 0)
+    .sort((a, b) => a.localeCompare(b));
+  if (validKeys.length === 0) {
+    return fallbackTarget;
+  }
+  let matchedKey = validKeys[0];
+  for (const key of validKeys) {
+    if (key <= ym) {
+      matchedKey = key;
+    } else {
+      break;
+    }
+  }
+  return targetHistory[matchedKey];
+}

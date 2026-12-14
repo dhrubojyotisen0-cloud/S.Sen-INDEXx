@@ -6,6 +6,7 @@ import {
   MONTHS,
   formatCurrency,
   getLatestPopulatedMonth,
+  getTargetForMonth,
   ikey,
 } from '../data/seed';
 import { DonutChart, HorizontalBarChart } from './Charts';
@@ -96,7 +97,7 @@ export function IncomeView({
       total += vehTotals[v.n];
     });
 
-    const target = state.target;
+    const target = getTargetForMonth(ym, state.target, state.targetHistory);
     const pct = target > 0 ? ((total / target) * 100).toFixed(1) : '0.0';
     const pending = Math.max(0, target - total);
     const avgActive = activeDaysSet.size > 0 ? Math.round(total / activeDaysSet.size) : 0;
@@ -118,6 +119,7 @@ export function IncomeView({
 
     return {
       total,
+      target,
       pct,
       pending,
       activeDays: activeDaysSet.size,
@@ -128,30 +130,36 @@ export function IncomeView({
       avgChangePct,
       cut,
     };
-  }, [vehicles, daysInMonth, monthData, state.target, state.inc, ym, y, m]);
+  }, [vehicles, daysInMonth, monthData, state.target, state.targetHistory, state.inc, ym, y, m]);
 
   const latestPopulated = getLatestPopulatedMonth(state.inc);
   const isMonthEmpty = stats.total === 0;
 
   const handleCreateEntry = (e: React.FormEvent) => {
     e.preventDefault();
+    const resolvedVeh =
+      neVeh && neVeh !== 'Other' ? neVeh : activeVehicles[0]?.n || '';
+    if (!resolvedVeh) {
+      onNotice('No active vehicle available. Add a vehicle in Admin Panel first.');
+      return;
+    }
     const amount = Number(neAmt);
-    if (!amount || amount <= 0) {
-      onNotice('Enter a valid amount.');
+    if (!Number.isFinite(amount) || amount <= 0) {
+      onNotice('Enter a valid positive amount.');
       return;
     }
     const maxD = new Date(neYear, neMonth, 0).getDate();
-    if (neDay > maxD) {
+    if (neDay < 1 || neDay > maxD) {
       onNotice('Invalid date for the selected month.');
       return;
     }
     const targetYm = `${neYear}-${String(neMonth).padStart(2, '0')}`;
-    const existing = state.inc[targetYm]?.[ikey(neDay, neVeh)];
+    const existing = state.inc[targetYm]?.[ikey(neDay, resolvedVeh)];
     if (existing != null && !isAdmin) {
       onNotice('An entry already exists for this vehicle on this date. Only admin can change it.');
       return;
     }
-    onSetEntry(targetYm, neDay, neVeh, amount);
+    onSetEntry(targetYm, neDay, resolvedVeh, Math.round(amount));
     setNewEntryOpen(false);
     setNeAmt('');
     onChangeYm(targetYm);
@@ -165,9 +173,11 @@ export function IncomeView({
       onSetEntry(ym, editCell.day, editCell.vehicle, null);
     } else {
       const num = Number(trimmed);
-      if (!Number.isNaN(num)) {
-        onSetEntry(ym, editCell.day, editCell.vehicle, num);
+      if (!Number.isFinite(num) || num < 0) {
+        onNotice('Enter a valid non-negative amount.');
+        return;
       }
+      onSetEntry(ym, editCell.day, editCell.vehicle, num === 0 ? null : Math.round(num));
     }
     setEditCell(null);
   };
@@ -176,15 +186,19 @@ export function IncomeView({
     e.preventDefault();
     if (!editDay) return;
     const updates: Record<string, number | null> = {};
-    vehicles.forEach((v) => {
+    for (const v of vehicles) {
       const raw = (editDay.values[v.n] ?? '').trim();
       if (raw === '') {
         updates[v.n] = null;
       } else {
         const num = Number(raw);
-        if (!Number.isNaN(num)) updates[v.n] = num;
+        if (!Number.isFinite(num) || num < 0) {
+          onNotice(`Enter a valid non-negative amount for vehicle ${v.n}.`);
+          return;
+        }
+        updates[v.n] = num === 0 ? null : Math.round(num);
       }
-    });
+    }
     onSetDayEntries(ym, editDay.day, updates);
     setEditDay(null);
   };
@@ -287,7 +301,7 @@ export function IncomeView({
           <div className="border-b sm:border-b-0 sm:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
             <span className="block text-xs text-slate-500 dark:text-slate-400">Target</span>
             <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              Rs {formatCurrency(state.target)}
+              Rs {formatCurrency(stats.target)}
             </span>
           </div>
           <div className="border-b sm:border-b-0 lg:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">

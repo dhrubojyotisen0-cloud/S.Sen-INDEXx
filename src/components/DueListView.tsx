@@ -7,6 +7,7 @@ import {
   Trash2,
   UserPlus,
   Bell,
+  Download,
 } from 'lucide-react';
 import type { AppState, DueEntry } from '../types/fleet';
 import { formatCurrency, formatDateDisplay } from '../data/seed';
@@ -35,6 +36,24 @@ interface DueListViewProps {
   onDeletePerson: (name: string) => void;
   onConfirm: (msg: string, action: () => void) => void;
   onNotice: (msg: string) => void;
+}
+
+function escapeCsvText(raw: string): string {
+  let str = String(raw ?? '');
+  if (/^[=+\-@\t\r]/.test(str)) {
+    str = `'${str}`;
+  }
+  if (/[",\r\n]/.test(str)) {
+    return `"${str.replace(/"/g, '""')}"`;
+  }
+  return str;
+}
+
+function formatMonthLabel(ym: string): string {
+  const m = ym.match(/^(\d{4})-(\d{2})$/);
+  if (!m) return ym;
+  const date = new Date(Number(m[1]), Number(m[2]) - 1, 1);
+  return date.toLocaleDateString('en-IN', { month: 'long', year: 'numeric' });
 }
 
 export function DueListView({
@@ -90,6 +109,25 @@ export function DueListView({
     oldName: string;
     newName: string;
   } | null>(null);
+
+  // CSV Export Modal state (Owner/Admin)
+  const currentYmDefault = todayStr.slice(0, 7);
+  const [exportOpen, setExportOpen] = useState(false);
+  const [exportMonth, setExportMonth] = useState<string>(currentYmDefault);
+  const [exportScope, setExportScope] = useState<'current' | 'all'>('current');
+  const [exportIncludePending, setExportIncludePending] = useState(true);
+
+  const availableMonths = useMemo(() => {
+    const monthSet = new Set<string>([currentYmDefault]);
+    drivers.forEach((d) => {
+      (state.dr[d] || []).forEach((entry) => {
+        if (entry.d && /^\d{4}-\d{2}/.test(entry.d)) {
+          monthSet.add(entry.d.slice(0, 7));
+        }
+      });
+    });
+    return Array.from(monthSet).sort((a, b) => b.localeCompare(a));
+  }, [drivers, state.dr, currentYmDefault]);
 
   const pendingByDriver = useMemo(() => {
     const map: Record<string, number> = {};
@@ -244,6 +282,129 @@ export function DueListView({
     onNotice(`Renamed "${renameModal.oldName}" to "${clean}" across all due & recovery records.`);
   };
 
+  const handleDownloadCsv = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!isAdmin) return;
+
+    const targetDrivers =
+      exportScope === 'all' ? drivers : currentDriver ? [currentDriver] : [];
+    if (targetDrivers.length === 0) {
+      onNotice('No driver ledger available to export.');
+      return;
+    }
+
+    const csvRows: string[][] = [
+      [
+        'Driver',
+        'Date',
+        'Due (Rs)',
+        'Recovery (Rs)',
+        'Remarks',
+        'Status',
+        'Running Approved Balance (Rs)',
+      ],
+    ];
+
+    let exportedCount = 0;
+    let grandApprovedDue = 0;
+    let grandApprovedRecovery = 0;
+    let grandPendingDue = 0;
+    let grandPendingRecovery = 0;
+
+    targetDrivers.forEach((driverName) => {
+      const driverEntries = [...(state.dr[driverName] || [])].sort((a, b) =>
+        (a.d || '').localeCompare(b.d || '')
+      );
+
+      let runningApprovedBalance = 0;
+      driverEntries.forEach((row) => {
+        const entryYm = (row.d || '').slice(0, 7);
+        const matchesMonth = exportMonth === 'ALL' || entryYm === exportMonth;
+        if (!matchesMonth) return;
+        if (!exportIncludePending && !row.ok) return;
+
+        const dueAmt = Number(row.du) || 0;
+        const recAmt = Number(row.re) || 0;
+
+        if (row.ok) {
+          runningApprovedBalance += dueAmt - recAmt;
+          grandApprovedDue += dueAmt;
+          grandApprovedRecovery += recAmt;
+        } else {
+          grandPendingDue += dueAmt;
+          grandPendingRecovery += recAmt;
+        }
+
+        csvRows.push([
+          escapeCsvText(driverName),
+          escapeCsvText(row.d || ''),
+          String(dueAmt),
+          String(recAmt),
+          escapeCsvText(row.r || ''),
+          escapeCsvText(row.ok ? 'Approved' : 'Pending'),
+          String(runningApprovedBalance),
+        ]);
+        exportedCount++;
+      });
+    });
+
+    if (exportedCount === 0) {
+      onNotice(
+        exportMonth === 'ALL'
+          ? 'No matching due or recovery entries found to export.'
+          : `No entries found for ${formatMonthLabel(exportMonth)}.`
+      );
+      return;
+    }
+
+    csvRows.push([]);
+    csvRows.push([
+      escapeCsvText('TOTAL (APPROVED)'),
+      '',
+      String(grandApprovedDue),
+      String(grandApprovedRecovery),
+      escapeCsvText('Net Balance (Due - Recovery)'),
+      escapeCsvText('Approved'),
+      String(grandApprovedDue - grandApprovedRecovery),
+    ]);
+
+    if (exportIncludePending && (grandPendingDue > 0 || grandPendingRecovery > 0)) {
+      csvRows.push([
+        escapeCsvText('TOTAL (PENDING)'),
+        '',
+        String(grandPendingDue),
+        String(grandPendingRecovery),
+        escapeCsvText('Awaiting Admin Approval'),
+        escapeCsvText('Pending'),
+        String(grandPendingDue - grandPendingRecovery),
+      ]);
+    }
+
+    const csvContent = '\uFEFF' + csvRows.map((cols) => cols.join(',')).join('\r\n');
+    const blob = new Blob([csvContent], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+
+    const safeDriverSlug =
+      exportScope === 'all'
+        ? 'all-drivers'
+        : (currentDriver || 'driver').replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
+    const periodSlug = exportMonth === 'ALL' ? 'all-months' : exportMonth;
+    const filename = `aupna-auto-due-ledger-${safeDriverSlug}-${periodSlug}.csv`;
+
+    const link = document.createElement('a');
+    link.href = url;
+    link.setAttribute('download', filename);
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
+
+    setExportOpen(false);
+    onNotice(
+      `Downloaded ${exportedCount} ledger ${exportedCount === 1 ? 'entry' : 'entries'} (${periodSlug}).`
+    );
+  };
+
   return (
     <div className="space-y-5">
       {/* Pending Approval Notification Banner */}
@@ -362,14 +523,29 @@ export function DueListView({
             </>
           )}
           {isAdmin && (
-            <button
-              type="button"
-              onClick={openNewEntryModal}
-              className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
-            >
-              <Plus className="h-4 w-4" />
-              <span>New Entry</span>
-            </button>
+            <>
+              <button
+                type="button"
+                onClick={() => {
+                  setExportMonth(availableMonths[0] || currentYmDefault);
+                  setExportScope(currentDriver ? 'current' : 'all');
+                  setExportIncludePending(true);
+                  setExportOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Download className="h-3.5 w-3.5" />
+                <span>Export CSV</span>
+              </button>
+              <button
+                type="button"
+                onClick={openNewEntryModal}
+                className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
+              >
+                <Plus className="h-4 w-4" />
+                <span>New Entry</span>
+              </button>
+            </>
           )}
         </div>
       </div>
@@ -904,6 +1080,77 @@ export function DueListView({
             </div>
           </form>
         )}
+      </Modal>
+
+      {/* Owner: Export Monthly Due & Recovery Statement (CSV) */}
+      <Modal
+        open={exportOpen}
+        onClose={() => setExportOpen(false)}
+        title="Export Due Ledger (CSV)"
+        maxWidthClass="max-w-sm"
+      >
+        <form onSubmit={handleDownloadCsv} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+              Statement Month
+            </label>
+            <select
+              value={exportMonth}
+              onChange={(e) => setExportMonth(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+            >
+              {availableMonths.map((ym) => (
+                <option key={ym} value={ym}>
+                  {formatMonthLabel(ym)} ({ym})
+                </option>
+              ))}
+              <option value="ALL">All Months (Full Ledger)</option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+              Driver Scope
+            </label>
+            <select
+              value={exportScope}
+              onChange={(e) => setExportScope(e.target.value as 'current' | 'all')}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+            >
+              {currentDriver && (
+                <option value="current">Selected Driver ({currentDriver})</option>
+              )}
+              <option value="all">All Drivers ({drivers.length})</option>
+            </select>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={exportIncludePending}
+              onChange={(e) => setExportIncludePending(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 accent-lime-500 text-lime-600"
+            />
+            <span>Include pending entries awaiting approval</span>
+          </label>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setExportOpen(false)}
+              className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
+            >
+              <Download className="h-4 w-4" />
+              <span>Download CSV</span>
+            </button>
+          </div>
+        </form>
       </Modal>
     </div>
   );

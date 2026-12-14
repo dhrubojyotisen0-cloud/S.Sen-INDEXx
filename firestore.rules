@@ -71,11 +71,12 @@ service cloud.firestore {
           'fleetId', 'ownerUid', 'target', 'veh', 'drList', 'qf', 'seeded', 'createdAt', 'updatedAt', 'updatedBy'
         ]) &&
         data.keys().hasOnly([
-          'fleetId', 'ownerUid', 'target', 'veh', 'drList', 'qf', 'seeded', 'createdAt', 'updatedAt', 'updatedBy'
+          'fleetId', 'ownerUid', 'target', 'targetHistory', 'veh', 'drList', 'qf', 'seeded', 'createdAt', 'updatedAt', 'updatedBy'
         ]) &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
         data.target is number && data.target >= 0 && data.target <= 100000000 &&
+        (!('targetHistory' in data) || (data.targetHistory is map && data.targetHistory.size() <= 120)) &&
         data.veh is list && data.veh.size() <= 50 &&
         (data.veh.size() == 0 || (
           data.veh[0] is map &&
@@ -182,7 +183,7 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'plateKey', 'fleetId', 'vehicle', 'detectedNumber', 'rcStatus', 'vehicleClass',
-          'fuelType', 'registrationDate', 'updatedDate', 'screenshot', 'items', 'updatedBy', 'createdAt', 'updatedAt'
+          'fuelType', 'vehicleAge', 'registrationDate', 'updatedDate', 'screenshot', 'items', 'updatedBy', 'createdAt', 'updatedAt'
         ]) &&
         data.plateKey is string && data.plateKey == plateKey && data.plateKey.size() <= 40 &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
@@ -191,6 +192,7 @@ service cloud.firestore {
         (!('rcStatus' in data) || (data.rcStatus is string && data.rcStatus.size() <= 32)) &&
         (!('vehicleClass' in data) || (data.vehicleClass is string && data.vehicleClass.size() <= 80)) &&
         (!('fuelType' in data) || (data.fuelType is string && data.fuelType.size() <= 40)) &&
+        (!('vehicleAge' in data) || (data.vehicleAge is string && data.vehicleAge.size() <= 60)) &&
         (!('registrationDate' in data) || (data.registrationDate is string && data.registrationDate.size() <= 30)) &&
         data.updatedDate is string && data.updatedDate.size() <= 20 &&
         (!('screenshot' in data) || (data.screenshot is string && data.screenshot.size() <= 200000)) &&
@@ -229,7 +231,7 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'target', 'veh', 'drList', 'qf', 'seeded', 'updatedAt', 'updatedBy'
+          'target', 'targetHistory', 'veh', 'drList', 'qf', 'seeded', 'updatedAt', 'updatedBy'
         ]);
       allow delete: if false;
 
@@ -367,8 +369,8 @@ service cloud.firestore {
           incoming().updatedAt == request.time &&
           isManagerOrAdmin(fleetId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'vehicle', 'detectedNumber', 'rcStatus', 'vehicleClass', 'fuelType', 'registrationDate',
-            'updatedDate', 'screenshot', 'items', 'updatedBy', 'updatedAt'
+            'vehicle', 'detectedNumber', 'rcStatus', 'vehicleClass', 'fuelType', 'vehicleAge',
+            'registrationDate', 'updatedDate', 'screenshot', 'items', 'updatedBy', 'updatedAt'
           ]);
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isManagerOrAdmin(fleetId);
       }

@@ -24,6 +24,17 @@ export function normalizePlateKey(raw: string): string {
 }
 
 /**
+ * Returns true only for safe base64-encoded image data URLs.
+ */
+export function isSafeImageDataUrl(src: unknown): src is string {
+  if (typeof src !== 'string') return false;
+  const trimmed = src.trim();
+  return /^data:image\/(png|jpe?g|webp|gif|heic|heif);base64,[A-Za-z0-9+/=]+$/i.test(
+    trimmed
+  );
+}
+
+/**
  * Returns the exact vehicle registration number cleanly trimmed and uppercased.
  */
 export function formatVehiclePlate(raw: string): string {
@@ -79,7 +90,35 @@ export function formatDocDate(validUpto: string): string {
   if (!parsed) return clean;
   const dd = String(parsed.getDate()).padStart(2, '0');
   const mon = SHORT_MONTHS[parsed.getMonth()] || '';
-  return `${dd} ${mon} ${parsed.getFullYear()}`;
+  return `${dd}-${mon}-${parsed.getFullYear()}`;
+}
+
+export function computeVehicleAge(
+  registrationDate?: string,
+  referenceDate: Date = new Date()
+): string {
+  const clean = (registrationDate || '').trim();
+  if (!clean) return '';
+  const start = parseIsoDateLocal(clean);
+  if (!start) return '';
+  const end = new Date(
+    referenceDate.getFullYear(),
+    referenceDate.getMonth(),
+    referenceDate.getDate()
+  );
+  if (end < start) return '0 Years & 0 months';
+
+  let years = end.getFullYear() - start.getFullYear();
+  let months = end.getMonth() - start.getMonth();
+  if (end.getDate() < start.getDate()) {
+    months -= 1;
+  }
+  if (months < 0) {
+    years -= 1;
+    months += 12;
+  }
+  if (years < 0) return '0 Years & 0 months';
+  return `${years} Years & ${months} months`;
 }
 
 export function evaluateDocStatus(
@@ -102,9 +141,9 @@ export function evaluateDocStatus(
     return {
       kind: 'lifetime',
       daysDiff: 999999,
-      label: 'Active',
-      sublabel: 'LTT',
-      formattedDate: 'LTT',
+      label: 'Good Condition',
+      sublabel: 'Good Condition (LTT)',
+      formattedDate: 'LTT (Lifetime)',
       sortWeight: 3,
     };
   }
@@ -114,7 +153,7 @@ export function evaluateDocStatus(
     return {
       kind: 'unknown',
       daysDiff: 99999,
-      label: 'Please Check',
+      label: 'Check Date',
       sublabel: clean,
       formattedDate: clean,
       sortWeight: 4,
@@ -136,8 +175,8 @@ export function evaluateDocStatus(
     return {
       kind: 'expired',
       daysDiff,
-      label: 'Date Expired',
-      sublabel: `${overdue} day${overdue === 1 ? '' : 's'} ago`,
+      label: 'Due · Expired',
+      sublabel: `Expired ${overdue} day${overdue === 1 ? '' : 's'} ago · Due`,
       formattedDate,
       sortWeight: 0,
     };
@@ -147,20 +186,20 @@ export function evaluateDocStatus(
     return {
       kind: 'expiring',
       daysDiff: 0,
-      label: 'Please Check',
-      sublabel: 'Expires today',
+      label: 'Expiring Today',
+      sublabel: 'Expires today · Due Soon',
       formattedDate,
       sortWeight: 1,
     };
   }
 
-  // Yellow warning when 1–2 weeks (up to 14 days) remaining
-  if (daysDiff <= 14) {
+  // Yellow warning when expiring within 10 days (7–10 day window)
+  if (daysDiff <= 10) {
     return {
       kind: 'expiring',
       daysDiff,
-      label: 'Please Check',
-      sublabel: `${daysDiff} day${daysDiff === 1 ? '' : 's'} left`,
+      label: 'Expiring Soon',
+      sublabel: `Expiring in ${daysDiff} day${daysDiff === 1 ? '' : 's'}`,
       formattedDate,
       sortWeight: 1,
     };
@@ -169,8 +208,8 @@ export function evaluateDocStatus(
   return {
     kind: 'valid',
     daysDiff,
-    label: 'Active',
-    sublabel: `${daysDiff} days left`,
+    label: 'Good Condition',
+    sublabel: `Good Condition · ${daysDiff} days left`,
     formattedDate,
     sortWeight: 2,
   };
