@@ -27,6 +27,7 @@ import {
 } from '../data/seed';
 import {
   buildFindHubAccountUrl,
+  classifyTrackingLinkKind,
   FIND_HUB_BASE_URL,
   isValidEmailHint,
   normalizeSafeTrackingUrl,
@@ -857,23 +858,23 @@ export function AdminView({
               Live Tracking &amp; JioTag Configuration
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-              Connect each vehicle&apos;s individual Gmail ID paired with its JioTag. Leaving the URL blank auto-links to Google Find Hub using that Gmail, or paste a shared Find Hub location link for direct tracking.
+              Google blocks other devices from viewing a private Find Hub account unless you paste a <strong>Share device</strong> / <strong>Share location</strong> link (or Google Maps live share link). Paste each vehicle&apos;s share link below so Managers and General users can view locations on their own phones without needing the owner&apos;s Gmail password.
             </p>
           </div>
         </div>
 
         <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2 border-y border-slate-200/80 dark:border-slate-800/80 py-3 text-xs text-slate-600 dark:text-slate-300">
           <li>
-            <span className="font-semibold text-slate-900 dark:text-slate-100">1. Enter Gmail:</span>{' '}
-            Add the vehicle&apos;s paired Google account.
+            <span className="font-semibold text-slate-900 dark:text-slate-100">1. Open Find Hub App:</span>{' '}
+            On the owner phone, open <strong>Google Find Hub</strong> → select the JioTag.
           </li>
           <li>
-            <span className="font-semibold text-slate-900 dark:text-slate-100">2. Connect Find Hub:</span>{' '}
-            Click <strong>Open Find Hub</strong> to sign in or copy a shared tracker link (optional).
+            <span className="font-semibold text-slate-900 dark:text-slate-100">2. Copy Share Link:</span>{' '}
+            Tap <strong>Share device</strong> (to let viewers accept with their own Gmail) or <strong>Share location</strong> and copy the link.
           </li>
           <li>
-            <span className="font-semibold text-slate-900 dark:text-slate-100">3. Save:</span>{' '}
-            Click <strong>Save Tracking Info</strong> to enable one-tap tracking.
+            <span className="font-semibold text-slate-900 dark:text-slate-100">3. Paste &amp; Save:</span>{' '}
+            Paste that Share Link in the URL box below and click <strong>Save Tracking Info</strong>.
           </li>
         </ol>
 
@@ -892,6 +893,10 @@ export function AdminView({
               const openFindHubUrl = isValidEmailHint(draft.linkedGmail)
                 ? buildFindHubAccountUrl(draft.linkedGmail)
                 : FIND_HUB_BASE_URL;
+              const shareKind = classifyTrackingLinkKind(
+                draft.trackingUrl,
+                draft.linkedGmail
+              );
 
               return (
                 <form
@@ -921,87 +926,105 @@ export function AdminView({
                         : `Cleared tracking info for ${v.n}.`
                     );
                   }}
-                  className="py-3.5 first:pt-1 last:pb-1 grid grid-cols-1 xl:grid-cols-[100px_minmax(0,1fr)_minmax(0,1.25fr)_auto] gap-3 items-end"
+                  className="py-3.5 first:pt-1 last:pb-1 space-y-2"
                 >
-                  <div className="pb-1">
-                    <span className="block font-mono text-sm font-bold text-slate-900 dark:text-slate-100">
-                      {v.n}
-                    </span>
-                    {v.active === false && (
-                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
-                        Inactive
+                  <div className="grid grid-cols-1 xl:grid-cols-[100px_minmax(0,1fr)_minmax(0,1.25fr)_auto] gap-3 items-end">
+                    <div className="pb-1">
+                      <span className="block font-mono text-sm font-bold text-slate-900 dark:text-slate-100">
+                        {v.n}
                       </span>
-                    )}
+                      {v.active === false && (
+                        <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                          Inactive
+                        </span>
+                      )}
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        Owner Gmail (Reference)
+                      </label>
+                      <input
+                        type="email"
+                        value={draft.linkedGmail}
+                        onChange={(e) =>
+                          setTrackingDrafts((prev) => ({
+                            ...prev,
+                            [v.n]: {
+                              linkedGmail: e.target.value,
+                              trackingUrl: (prev[v.n] || draft).trackingUrl,
+                            },
+                          }))
+                        }
+                        placeholder="vehicle.account@gmail.com"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs sm:text-sm font-mono text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+
+                    <div>
+                      <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                        Find Hub Share Link / Live Map URL (Recommended for All Users)
+                      </label>
+                      <input
+                        type="url"
+                        value={draft.trackingUrl}
+                        onChange={(e) =>
+                          setTrackingDrafts((prev) => ({
+                            ...prev,
+                            [v.n]: {
+                              linkedGmail: (prev[v.n] || draft).linkedGmail,
+                              trackingUrl: e.target.value,
+                            },
+                          }))
+                        }
+                        placeholder="Paste Find Hub Share Device / Share Location or Google Maps share link"
+                        className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                      />
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2 shrink-0">
+                      <a
+                        href={openFindHubUrl}
+                        target="_blank"
+                        rel="noopener noreferrer"
+                        title={
+                          isValidEmailHint(draft.linkedGmail)
+                            ? `Open Google Find Hub with ${draft.linkedGmail.trim()}`
+                            : 'Open Google Find Hub'
+                        }
+                        className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/12 px-3 py-2 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition-colors whitespace-nowrap shrink-0"
+                      >
+                        <span>Open Find Hub</span>
+                        <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                      </a>
+                      <button
+                        type="submit"
+                        className={`rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                          isDirty
+                            ? 'glass-btn-accent text-[#0c1206]'
+                            : 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                        }`}
+                      >
+                        Save Tracking Info
+                      </button>
+                    </div>
                   </div>
 
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                      Linked Gmail Account
-                    </label>
-                    <input
-                      type="email"
-                      value={draft.linkedGmail}
-                      onChange={(e) =>
-                        setTrackingDrafts((prev) => ({
-                          ...prev,
-                          [v.n]: {
-                            linkedGmail: e.target.value,
-                            trackingUrl: (prev[v.n] || draft).trackingUrl,
-                          },
-                        }))
-                      }
-                      placeholder="vehicle.account@gmail.com"
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs sm:text-sm font-mono text-slate-900 dark:text-slate-100"
-                    />
-                  </div>
-
-                  <div>
-                    <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                      Google Find Hub / Tracking URL (Optional if Gmail set)
-                    </label>
-                    <input
-                      type="url"
-                      value={draft.trackingUrl}
-                      onChange={(e) =>
-                        setTrackingDrafts((prev) => ({
-                          ...prev,
-                          [v.n]: {
-                            linkedGmail: (prev[v.n] || draft).linkedGmail,
-                            trackingUrl: e.target.value,
-                          },
-                        }))
-                      }
-                      placeholder="https://www.google.com/android/find/..."
-                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
-                    />
-                  </div>
-
-                  <div className="flex flex-wrap items-center gap-2 shrink-0">
-                    <a
-                      href={openFindHubUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      title={
-                        isValidEmailHint(draft.linkedGmail)
-                          ? `Open Google Find Hub with ${draft.linkedGmail.trim()}`
-                          : 'Open Google Find Hub'
-                      }
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/12 px-3 py-2 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition-colors whitespace-nowrap shrink-0"
-                    >
-                      <span>Open Find Hub</span>
-                      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
-                    </a>
-                    <button
-                      type="submit"
-                      className={`rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
-                        isDirty
-                          ? 'glass-btn-accent text-[#0c1206]'
-                          : 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
-                      }`}
-                    >
-                      Save Tracking Info
-                    </button>
-                  </div>
+                  {shareKind === 'shared' && (
+                    <p className="text-[11px] font-medium text-emerald-700 dark:text-emerald-400">
+                      Shared link configured — any authorized user can open this on their own phone without the owner&apos;s Gmail password.
+                    </p>
+                  )}
+                  {shareKind === 'private-portal' && (
+                    <p className="text-[11px] font-medium text-amber-700 dark:text-amber-400">
+                      Private Find Hub portal URL detected — phones NOT logged into {draft.linkedGmail.trim() || 'this Gmail'} cannot see it. Replace this with a <strong>Share device</strong> or <strong>Share location</strong> link from the Google Find Hub app so everyone can view.
+                    </p>
+                  )}
+                  {shareKind === 'gmail-only' && (
+                    <p className="text-[11px] text-amber-700 dark:text-amber-400">
+                      Owner Gmail only — other phones will only see this vehicle if signed into {draft.linkedGmail.trim()}. Paste a Find Hub <strong>Share device</strong> / <strong>Share location</strong> link above so everyone can view on their own device.
+                    </p>
+                  )}
                 </form>
               );
             })}

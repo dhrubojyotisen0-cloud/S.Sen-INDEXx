@@ -1,11 +1,14 @@
 /**
  * Normalizes and validates an external vehicle tracking URL (e.g. Google Find Hub or Google Maps).
- * Returns a safe http/https URL string, or empty string if missing or unsafe.
+ * Preserves full query/fragment payloads (such as encrypted Find Hub share keys) up to 2000 chars.
+ * Returns a safe http/https URL string, or empty string if missing, unsafe, or oversized.
  */
+const MAX_TRACKING_URL_LENGTH = 2000;
+
 export function normalizeSafeTrackingUrl(raw: string | undefined | null): string {
   if (typeof raw !== 'string') return '';
   const trimmed = raw.trim();
-  if (!trimmed) return '';
+  if (!trimmed || trimmed.length > MAX_TRACKING_URL_LENGTH) return '';
 
   // Block dangerous schemes immediately
   if (/^(javascript|data|vbscript|file|blob):/i.test(trimmed)) {
@@ -29,7 +32,8 @@ export function normalizeSafeTrackingUrl(raw: string | undefined | null): string
     if (!parsed.hostname || !parsed.hostname.includes('.')) {
       return '';
     }
-    return parsed.toString().slice(0, 500);
+    const serialized = parsed.toString();
+    return serialized.length <= MAX_TRACKING_URL_LENGTH ? serialized : '';
   } catch {
     return '';
   }
@@ -62,7 +66,7 @@ export function buildFindHubDirectUrl(gmail?: string | null): string {
 
 /**
  * Google AccountChooser URL pre-filled with the vehicle's individual Gmail that
- * redirects directly into Google Find Hub (or a specific shared tracking URL).
+ * redirects directly into Google Find Hub (for the owner's account setup/check).
  */
 export function buildFindHubAccountUrl(
   gmail: string,
@@ -77,11 +81,59 @@ export function buildFindHubAccountUrl(
   )}&continue=${encodeURIComponent(continueUrl)}`;
 }
 
+export type TrackingShareKind =
+  | 'shared'
+  | 'private-portal'
+  | 'gmail-only'
+  | 'none';
+
+/**
+ * Distinguishes shareable links (Find Hub Share Device / Share Location links,
+ * Google Maps share links, GPS tracker URLs) from private owner-only Find Hub URLs.
+ */
+export function classifyTrackingLinkKind(
+  trackingUrl?: string | null,
+  linkedGmail?: string | null
+): TrackingShareKind {
+  const safeUrl = normalizeSafeTrackingUrl(trackingUrl);
+  const validGmail = isValidEmailHint(linkedGmail);
+
+  if (!safeUrl) {
+    return validGmail ? 'gmail-only' : 'none';
+  }
+
+  try {
+    const parsed = new URL(safeUrl);
+    const host = parsed.hostname.toLowerCase();
+    const path = parsed.pathname.toLowerCase();
+    const full = safeUrl.toLowerCase();
+
+    const isFindHubHost =
+      (host === 'www.google.com' || host === 'google.com') &&
+      path.startsWith('/android/find');
+
+    if (isFindHubHost) {
+      const looksLikeShareInvite =
+        full.includes('share') ||
+        full.includes('invite') ||
+        parsed.hash.length > 10 ||
+        parsed.searchParams.has('token') ||
+        parsed.searchParams.has('key');
+      return looksLikeShareInvite ? 'shared' : 'private-portal';
+    }
+
+    return 'shared';
+  } catch {
+    return 'shared';
+  }
+}
+
 export interface ResolvedVehicleTracking {
   primaryUrl: string;
   accountUrl: string;
   gmail: string;
   mode: 'direct' | 'gmail';
+  shareKind: TrackingShareKind;
 }
 
 export function resolveVehicleTrackingLink(vehicle: {
@@ -91,13 +143,18 @@ export function resolveVehicleTrackingLink(vehicle: {
   const safeUrl = normalizeSafeTrackingUrl(vehicle.trackingUrl);
   const cleanGmail = sanitizeLinkedGmail(vehicle.linkedGmail);
   const validGmail = isValidEmailHint(cleanGmail);
+  const shareKind = classifyTrackingLinkKind(safeUrl, cleanGmail);
 
   if (safeUrl) {
     return {
       primaryUrl: safeUrl,
-      accountUrl: validGmail ? buildFindHubAccountUrl(cleanGmail, safeUrl) : '',
+      accountUrl:
+        shareKind === 'private-portal' && validGmail
+          ? buildFindHubAccountUrl(cleanGmail, safeUrl)
+          : '',
       gmail: cleanGmail,
       mode: 'direct',
+      shareKind,
     };
   }
 
@@ -107,6 +164,7 @@ export function resolveVehicleTrackingLink(vehicle: {
       accountUrl: buildFindHubAccountUrl(cleanGmail, FIND_HUB_BASE_URL),
       gmail: cleanGmail,
       mode: 'gmail',
+      shareKind: 'gmail-only',
     };
   }
 

@@ -45,7 +45,7 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
                 Live Tracking
               </h2>
               <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
-                Tap any vehicle to open Google Find Hub in the app or browser with its linked Gmail account.
+                Tap any vehicle to open its shared Find Hub / live location link on your phone or browser.
               </p>
             </div>
           </div>
@@ -97,6 +97,12 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
             const gmail = v.linkedGmail?.trim() || '';
             const isInactive = v.active === false;
 
+            const statusSubtitle = !resolved
+              ? 'Not Configured'
+              : resolved.shareKind === 'shared'
+              ? 'Shared Location Link Ready'
+              : 'Owner Account Sign-In Required';
+
             return (
               <div
                 key={v.n}
@@ -113,7 +119,7 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
                     href={resolved.primaryUrl}
                     target="_blank"
                     rel="noopener noreferrer"
-                    aria-label={`Track ${v.n} live location on Google Find Hub`}
+                    aria-label={`Track ${v.n} live location`}
                     className="absolute inset-0 z-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
                   />
                 )}
@@ -131,18 +137,24 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
                           </span>
                         )}
                       </div>
-                      <p className="mt-0.5 text-[11px] font-medium text-slate-500 dark:text-slate-400">
-                        {resolved
-                          ? resolved.mode === 'direct'
-                            ? 'Find Hub / Location Link Ready'
-                            : 'Find Hub Linked via Gmail'
-                          : 'Not Configured'}
+                      <p
+                        className={`mt-0.5 text-[11px] font-medium ${
+                          resolved?.shareKind === 'shared'
+                            ? 'text-emerald-700 dark:text-emerald-400'
+                            : resolved
+                            ? 'text-amber-700 dark:text-amber-400'
+                            : 'text-slate-500 dark:text-slate-400'
+                        }`}
+                      >
+                        {statusSubtitle}
                       </p>
                     </div>
 
                     <div
                       className={`flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border ${
-                        resolved
+                        resolved?.shareKind === 'shared'
+                          ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
+                          : resolved
                           ? 'border-sky-500/35 bg-sky-500/15 text-sky-600 dark:text-sky-300'
                           : 'border-slate-300/70 dark:border-slate-700/80 bg-slate-100/80 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500'
                       }`}
@@ -164,7 +176,7 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
                           rel="noopener noreferrer"
                           className="pointer-events-auto relative z-10 inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:underline whitespace-nowrap shrink-0"
                         >
-                          <span>Login Gmail</span>
+                          <span>Owner Login</span>
                           <ExternalLink className="h-3 w-3 shrink-0" />
                         </a>
                       )}
