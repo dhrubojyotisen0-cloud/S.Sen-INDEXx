@@ -16,6 +16,7 @@ import {
   Users,
   ShieldCheck,
   Bell,
+  MapPin,
 } from 'lucide-react';
 import type {
   ActivityCategory,
@@ -65,6 +66,7 @@ import {
   saveDayIncomeEntriesCloud,
   saveIncomeCellCloud,
   saveVehicleDocCloud,
+  saveVehicleTrackingCloud,
   subscribeCurrentMemberRole,
   subscribeFleetMembersCloud,
   subscribeFleetNotificationsCloud,
@@ -118,6 +120,8 @@ const loadDueListView = () =>
   import('./components/DueListView').then((m) => ({ default: m.DueListView }));
 const loadVehicleDocumentsPanel = () =>
   import('./components/VehicleDocumentsPanel').then((m) => ({ default: m.VehicleDocumentsPanel }));
+const loadLiveTrackingView = () =>
+  import('./components/LiveTrackingView').then((m) => ({ default: m.LiveTrackingView }));
 const loadUsersView = () =>
   import('./components/UsersView').then((m) => ({ default: m.UsersView }));
 const loadAdminView = () =>
@@ -130,6 +134,7 @@ const PAGE_PRELOADERS: Partial<Record<PageView, () => Promise<unknown>>> = {
   mt: loadMaintenanceView,
   due: loadDueListView,
   docs: loadVehicleDocumentsPanel,
+  tracking: loadLiveTrackingView,
   users: loadUsersView,
   admin: loadAdminView,
 };
@@ -147,6 +152,7 @@ const RevenueView = lazy(loadRevenueView);
 const MaintenanceView = lazy(loadMaintenanceView);
 const DueListView = lazy(loadDueListView);
 const VehicleDocumentsPanel = lazy(loadVehicleDocumentsPanel);
+const LiveTrackingView = lazy(loadLiveTrackingView);
 const UsersView = lazy(loadUsersView);
 const AdminView = lazy(loadAdminView);
 
@@ -165,6 +171,7 @@ const VALID_PAGES: readonly PageView[] = [
   'mt',
   'due',
   'docs',
+  'tracking',
   'users',
   'admin',
 ];
@@ -175,6 +182,8 @@ function isValidPage(val: string | null | undefined): val is PageView {
 
 function loadInitialPage(): PageView {
   try {
+    const cleanPath = window.location.pathname.replace(/\/+$/, '');
+    if (cleanPath === '/tracking') return 'tracking';
     const fromHash = window.location.hash.replace(/^#\/?/, '').trim();
     if (isValidPage(fromHash)) return fromHash;
     const fromStorage = localStorage.getItem(ACTIVE_PAGE_KEY);
@@ -260,6 +269,7 @@ const PAGE_TITLES: Record<PageView, string> = {
   mt: 'Maintenance',
   due: 'Due List',
   docs: 'mParivahan',
+  tracking: 'Live Tracking',
   users: 'Users',
   admin: 'Admin Panel',
 };
@@ -392,29 +402,47 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Persist active page across browser refreshes (localStorage + URL hash)
+  // Persist active page across browser refreshes (localStorage + /tracking path or URL hash)
   useEffect(() => {
     try {
       localStorage.setItem(ACTIVE_PAGE_KEY, page);
-      const targetHash = `#${page}`;
-      if (window.location.hash !== targetHash) {
-        window.history.replaceState(null, '', targetHash);
+      const cleanPath = window.location.pathname.replace(/\/+$/, '');
+      if (page === 'tracking') {
+        if (cleanPath !== '/tracking' || window.location.hash) {
+          window.history.replaceState(null, '', '/tracking');
+        }
+      } else {
+        const targetHash = `#${page}`;
+        if (cleanPath === '/tracking') {
+          window.history.replaceState(null, '', `/${targetHash}`);
+        } else if (window.location.hash !== targetHash) {
+          window.history.replaceState(null, '', targetHash);
+        }
       }
     } catch {
       // Ignore storage/history errors
     }
   }, [page]);
 
-  // Listen for browser back/forward hash changes
+  // Listen for browser back/forward path and hash changes
   useEffect(() => {
-    const handleHashChange = () => {
+    const handleRouteChange = () => {
+      const cleanPath = window.location.pathname.replace(/\/+$/, '');
+      if (cleanPath === '/tracking') {
+        setPage('tracking');
+        return;
+      }
       const next = window.location.hash.replace(/^#\/?/, '').trim();
       if (isValidPage(next)) {
         setPage(next);
       }
     };
-    window.addEventListener('hashchange', handleHashChange);
-    return () => window.removeEventListener('hashchange', handleHashChange);
+    window.addEventListener('hashchange', handleRouteChange);
+    window.addEventListener('popstate', handleRouteChange);
+    return () => {
+      window.removeEventListener('hashchange', handleRouteChange);
+      window.removeEventListener('popstate', handleRouteChange);
+    };
   }, []);
 
   // Persist active month, fiscal year, and driver selection across refreshes
@@ -561,6 +589,7 @@ export default function App() {
       preloadPage('mt');
       preloadPage('due');
       preloadPage('docs');
+      preloadPage('tracking');
       if (isAdmin) {
         preloadPage('users');
         preloadPage('admin');
@@ -783,6 +812,9 @@ export default function App() {
       await signOut(auth);
       try {
         localStorage.removeItem(ACTIVE_PAGE_KEY);
+        if (window.location.pathname.replace(/\/+$/, '') === '/tracking') {
+          window.history.replaceState(null, '', '/#home');
+        }
       } catch {
         // Ignore storage errors
       }
@@ -1150,6 +1182,7 @@ export default function App() {
     { id: 'mt', label: 'Maintenance', icon: LayoutDashboard, logoVariant: 'mt' },
     { id: 'due', label: 'Due List', icon: LayoutDashboard, logoVariant: 'due' },
     { id: 'docs', label: 'mParivahan', icon: LayoutDashboard, logoVariant: 'docs' },
+    { id: 'tracking', label: 'Live Tracking', icon: MapPin, logoVariant: 'tracking' },
     ...(isAdmin
       ? [
           { id: 'users' as const, label: 'Users', icon: Users },
@@ -1493,6 +1526,8 @@ export default function App() {
                   onNotice={setNoticeMsg}
                 />
               )}
+
+              {page === 'tracking' && <LiveTrackingView state={state} />}
             </Suspense>
           )}
 
@@ -1597,10 +1632,37 @@ export default function App() {
                     })
                   )
                 }
-                onExchangeVehicle={(oldName, newName, newDailyAmount) =>
+                onExchangeVehicle={(
+                  oldName,
+                  newName,
+                  newDailyAmount,
+                  linkedGmail,
+                  trackingUrl
+                ) =>
                   runCloudWrite(() =>
-                    exchangeVehicleCloud(oldName, newName, newDailyAmount, state)
+                    exchangeVehicleCloud(
+                      oldName,
+                      newName,
+                      newDailyAmount,
+                      state,
+                      linkedGmail,
+                      trackingUrl
+                    )
                   )
+                }
+                onSaveVehicleTracking={(vehicleName, linkedGmail, trackingUrl) =>
+                  runCloudWrite(async () => {
+                    await saveVehicleTrackingCloud(
+                      vehicleName,
+                      linkedGmail,
+                      trackingUrl
+                    );
+                    logActivity(
+                      `Updated Live Tracking: ${vehicleName}`,
+                      'admin',
+                      linkedGmail || (trackingUrl ? 'Tracking URL updated' : 'Cleared')
+                    );
+                  })
                 }
                 onToggleVehicleActive={(index) =>
                   runCloudWrite(() => {

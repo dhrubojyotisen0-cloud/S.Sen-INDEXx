@@ -2,6 +2,7 @@ import { Zap, ArrowRight, Lock } from 'lucide-react';
 import type { AppState, PageView } from '../types/fleet';
 import { MONTHS, formatCurrency, getTargetForMonth } from '../data/seed';
 import { getSortedVehicleDocAlerts } from '../utils/docStatus';
+import { resolveVehicleTrackingLink } from '../utils/trackingUrl';
 import { ModuleLogo, type ModuleLogoVariant } from './ModuleLogo';
 
 interface DashboardViewProps {
@@ -36,6 +37,9 @@ export function DashboardView({
   const docSummary = getSortedVehicleDocAlerts(state.docs);
   const topUrgentDoc = docSummary.urgentItems[0];
   const nextValidDoc = docSummary.items.find((i) => i.status.kind === 'valid');
+  const linkedTrackingCount = state.veh.filter(
+    (v) => v.n !== 'Other' && Boolean(resolveVehicleTrackingLink(v))
+  ).length;
 
   const docStatLine = (() => {
     if (docSummary.items.length === 0) {
@@ -103,6 +107,11 @@ export function DashboardView({
           : docSummary.expiringCount > 0
           ? 'warn'
           : undefined,
+    },
+    {
+      id: 'tracking',
+      title: 'Live Tracking',
+      stat: `${linkedTrackingCount} Vehicle${linkedTrackingCount === 1 ? '' : 's'} Linked`,
     },
   ];
 

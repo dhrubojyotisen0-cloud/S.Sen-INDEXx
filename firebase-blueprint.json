@@ -9,7 +9,10 @@
         "ownerUid": { "type": "string", "maxLength": 128 },
         "target": { "type": "number" },
         "targetHistory": { "type": "object", "description": "Optional YYYY-MM keyed monthly target history map." },
-        "veh": { "type": "array" },
+        "veh": {
+          "type": "array",
+          "description": "Fleet vehicle objects ({ n, e, active?, linkedGmail?, trackingUrl? })."
+        },
         "drList": { "type": "array" },
         "qf": { "type": "object" },
         "seeded": { "type": "boolean" },

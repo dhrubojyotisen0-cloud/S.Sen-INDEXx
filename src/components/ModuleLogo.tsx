@@ -1,6 +1,6 @@
 import { useId } from 'react';
 
-export type ModuleLogoVariant = 'inc' | 'rev' | 'mt' | 'due' | 'docs';
+export type ModuleLogoVariant = 'inc' | 'rev' | 'mt' | 'due' | 'docs' | 'tracking';
 export type ModuleLogoSize = 'xs' | 'md' | 'lg';
 
 interface ModuleLogoProps {
@@ -46,6 +46,12 @@ const TILE_STYLES: Record<
     boxClass:
       'bg-gradient-to-br from-teal-400/25 via-lime-400/12 to-teal-950/15 border border-teal-500/35 dark:border-teal-400/35 shadow-[0_6px_18px_-6px_rgba(20,184,166,0.42),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_8px_20px_-6px_rgba(45,212,191,0.28),inset_0_1px_0_rgba(153,246,228,0.22)]',
     miniClass: 'bg-teal-500/15 border border-teal-500/30',
+    activeMiniClass: 'bg-[#0b0e08]/88 border border-[#0b0e08]/25 shadow-xs',
+  },
+  tracking: {
+    boxClass:
+      'bg-gradient-to-br from-sky-400/25 via-cyan-400/15 to-emerald-950/15 border border-sky-500/35 dark:border-sky-400/35 shadow-[0_6px_18px_-6px_rgba(14,165,233,0.42),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_8px_20px_-6px_rgba(56,189,248,0.28),inset_0_1px_0_rgba(186,230,253,0.22)]',
+    miniClass: 'bg-sky-500/15 border border-sky-500/30',
     activeMiniClass: 'bg-[#0b0e08]/88 border border-[#0b0e08]/25 shadow-xs',
   },
 };
@@ -358,6 +364,60 @@ export function ModuleLogo({
               strokeLinecap="round"
               strokeLinejoin="round"
             />
+          </>
+        )}
+
+        {variant === 'tracking' && (
+          <>
+            <defs>
+              <linearGradient id={`${uid}-radar`} x1="6" y1="22" x2="30" y2="33" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#38bdf8" />
+                <stop offset="100%" stopColor="#2dd4bf" />
+              </linearGradient>
+              <linearGradient id={`${uid}-pin`} x1="11" y1="4" x2="25" y2="25" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#bef264" />
+                <stop offset="45%" stopColor="#38bdf8" />
+                <stop offset="100%" stopColor="#0284c7" />
+              </linearGradient>
+            </defs>
+            {/* Radar ground rings */}
+            <ellipse
+              cx="18"
+              cy="27.2"
+              rx="12.5"
+              ry="4.2"
+              stroke={`url(#${uid}-radar)`}
+              strokeOpacity="0.45"
+              strokeWidth="1.25"
+              strokeDasharray="2.5 2"
+            />
+            <ellipse
+              cx="18"
+              cy="27.2"
+              rx="7.2"
+              ry="2.4"
+              stroke="#38bdf8"
+              strokeOpacity="0.7"
+              strokeWidth="1.2"
+            />
+            {/* GPS signal arcs */}
+            <path
+              d="M8.5 8.5a11.5 11.5 0 0 1 19 0"
+              stroke="#7dd3fc"
+              strokeOpacity="0.65"
+              strokeWidth="1.35"
+              strokeLinecap="round"
+            />
+            {/* Precision map pin */}
+            <path
+              d="M18 5.2c-4.7 0-8.4 3.6-8.4 8.1 0 5.6 6.6 12.2 7.8 13.3a.9.9 0 0 0 1.2 0c1.2-1.1 7.8-7.7 7.8-13.3 0-4.5-3.7-8.1-8.4-8.1z"
+              fill={`url(#${uid}-pin)`}
+              stroke="#e0f2fe"
+              strokeWidth="1.1"
+              strokeLinejoin="round"
+            />
+            <circle cx="18" cy="13.2" r="3.1" fill="#0f172a" stroke="#bef264" strokeWidth="1.2" />
+            <circle cx="18" cy="13.2" r="1.15" fill="#bef264" />
           </>
         )}
       </svg>

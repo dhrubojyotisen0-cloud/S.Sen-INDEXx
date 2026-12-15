@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
   Download,
@@ -8,6 +8,8 @@ import {
   ArrowLeftRight,
   CheckCircle2,
   Clock,
+  MapPin,
+  ExternalLink,
 } from 'lucide-react';
 import type {
   AppState,
@@ -23,6 +25,14 @@ import {
   getTargetForMonth,
   ikey,
 } from '../data/seed';
+import {
+  buildFindHubAccountUrl,
+  FIND_HUB_BASE_URL,
+  isValidEmailHint,
+  normalizeSafeTrackingUrl,
+  resolveVehicleTrackingLink,
+  sanitizeLinkedGmail,
+} from '../utils/trackingUrl';
 import { Modal } from './Modal';
 import type { DuePersonRegistrationInput } from './DueListView';
 
@@ -34,6 +44,8 @@ export interface OnboardVehicleInput {
   openingDue?: number;
   initialIncomeAmount?: number;
   initialIncomeDate?: string;
+  linkedGmail?: string;
+  trackingUrl?: string;
 }
 
 interface AdminViewProps {
@@ -41,7 +53,18 @@ interface AdminViewProps {
   onUpdateTarget: (target: number, effectiveYm: string) => void;
   onDeleteTargetMilestone?: (ymKey: string) => void;
   onOnboardVehicle: (input: OnboardVehicleInput) => void;
-  onExchangeVehicle: (oldName: string, newName: string, newDailyAmount: number) => void;
+  onExchangeVehicle: (
+    oldName: string,
+    newName: string,
+    newDailyAmount: number,
+    linkedGmail?: string,
+    trackingUrl?: string
+  ) => void;
+  onSaveVehicleTracking: (
+    vehicleName: string,
+    linkedGmail: string,
+    trackingUrl: string
+  ) => void;
   onToggleVehicleActive: (index: number) => void;
   onDeleteVehicleWithOption: (vehName: string, deleteHistory: boolean) => void;
   onSetIncomeCell: (ym: string, day: number, vehicle: string, amount: number | null) => void;
@@ -71,6 +94,7 @@ export function AdminView({
   onDeleteTargetMilestone,
   onOnboardVehicle,
   onExchangeVehicle,
+  onSaveVehicleTracking,
   onToggleVehicleActive,
   onDeleteVehicleWithOption,
   onSetIncomeCell,
@@ -113,16 +137,65 @@ export function AdminView({
   const [newVehOpeningDue, setNewVehOpeningDue] = useState('0');
   const [newVehIncAmt, setNewVehIncAmt] = useState('');
   const [newVehIncDate, setNewVehIncDate] = useState(todayStr);
+  const [newVehLinkedGmail, setNewVehLinkedGmail] = useState('');
+  const [newVehTrackingUrl, setNewVehTrackingUrl] = useState('');
 
   // Edit / Exchange Vehicle Modal
   const [editVeh, setEditVeh] = useState<{
     oldName: string;
     newName: string;
     amount: string;
+    linkedGmail: string;
+    trackingUrl: string;
   } | null>(null);
 
   // Delete Vehicle Modal (with option to keep or wipe history)
   const [deleteVehTarget, setDeleteVehTarget] = useState<string | null>(null);
+
+  // Inline Live Tracking & JioTag Configuration Drafts
+  const lastSyncedTrackingRef = useRef<
+    Record<string, { linkedGmail: string; trackingUrl: string }>
+  >({});
+  const [trackingDrafts, setTrackingDrafts] = useState<
+    Record<string, { linkedGmail: string; trackingUrl: string }>
+  >(() => {
+    const initial: Record<string, { linkedGmail: string; trackingUrl: string }> = {};
+    state.veh
+      .filter((v) => v && v.n && v.n !== 'Other')
+      .forEach((v) => {
+        const entry = {
+          linkedGmail: v.linkedGmail || '',
+          trackingUrl: v.trackingUrl || '',
+        };
+        initial[v.n] = entry;
+        lastSyncedTrackingRef.current[v.n] = entry;
+      });
+    return initial;
+  });
+
+  useEffect(() => {
+    setTrackingDrafts((prev) => {
+      const next: Record<string, { linkedGmail: string; trackingUrl: string }> = {};
+      const nextSynced: Record<string, { linkedGmail: string; trackingUrl: string }> = {};
+      state.veh
+        .filter((v) => v && v.n && v.n !== 'Other')
+        .forEach((v) => {
+          const remote = {
+            linkedGmail: v.linkedGmail || '',
+            trackingUrl: v.trackingUrl || '',
+          };
+          const prevSynced = lastSyncedTrackingRef.current[v.n];
+          const serverChanged =
+            !prevSynced ||
+            prevSynced.linkedGmail !== remote.linkedGmail ||
+            prevSynced.trackingUrl !== remote.trackingUrl;
+          next[v.n] = serverChanged || !prev[v.n] ? remote : prev[v.n];
+          nextSynced[v.n] = remote;
+        });
+      lastSyncedTrackingRef.current = nextSynced;
+      return next;
+    });
+  }, [state.veh]);
 
   // Data Manager Tabs & Filters
   const [dataTab, setDataTab] = useState<DataManagerTab>('inc');
@@ -267,6 +340,17 @@ export function AdminView({
       onNotice('Vehicle already exists.');
       return;
     }
+    const cleanGmail = sanitizeLinkedGmail(newVehLinkedGmail);
+    if (cleanGmail && !isValidEmailHint(cleanGmail)) {
+      onNotice('Enter a valid Gmail address.');
+      return;
+    }
+    const rawUrl = newVehTrackingUrl.trim();
+    const safeUrl = rawUrl ? normalizeSafeTrackingUrl(rawUrl) : undefined;
+    if (rawUrl && !safeUrl) {
+      onNotice('Enter a valid http:// or https:// tracking URL.');
+      return;
+    }
     const initInc = Number(newVehIncAmt) || 0;
     onOnboardVehicle({
       name,
@@ -276,12 +360,16 @@ export function AdminView({
       openingDue: Math.max(0, Number(newVehOpeningDue) || 0),
       initialIncomeAmount: initInc > 0 ? initInc : undefined,
       initialIncomeDate: newVehIncDate || todayStr,
+      linkedGmail: cleanGmail,
+      trackingUrl: safeUrl,
     });
     setNewVehName('');
     setNewVehAmount('400');
     setNewVehStartKm('0');
     setNewVehOpeningDue('0');
     setNewVehIncAmt('');
+    setNewVehLinkedGmail('');
+    setNewVehTrackingUrl('');
     setNewVehOpen(false);
     onNotice(
       autoSetupAll
@@ -310,7 +398,18 @@ export function AdminView({
       onNotice('Enter a valid daily amount.');
       return;
     }
-    onExchangeVehicle(editVeh.oldName, trimmedNew, amt);
+    const cleanGmail = sanitizeLinkedGmail(editVeh.linkedGmail);
+    if (cleanGmail && !isValidEmailHint(cleanGmail)) {
+      onNotice('Enter a valid Gmail address.');
+      return;
+    }
+    const rawUrl = editVeh.trackingUrl.trim();
+    const safeUrl = rawUrl ? normalizeSafeTrackingUrl(rawUrl) : '';
+    if (rawUrl && !safeUrl) {
+      onNotice('Enter a valid http:// or https:// tracking URL.');
+      return;
+    }
+    onExchangeVehicle(editVeh.oldName, trimmedNew, amt, cleanGmail, safeUrl);
     setEditVeh(null);
     onNotice(
       trimmedNew !== editVeh.oldName
@@ -668,6 +767,7 @@ export function AdminView({
             <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
               {state.veh.map((v, idx) => {
                 const isActive = v.active !== false;
+                const hasTracker = Boolean(resolveVehicleTrackingLink(v));
                 return (
                   <tr
                     key={v.n}
@@ -675,8 +775,22 @@ export function AdminView({
                       isActive ? '' : 'opacity-60'
                     }`}
                   >
-                    <td className="py-2.5 px-4 font-mono font-semibold text-slate-900 dark:text-slate-100">
-                      {v.n}
+                    <td className="py-2.5 px-4">
+                      <div className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                        {v.n}
+                      </div>
+                      {(hasTracker || v.linkedGmail) && (
+                        <div className="mt-0.5 flex items-center gap-1.5 text-[11px] text-slate-500 dark:text-slate-400">
+                          <MapPin
+                            className={`h-3 w-3 shrink-0 ${
+                              hasTracker ? 'text-sky-500' : 'text-slate-400'
+                            }`}
+                          />
+                          <span className="truncate max-w-[220px]">
+                            {v.linkedGmail || (hasTracker ? 'Tracker linked' : '')}
+                          </span>
+                        </div>
+                      )}
                     </td>
                     <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-700 dark:text-slate-300">
                       Rs {formatCurrency(v.e)}
@@ -707,6 +821,8 @@ export function AdminView({
                             oldName: v.n,
                             newName: v.n,
                             amount: String(v.e),
+                            linkedGmail: v.linkedGmail || '',
+                            trackingUrl: v.trackingUrl || '',
                           })
                         }
                         className="inline-flex items-center gap-1 text-lime-700 dark:text-lime-300 hover:underline font-medium"
@@ -727,6 +843,168 @@ export function AdminView({
               })}
             </tbody>
           </table>
+        </div>
+      </section>
+
+      {/* Dedicated Inline Live Tracking & JioTag Configuration */}
+      <section className="glass-panel rounded-2xl p-5 space-y-4">
+        <div className="flex items-start gap-3">
+          <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 text-sky-600 dark:text-sky-300">
+            <MapPin className="h-4 w-4" />
+          </div>
+          <div>
+            <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+              Live Tracking &amp; JioTag Configuration
+            </h2>
+            <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+              Connect each vehicle&apos;s individual Gmail ID paired with its JioTag. Leaving the URL blank auto-links to Google Find Hub using that Gmail, or paste a shared Find Hub location link for direct tracking.
+            </p>
+          </div>
+        </div>
+
+        <ol className="grid grid-cols-1 sm:grid-cols-3 gap-2 border-y border-slate-200/80 dark:border-slate-800/80 py-3 text-xs text-slate-600 dark:text-slate-300">
+          <li>
+            <span className="font-semibold text-slate-900 dark:text-slate-100">1. Enter Gmail:</span>{' '}
+            Add the vehicle&apos;s paired Google account.
+          </li>
+          <li>
+            <span className="font-semibold text-slate-900 dark:text-slate-100">2. Connect Find Hub:</span>{' '}
+            Click <strong>Open Find Hub</strong> to sign in or copy a shared tracker link (optional).
+          </li>
+          <li>
+            <span className="font-semibold text-slate-900 dark:text-slate-100">3. Save:</span>{' '}
+            Click <strong>Save Tracking Info</strong> to enable one-tap tracking.
+          </li>
+        </ol>
+
+        <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
+          {state.veh
+            .filter((v) => v && v.n && v.n !== 'Other')
+            .map((v) => {
+              const draft = trackingDrafts[v.n] || {
+                linkedGmail: v.linkedGmail || '',
+                trackingUrl: v.trackingUrl || '',
+              };
+              const savedGmail = v.linkedGmail || '';
+              const savedUrl = v.trackingUrl || '';
+              const isDirty =
+                draft.linkedGmail !== savedGmail || draft.trackingUrl !== savedUrl;
+              const openFindHubUrl = isValidEmailHint(draft.linkedGmail)
+                ? buildFindHubAccountUrl(draft.linkedGmail)
+                : FIND_HUB_BASE_URL;
+
+              return (
+                <form
+                  key={v.n}
+                  onSubmit={(e) => {
+                    e.preventDefault();
+                    const rawGmail = draft.linkedGmail.trim();
+                    if (rawGmail && !isValidEmailHint(rawGmail)) {
+                      onNotice(
+                        `Enter a valid Gmail address for vehicle ${v.n}.`
+                      );
+                      return;
+                    }
+                    const rawUrl = draft.trackingUrl.trim();
+                    const safeUrl = rawUrl ? normalizeSafeTrackingUrl(rawUrl) : undefined;
+                    if (rawUrl && !safeUrl) {
+                      onNotice(
+                        `Enter a valid http:// or https:// tracking URL for ${v.n}.`
+                      );
+                      return;
+                    }
+                    const cleanGmail = sanitizeLinkedGmail(rawGmail) || '';
+                    onSaveVehicleTracking(v.n, cleanGmail, safeUrl || '');
+                    onNotice(
+                      safeUrl || cleanGmail
+                        ? `Saved Live Tracking info for ${v.n}.`
+                        : `Cleared tracking info for ${v.n}.`
+                    );
+                  }}
+                  className="py-3.5 first:pt-1 last:pb-1 grid grid-cols-1 xl:grid-cols-[100px_minmax(0,1fr)_minmax(0,1.25fr)_auto] gap-3 items-end"
+                >
+                  <div className="pb-1">
+                    <span className="block font-mono text-sm font-bold text-slate-900 dark:text-slate-100">
+                      {v.n}
+                    </span>
+                    {v.active === false && (
+                      <span className="block text-[11px] text-slate-500 dark:text-slate-400">
+                        Inactive
+                      </span>
+                    )}
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                      Linked Gmail Account
+                    </label>
+                    <input
+                      type="email"
+                      value={draft.linkedGmail}
+                      onChange={(e) =>
+                        setTrackingDrafts((prev) => ({
+                          ...prev,
+                          [v.n]: {
+                            linkedGmail: e.target.value,
+                            trackingUrl: (prev[v.n] || draft).trackingUrl,
+                          },
+                        }))
+                      }
+                      placeholder="vehicle.account@gmail.com"
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs sm:text-sm font-mono text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div>
+                    <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                      Google Find Hub / Tracking URL (Optional if Gmail set)
+                    </label>
+                    <input
+                      type="url"
+                      value={draft.trackingUrl}
+                      onChange={(e) =>
+                        setTrackingDrafts((prev) => ({
+                          ...prev,
+                          [v.n]: {
+                            linkedGmail: (prev[v.n] || draft).linkedGmail,
+                            trackingUrl: e.target.value,
+                          },
+                        }))
+                      }
+                      placeholder="https://www.google.com/android/find/..."
+                      className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                    />
+                  </div>
+
+                  <div className="flex flex-wrap items-center gap-2 shrink-0">
+                    <a
+                      href={openFindHubUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      title={
+                        isValidEmailHint(draft.linkedGmail)
+                          ? `Open Google Find Hub with ${draft.linkedGmail.trim()}`
+                          : 'Open Google Find Hub'
+                      }
+                      className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/12 px-3 py-2 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition-colors whitespace-nowrap shrink-0"
+                    >
+                      <span>Open Find Hub</span>
+                      <ExternalLink className="h-3.5 w-3.5 shrink-0" />
+                    </a>
+                    <button
+                      type="submit"
+                      className={`rounded-lg px-3.5 py-2 text-xs font-semibold whitespace-nowrap shrink-0 transition-all cursor-pointer ${
+                        isDirty
+                          ? 'glass-btn-accent text-[#0c1206]'
+                          : 'border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      Save Tracking Info
+                    </button>
+                  </div>
+                </form>
+              );
+            })}
         </div>
       </section>
 
@@ -1619,6 +1897,36 @@ export function AdminView({
             </div>
           )}
 
+          <div className="space-y-3 border-t border-slate-200/80 dark:border-slate-800 pt-3">
+            <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+              Live Tracking (Optional)
+            </span>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Linked Gmail Account (Reference)
+              </label>
+              <input
+                type="email"
+                value={newVehLinkedGmail}
+                onChange={(e) => setNewVehLinkedGmail(e.target.value)}
+                placeholder="e.g. example@gmail.com"
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Google Find Hub / Tracking URL
+              </label>
+              <input
+                type="url"
+                value={newVehTrackingUrl}
+                onChange={(e) => setNewVehTrackingUrl(e.target.value)}
+                placeholder="https://www.google.com/android/find/..."
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+              />
+            </div>
+          </div>
+
           <div className="flex justify-end gap-2 pt-2">
             <button
               type="button"
@@ -1642,7 +1950,7 @@ export function AdminView({
         open={Boolean(editVeh)}
         onClose={() => setEditVeh(null)}
         title={editVeh ? `Edit / Exchange — ${editVeh.oldName}` : ''}
-        maxWidthClass="max-w-sm"
+        maxWidthClass="max-w-md"
       >
         {editVeh && (
           <form onSubmit={handleSaveEditExchangeVehicle} className="space-y-4">
@@ -1687,6 +1995,41 @@ export function AdminView({
                 ))}
               </div>
             </div>
+
+            <div className="space-y-3 border-t border-slate-200/80 dark:border-slate-800 pt-3">
+              <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                Live Tracking Configuration
+              </span>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Linked Gmail Account (Reference)
+                </label>
+                <input
+                  type="email"
+                  value={editVeh.linkedGmail}
+                  onChange={(e) =>
+                    setEditVeh({ ...editVeh, linkedGmail: e.target.value })
+                  }
+                  placeholder="e.g. example@gmail.com"
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Google Find Hub / Tracking URL
+                </label>
+                <input
+                  type="url"
+                  value={editVeh.trackingUrl}
+                  onChange={(e) =>
+                    setEditVeh({ ...editVeh, trackingUrl: e.target.value })
+                  }
+                  placeholder="https://www.google.com/android/find/..."
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+
             <div className="flex justify-end gap-2 pt-2">
               <button
                 type="button"

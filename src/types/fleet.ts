@@ -1,4 +1,4 @@
-export type PageView = 'home' | 'quick' | 'inc' | 'rev' | 'mt' | 'due' | 'docs' | 'users' | 'admin';
+export type PageView = 'home' | 'quick' | 'inc' | 'rev' | 'mt' | 'due' | 'docs' | 'tracking' | 'users' | 'admin';
 
 export type UserRole = 'viewer' | 'manager' | 'owner';
 
@@ -41,6 +41,8 @@ export interface Vehicle {
   n: string; // Vehicle identifier (e.g. last 4 digits or name)
   e: number; // Expected fixed daily amount (Rs)
   active?: boolean; // Controlled from Admin Panel (defaults to true)
+  linkedGmail?: string; // Reference Gmail account holding tracker (e.g. JioTag)
+  trackingUrl?: string; // Direct Google Find Hub / Google Maps device URL
 }
 
 export interface MaintenanceEntry {

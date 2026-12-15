@@ -39,6 +39,7 @@ import type {
 } from '../types/fleet';
 import { ikey } from '../data/seed';
 import { isSafeImageDataUrl } from '../utils/docStatus';
+import { normalizeSafeTrackingUrl, sanitizeLinkedGmail } from '../utils/trackingUrl';
 
 export function normalizeUserRole(rawRole: unknown, email?: string | null): UserRole {
   if (email && email.trim().toLowerCase() === ADMIN_EMAIL) {
@@ -78,15 +79,36 @@ export function normalizeSafePlateId(raw: string): string {
   return clean || `VEH_${Date.now()}`;
 }
 
-function sanitizeVehicles(list: Vehicle[]): Array<{ n: string; e: number; active: boolean }> {
+function sanitizeVehicles(
+  list: Vehicle[]
+): Array<{
+  n: string;
+  e: number;
+  active: boolean;
+  linkedGmail?: string;
+  trackingUrl?: string;
+}> {
   return (list || [])
     .filter((v) => v && typeof v.n === 'string' && v.n.trim() && v.n !== 'Other')
     .slice(0, 50)
-    .map((v) => ({
-      n: v.n.trim().slice(0, 32),
-      e: Math.max(0, Number(v.e) || 0),
-      active: v.active !== false,
-    }));
+    .map((v) => {
+      const base: {
+        n: string;
+        e: number;
+        active: boolean;
+        linkedGmail?: string;
+        trackingUrl?: string;
+      } = {
+        n: v.n.trim().slice(0, 32),
+        e: Math.max(0, Number(v.e) || 0),
+        active: v.active !== false,
+      };
+      const cleanGmail = sanitizeLinkedGmail(v.linkedGmail);
+      const cleanUrl = normalizeSafeTrackingUrl(v.trackingUrl);
+      if (cleanGmail) base.linkedGmail = cleanGmail;
+      if (cleanUrl) base.trackingUrl = cleanUrl;
+      return base;
+    });
 }
 
 function sanitizeQuickEntry(qf?: QuickEntryConfig): { v: string[]; a: number[] } {
@@ -601,7 +623,19 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
       callbacks.onConfig({
         target: typeof data.target === 'number' ? data.target : 30000,
         targetHistory: sanitizeTargetHistory(data.targetHistory),
-        veh: Array.isArray(data.veh) ? (data.veh as Vehicle[]) : [],
+        veh: Array.isArray(data.veh)
+          ? (data.veh as Vehicle[]).map((v) => ({
+              n: String(v?.n || ''),
+              e: Number(v?.e) || 0,
+              active: v?.active !== false,
+              ...(typeof v?.linkedGmail === 'string' && v.linkedGmail.trim()
+                ? { linkedGmail: v.linkedGmail.trim() }
+                : {}),
+              ...(typeof v?.trackingUrl === 'string' && v.trackingUrl.trim()
+                ? { trackingUrl: normalizeSafeTrackingUrl(v.trackingUrl) }
+                : {}),
+            }))
+          : [],
         drList: Array.isArray(data.drList) ? (data.drList as string[]) : ['SONJOY', 'ARUN'],
         qf:
           data.qf && Array.isArray(data.qf.v) && Array.isArray(data.qf.a)
@@ -1049,6 +1083,8 @@ export interface OnboardVehicleParams {
   openingDue?: number;
   initialIncomeAmount?: number;
   initialIncomeDate?: string;
+  linkedGmail?: string;
+  trackingUrl?: string;
 }
 
 export async function onboardVehicleCloud(params: OnboardVehicleParams): Promise<void> {
@@ -1059,10 +1095,18 @@ export async function onboardVehicleCloud(params: OnboardVehicleParams): Promise
   }
 
   const today = new Date().toISOString().slice(0, 10);
-  const nextVeh = sanitizeVehicles([
-    ...params.currentState.veh,
-    { n: cleanName, e: Math.max(0, Number(params.dailyAmount) || 0), active: true },
-  ]);
+  const newVehObj: Vehicle = {
+    n: cleanName,
+    e: Math.max(0, Number(params.dailyAmount) || 0),
+    active: true,
+    ...(sanitizeLinkedGmail(params.linkedGmail)
+      ? { linkedGmail: sanitizeLinkedGmail(params.linkedGmail) }
+      : {}),
+    ...(normalizeSafeTrackingUrl(params.trackingUrl)
+      ? { trackingUrl: normalizeSafeTrackingUrl(params.trackingUrl) }
+      : {}),
+  };
+  const nextVeh = sanitizeVehicles([...params.currentState.veh, newVehObj]);
 
   const currentQf = params.currentState.qf || { v: [], a: [200, 380, 400, 450] };
   const nextQfV =
@@ -1164,7 +1208,9 @@ export async function exchangeVehicleCloud(
   oldName: string,
   newNameRaw: string,
   newDailyAmount: number,
-  currentState: AppState
+  currentState: AppState,
+  linkedGmail?: string,
+  trackingUrl?: string
 ): Promise<void> {
   const uid = requireUid();
   const newName = newNameRaw.trim().slice(0, 32);
@@ -1172,12 +1218,27 @@ export async function exchangeVehicleCloud(
     throw new Error('Enter a valid vehicle number.');
   }
 
+  const cleanGmail = sanitizeLinkedGmail(linkedGmail);
+  const cleanUrl = normalizeSafeTrackingUrl(trackingUrl);
+
   const nextVeh = sanitizeVehicles(
-    currentState.veh.map((v) =>
-      v.n === oldName
-        ? { ...v, n: newName, e: Math.max(0, Number(newDailyAmount) || 0) }
-        : v
-    )
+    currentState.veh.map((v) => {
+      if (v.n !== oldName) return v;
+      const updated: Vehicle = {
+        ...v,
+        n: newName,
+        e: Math.max(0, Number(newDailyAmount) || 0),
+      };
+      if (linkedGmail !== undefined) {
+        if (cleanGmail) updated.linkedGmail = cleanGmail;
+        else delete updated.linkedGmail;
+      }
+      if (trackingUrl !== undefined) {
+        if (cleanUrl) updated.trackingUrl = cleanUrl;
+        else delete updated.trackingUrl;
+      }
+      return updated;
+    })
   );
 
   const currentQf = currentState.qf || { v: [], a: [200, 380, 400, 450] };
@@ -1248,6 +1309,51 @@ export async function exchangeVehicleCloud(
     await batch.commit();
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, `fleets/${FLEET_ID}`);
+  }
+}
+
+export async function saveVehicleTrackingCloud(
+  vehicleName: string,
+  linkedGmail: string,
+  trackingUrl: string
+): Promise<void> {
+  const uid = requireUid();
+  const path = `fleets/${FLEET_ID}`;
+  const fleetRef = doc(db, 'fleets', FLEET_ID);
+  const cleanName = vehicleName.trim();
+  if (!cleanName || cleanName === 'Other') {
+    throw new Error('Invalid vehicle name.');
+  }
+  const cleanGmail = sanitizeLinkedGmail(linkedGmail);
+  const cleanUrl = normalizeSafeTrackingUrl(trackingUrl);
+
+  try {
+    const snap = await getDoc(fleetRef);
+    if (!snap.exists()) {
+      throw new Error('Fleet configuration not found.');
+    }
+    const existingVeh = Array.isArray(snap.data().veh) ? (snap.data().veh as Vehicle[]) : [];
+    const nextVeh = sanitizeVehicles(
+      existingVeh.map((v) => {
+        if (v.n !== cleanName) return v;
+        const updated: Vehicle = {
+          n: v.n,
+          e: Number(v.e) || 0,
+          active: v.active !== false,
+        };
+        if (cleanGmail) updated.linkedGmail = cleanGmail;
+        if (cleanUrl) updated.trackingUrl = cleanUrl;
+        return updated;
+      })
+    );
+
+    await updateDoc(fleetRef, {
+      veh: nextVeh,
+      updatedAt: serverTimestamp(),
+      updatedBy: uid,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
 
