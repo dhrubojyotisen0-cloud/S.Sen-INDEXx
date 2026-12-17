@@ -8,6 +8,7 @@ import { ModuleLogo, type ModuleLogoVariant } from './ModuleLogo';
 interface DashboardViewProps {
   state: AppState;
   currentYm: string;
+  isAdmin?: boolean;
   canQuickEntry: boolean;
   onNavigate: (page: PageView, options?: { ym?: string }) => void;
   onPrefetchPage?: (page: PageView) => void;
@@ -16,6 +17,7 @@ interface DashboardViewProps {
 export function DashboardView({
   state,
   currentYm: _currentYm,
+  isAdmin = false,
   canQuickEntry,
   onNavigate,
   onPrefetchPage,
@@ -93,7 +95,7 @@ export function DashboardView({
       id: 'due',
       title: 'Due List',
       stat:
-        pendingDues > 0
+        isAdmin && pendingDues > 0
           ? `${pendingDues} pending approval${pendingDues > 1 ? 's' : ''}`
           : `${Object.keys(state.dr).length} active driver ledgers`,
     },

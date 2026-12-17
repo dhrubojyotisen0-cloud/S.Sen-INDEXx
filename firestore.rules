@@ -356,8 +356,12 @@ service cloud.firestore {
           incoming().createdBy == request.auth.uid &&
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
-          exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          isAdmin();
+          exists(/databases/$(database)/documents/fleets/$(fleetId)) && (
+            isAdmin() || (
+              isManagerOrAdmin(fleetId) &&
+              incoming().ok == false
+            )
+          );
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(entryId) &&
           isValidDueEntry(incoming(), fleetId, entryId) &&
           isAdmin() &&

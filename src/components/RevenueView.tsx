@@ -1,7 +1,7 @@
 import { useState } from 'react';
 import { TrendingUp, TrendingDown } from 'lucide-react';
 import type { AppState } from '../types/fleet';
-import { MONTHS, formatCurrency, getTargetForMonth } from '../data/seed';
+import { MONTHS, formatCurrency, getTargetForMonth, getYearOptions } from '../data/seed';
 import { computeRevenuePaceAlert } from '../utils/fleetAlerts';
 import { DonutChart } from './Charts';
 
@@ -135,7 +135,7 @@ export function RevenueView({
             onChange={(e) => onChangeYear(Number(e.target.value))}
             className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none min-w-[120px]"
           >
-            {[2025, 2026, 2027, 2028].map((y) => (
+            {getYearOptions(year).map((y) => (
               <option key={y} value={y}>
                 {y}
               </option>

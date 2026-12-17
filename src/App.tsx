@@ -35,6 +35,7 @@ import type {
 import {
   createSeedState,
   formatCurrency,
+  getLocalYm,
   getTargetForMonth,
   ikey,
   loadInitialState,
@@ -1204,7 +1205,7 @@ export default function App() {
               )}
               <span>{item.label}</span>
             </span>
-            {item.id === 'due' && pendingDueTotal > 0 && (
+            {item.id === 'due' && isAdmin && pendingDueTotal > 0 && (
               <span
                 className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono leading-none ${
                   active
@@ -1366,6 +1367,7 @@ export default function App() {
             <DashboardView
               state={state}
               currentYm={ym}
+              isAdmin={isAdmin}
               canQuickEntry={canQuickEntry}
               onNavigate={navigate}
               onPrefetchPage={preloadPage}
@@ -1445,6 +1447,7 @@ export default function App() {
                   state={state}
                   activeDriver={activeDriver}
                   isAdmin={isAdmin}
+                  canAddEntry={canQuickEntry}
                   onSelectDriver={(driver) => {
                     setActiveDriver(driver);
                     logActivity(`Viewed Due List: ${driver}`, 'visit');
@@ -1565,14 +1568,14 @@ export default function App() {
                 onUpdateTarget={(nextTarget, effectiveYm) => {
                   const cleanYm = /^\d{4}-\d{2}$/.test(effectiveYm)
                     ? effectiveYm
-                    : new Date().toISOString().slice(0, 7);
+                    : getLocalYm();
                   const nextHistory = { ...targetHistory };
                   const hasEarlierMilestone = Object.keys(nextHistory).some((k) => k < cleanYm);
                   if (!hasEarlierMilestone && !nextHistory['2000-01'] && cleanYm > '2000-01') {
                     nextHistory['2000-01'] = target;
                   }
                   nextHistory[cleanYm] = nextTarget;
-                  const currentYmNow = new Date().toISOString().slice(0, 7);
+                  const currentYmNow = getLocalYm();
                   const resolvedCurrentTarget = getTargetForMonth(
                     currentYmNow,
                     nextTarget,
@@ -1594,7 +1597,7 @@ export default function App() {
                   const nextHistory = { ...targetHistory };
                   delete nextHistory[ymKey];
                   const remainingKeys = Object.keys(nextHistory).sort();
-                  const currentYmNow = new Date().toISOString().slice(0, 7);
+                  const currentYmNow = getLocalYm();
                   const fallback = remainingKeys.length > 0 ? nextHistory[remainingKeys[0]] : target;
                   const resolvedCurrentTarget = getTargetForMonth(
                     currentYmNow,

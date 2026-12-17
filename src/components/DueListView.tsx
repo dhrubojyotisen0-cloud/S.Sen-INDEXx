@@ -11,7 +11,7 @@ import {
   FileText,
 } from 'lucide-react';
 import type { AppState, DueEntry } from '../types/fleet';
-import { formatCurrency, formatDateDisplay } from '../data/seed';
+import { formatCurrency, formatDateDisplay, getLocalDateStr } from '../data/seed';
 import { downloadDueListPdf } from '../utils/duePdfExport';
 import { Modal } from './Modal';
 
@@ -27,6 +27,7 @@ interface DueListViewProps {
   state: AppState;
   activeDriver: string;
   isAdmin: boolean;
+  canAddEntry?: boolean;
   onSelectDriver: (driver: string) => void;
   onAddEntry: (driver: string, entry: DueEntry) => void;
   onUpdateEntry: (id: string, driver: string, entry: DueEntry) => void;
@@ -62,6 +63,7 @@ export function DueListView({
   state,
   activeDriver,
   isAdmin,
+  canAddEntry = false,
   onSelectDriver,
   onAddEntry,
   onUpdateEntry,
@@ -74,10 +76,15 @@ export function DueListView({
   onConfirm,
   onNotice,
 }: DueListViewProps) {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const allowAdd = isAdmin || canAddEntry;
+  const todayStr = getLocalDateStr();
   const drivers = Object.keys(state.dr);
   const currentDriver = drivers.includes(activeDriver) ? activeDriver : drivers[0] || '';
   const entries = state.dr[currentDriver] || [];
+  const visibleEntries = useMemo(
+    () => (isAdmin ? entries : entries.filter((r) => r.ok)),
+    [entries, isAdmin]
+  );
 
   // New Entry Modal state
   const [newOpen, setNewOpen] = useState(false);
@@ -121,42 +128,83 @@ export function DueListView({
 
   // PDF Statement Modal state (All signed-in users)
   const [pdfOpen, setPdfOpen] = useState(false);
+  const [pdfFilterMode, setPdfFilterMode] = useState<'month' | 'range'>('range');
   const [pdfMonth, setPdfMonth] = useState<string>(currentYmDefault);
+  const [pdfFromDate, setPdfFromDate] = useState<string>(`${currentYmDefault}-01`);
+  const [pdfToDate, setPdfToDate] = useState<string>(todayStr);
   const [pdfScope, setPdfScope] = useState<'current' | 'all'>('current');
-  const [pdfIncludePending, setPdfIncludePending] = useState(true);
+  const [pdfIncludePending, setPdfIncludePending] = useState(false);
   const [pdfBusy, setPdfBusy] = useState(false);
+
+  const getFullDateSpanForScope = (scope: 'current' | 'all', includePend: boolean) => {
+    const scopeDrivers =
+      scope === 'all' ? drivers : currentDriver ? [currentDriver] : [];
+    let minD = '';
+    let maxD = '';
+    scopeDrivers.forEach((d) => {
+      (state.dr[d] || []).forEach((r) => {
+        if (!includePend && !r.ok) return;
+        const dt = r.d || '';
+        if (!dt) return;
+        if (!minD || dt < minD) minD = dt;
+        if (!maxD || dt > maxD) maxD = dt;
+      });
+    });
+    return {
+      from: minD || `${currentYmDefault}-01`,
+      to: maxD && maxD > todayStr ? maxD : todayStr,
+    };
+  };
 
   const availableMonths = useMemo(() => {
     const monthSet = new Set<string>([currentYmDefault]);
     drivers.forEach((d) => {
       (state.dr[d] || []).forEach((entry) => {
+        if (!isAdmin && !entry.ok) return;
         if (entry.d && /^\d{4}-\d{2}/.test(entry.d)) {
           monthSet.add(entry.d.slice(0, 7));
         }
       });
     });
     return Array.from(monthSet).sort((a, b) => b.localeCompare(a));
-  }, [drivers, state.dr, currentYmDefault]);
+  }, [drivers, state.dr, currentYmDefault, isAdmin]);
 
-  const pdfMonthStats = useMemo(() => {
+  const effectivePdfIncludePending = isAdmin ? pdfIncludePending : false;
+
+  const pdfStats = useMemo(() => {
     const targetDrivers =
       pdfScope === 'all' ? drivers : currentDriver ? [currentDriver] : [];
     const counts: Record<string, number> = {};
     let allCount = 0;
+    let rangeCount = 0;
 
     targetDrivers.forEach((d) => {
       (state.dr[d] || []).forEach((row) => {
-        if (!pdfIncludePending && !row.ok) return;
+        if (!effectivePdfIncludePending && !row.ok) return;
         allCount++;
-        const entryYm = (row.d || '').slice(0, 7);
+        const entryDate = row.d || '';
+        const entryYm = entryDate.slice(0, 7);
         if (/^\d{4}-\d{2}$/.test(entryYm)) {
           counts[entryYm] = (counts[entryYm] || 0) + 1;
+        }
+        const afterFrom = !pdfFromDate || (entryDate && entryDate >= pdfFromDate);
+        const beforeTo = !pdfToDate || (entryDate && entryDate <= pdfToDate);
+        if (afterFrom && beforeTo) {
+          rangeCount++;
         }
       });
     });
 
-    return { counts, allCount };
-  }, [drivers, state.dr, currentDriver, pdfScope, pdfIncludePending]);
+    return { counts, allCount, rangeCount };
+  }, [
+    drivers,
+    state.dr,
+    currentDriver,
+    pdfScope,
+    effectivePdfIncludePending,
+    pdfFromDate,
+    pdfToDate,
+  ]);
 
   const pendingByDriver = useMemo(() => {
     const map: Record<string, number> = {};
@@ -232,7 +280,7 @@ export function DueListView({
     onNotice(
       isAdmin
         ? `Saved ${entryType === 'du' ? 'Due' : 'Recovery'} of Rs ${formatCurrency(amount)} for ${targetDriver}.`
-        : `Submitted ${entryType === 'du' ? 'Due' : 'Recovery'} of Rs ${formatCurrency(amount)} for ${targetDriver} (awaiting admin approval).`
+        : `Submitted ${entryType === 'du' ? 'Due' : 'Recovery'} of Rs ${formatCurrency(amount)} for ${targetDriver}. It will show in Due List once approved by Admin.`
     );
   };
 
@@ -445,6 +493,11 @@ export function DueListView({
       return;
     }
 
+    if (pdfFilterMode === 'range' && pdfFromDate && pdfToDate && pdfFromDate > pdfToDate) {
+      onNotice('"From Date" cannot be later than "To Date".');
+      return;
+    }
+
     setPdfBusy(true);
     try {
       const result = await downloadDueListPdf({
@@ -452,13 +505,18 @@ export function DueListView({
         dueMap: state.dr,
         selectedDriver: currentDriver,
         scope: pdfScope,
+        filterMode: pdfFilterMode,
         month: pdfMonth,
-        includePending: pdfIncludePending,
+        fromDate: pdfFromDate,
+        toDate: pdfToDate,
+        includePending: effectivePdfIncludePending,
       });
 
       if (result.exportedCount === 0) {
         onNotice(
-          pdfMonth === 'ALL'
+          pdfFilterMode === 'range'
+            ? 'No approved due or recovery entries found in the selected date range.'
+            : pdfMonth === 'ALL'
             ? 'No matching due or recovery entries found for PDF.'
             : `No entries found for ${formatMonthLabel(pdfMonth)}.`
         );
@@ -469,7 +527,7 @@ export function DueListView({
       onNotice(
         `Downloaded PDF (${result.exportedCount} ${
           result.exportedCount === 1 ? 'entry' : 'entries'
-        }) — ${pdfMonth === 'ALL' ? 'All Months' : formatMonthLabel(pdfMonth)}.`
+        }).`
       );
     } catch {
       onNotice('Failed to generate PDF statement. Please try again.');
@@ -480,8 +538,8 @@ export function DueListView({
 
   return (
     <div className="space-y-5">
-      {/* Pending Approval Notification Banner */}
-      {totalPendingAll > 0 && (
+      {/* Pending Approval Notification Banner (Admin only) */}
+      {isAdmin && totalPendingAll > 0 && (
         <div className="glass-panel rounded-2xl border-amber-500/35 bg-amber-500/10 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-2.5 min-w-0">
             <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-amber-500/20 text-amber-700 dark:text-amber-300">
@@ -532,7 +590,7 @@ export function DueListView({
                 }`}
               >
                 <span>{d}</span>
-                {pCount > 0 && (
+                {isAdmin && pCount > 0 && (
                   <span className="rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 text-[10px] font-mono leading-none">
                     {pCount}
                   </span>
@@ -598,14 +656,21 @@ export function DueListView({
           <button
             type="button"
             onClick={() => {
+              const initialScope: 'current' | 'all' = currentDriver ? 'current' : 'all';
+              const initialIncludePending = false;
               const nonEmptyMonth = availableMonths.find((m) =>
                 (currentDriver ? state.dr[currentDriver] || [] : []).some(
-                  (r) => (r.d || '').slice(0, 7) === m
+                  (r) => (isAdmin || r.ok) && (r.d || '').slice(0, 7) === m
                 )
               );
-              setPdfMonth(nonEmptyMonth || availableMonths[0] || currentYmDefault);
-              setPdfScope(currentDriver ? 'current' : 'all');
-              setPdfIncludePending(true);
+              const initialYm = nonEmptyMonth || availableMonths[0] || currentYmDefault;
+              const span = getFullDateSpanForScope(initialScope, initialIncludePending);
+              setPdfFilterMode('range');
+              setPdfMonth(initialYm);
+              setPdfScope(initialScope);
+              setPdfIncludePending(initialIncludePending);
+              setPdfFromDate(span.from);
+              setPdfToDate(span.to);
               setPdfOpen(true);
             }}
             className="inline-flex items-center gap-1.5 rounded-lg border border-lime-500/40 bg-lime-500/10 px-3 py-2 text-xs font-semibold text-lime-800 dark:text-lime-200 hover:bg-lime-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
@@ -614,41 +679,41 @@ export function DueListView({
             <span>Download PDF</span>
           </button>
           {isAdmin && (
-            <>
-              <button
-                type="button"
-                onClick={() => {
-                  setExportMonth(availableMonths[0] || currentYmDefault);
-                  setExportScope(currentDriver ? 'current' : 'all');
-                  setExportIncludePending(true);
-                  setExportOpen(true);
-                }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <Download className="h-3.5 w-3.5" />
-                <span>Export CSV</span>
-              </button>
-              <button
-                type="button"
-                onClick={openNewEntryModal}
-                className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
-              >
-                <Plus className="h-4 w-4" />
-                <span>New Entry</span>
-              </button>
-            </>
+            <button
+              type="button"
+              onClick={() => {
+                setExportMonth(availableMonths[0] || currentYmDefault);
+                setExportScope(currentDriver ? 'current' : 'all');
+                setExportIncludePending(true);
+                setExportOpen(true);
+              }}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Download className="h-3.5 w-3.5" />
+              <span>Export CSV</span>
+            </button>
+          )}
+          {allowAdd && (
+            <button
+              type="button"
+              onClick={openNewEntryModal}
+              className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              <Plus className="h-4 w-4" />
+              <span>New Entry</span>
+            </button>
           )}
         </div>
       </div>
 
       {/* Ledger Table */}
       <div className="glass-panel rounded-2xl overflow-hidden">
-        {entries.length === 0 ? (
+        {visibleEntries.length === 0 ? (
           <div className="p-10 text-center">
             <p className="text-sm text-slate-500 dark:text-slate-400">
-              No due or recovery entries recorded for {currentDriver || 'this person'} yet.
+              No approved due or recovery entries for {currentDriver || 'this person'} yet.
             </p>
-            {isAdmin && (
+            {allowAdd && (
               <button
                 type="button"
                 onClick={openNewEntryModal}
@@ -668,16 +733,18 @@ export function DueListView({
                   <th className="py-2.5 px-4 text-right font-semibold whitespace-nowrap">Due</th>
                   <th className="py-2.5 px-4 text-right font-semibold whitespace-nowrap">Recovery</th>
                   <th className="py-2.5 px-4 text-left font-semibold">Remarks</th>
-                  <th className="py-2.5 px-4 text-left font-semibold whitespace-nowrap">Status</th>
+                  <th className="py-2.5 px-4 text-center font-semibold whitespace-nowrap">Status</th>
                   {isAdmin && (
                     <th className="py-2.5 px-4 text-right font-semibold whitespace-nowrap">Admin</th>
                   )}
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {entries.map((row, idx) => (
+                {visibleEntries.map((row) => {
+                  const sourceIdx = entries.indexOf(row);
+                  return (
                   <tr
-                    key={row.id || `${row.d}-${idx}`}
+                    key={row.id || `${row.d}-${sourceIdx}`}
                     className={`transition-colors hover:bg-slate-50 dark:hover:bg-slate-800/40 ${
                       row.ok ? '' : 'opacity-70'
                     }`}
@@ -704,16 +771,23 @@ export function DueListView({
                     <td className="py-2.5 px-4 text-slate-700 dark:text-slate-300">
                       {row.r || '—'}
                     </td>
-                    <td className="py-2.5 px-4 whitespace-nowrap">
+                    <td className="py-2.5 px-4 whitespace-nowrap text-center">
                       {row.ok ? (
-                        <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-medium">
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Approved
+                        <span
+                          title="Approved"
+                          aria-label="Approved"
+                          className="inline-flex items-center justify-center text-emerald-600 dark:text-emerald-400"
+                        >
+                          <CheckCircle2 className="h-4 w-4" />
                         </span>
                       ) : (
-                        <span className="inline-flex items-center gap-1 text-amber-600 dark:text-amber-400 font-medium">
+                        <span
+                          title="Pending Admin Approval"
+                          aria-label="Pending Admin Approval"
+                          className="inline-flex items-center justify-center gap-1 text-amber-600 dark:text-amber-400 font-medium"
+                        >
                           <Clock className="h-3.5 w-3.5" />
-                          Pending
+                          <span>Pending</span>
                         </span>
                       )}
                     </td>
@@ -723,7 +797,7 @@ export function DueListView({
                           <button
                             type="button"
                             onClick={() => {
-                              onApproveEntry(currentDriver, idx);
+                              onApproveEntry(currentDriver, sourceIdx);
                               onNotice(`Approved entry for ${currentDriver}.`);
                             }}
                             className="text-emerald-600 dark:text-emerald-400 hover:underline font-medium"
@@ -745,7 +819,7 @@ export function DueListView({
                           type="button"
                           onClick={() =>
                             onConfirm('Delete this due / recovery entry?', () => {
-                              onDeleteEntry(currentDriver, idx);
+                              onDeleteEntry(currentDriver, sourceIdx);
                               onNotice(`Deleted entry from ${currentDriver}.`);
                             })
                           }
@@ -756,29 +830,35 @@ export function DueListView({
                       </td>
                     )}
                   </tr>
-                ))}
+                  );
+                })}
               </tbody>
-              <tfoot>
-                <tr className="border-t-2 border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-800/60 font-semibold">
-                  <td className="py-3 px-4 text-left text-slate-900 dark:text-slate-100">TOTAL</td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums text-red-600 dark:text-red-400">
-                    Rs {formatCurrency(totalDue)}
-                  </td>
-                  <td className="py-3 px-4 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400">
-                    Rs {formatCurrency(totalRecovery)}
-                  </td>
-                  <td
-                    colSpan={isAdmin ? 3 : 2}
-                    className="py-3 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100"
-                  >
-                    Balance: Rs {formatCurrency(totalDue - totalRecovery)}
-                  </td>
-                </tr>
-              </tfoot>
             </table>
           </div>
         )}
       </div>
+
+      {/* Fixed / Sticky Bottom TOTAL Bar (remains pinned while scrolling up/down) */}
+      {visibleEntries.length > 0 && (
+        <div className="sticky bottom-2 sm:bottom-3 z-20 rounded-2xl border-2 border-lime-500/35 bg-white/95 dark:bg-slate-900/95 backdrop-blur-md px-4 py-3 shadow-[0_-6px_22px_rgba(0,0,0,0.14)]">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 text-xs sm:text-sm font-semibold">
+            <span className="text-slate-900 dark:text-slate-100 uppercase tracking-wide">
+              TOTAL{currentDriver ? ` · ${currentDriver}` : ''}
+            </span>
+            <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
+              <span className="text-red-600 dark:text-red-400">
+                Due: Rs {formatCurrency(totalDue)}
+              </span>
+              <span className="text-emerald-600 dark:text-emerald-400">
+                Rec: Rs {formatCurrency(totalRecovery)}
+              </span>
+              <span className="rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-slate-900 dark:text-white">
+                Balance: Rs {formatCurrency(totalDue - totalRecovery)}
+              </span>
+            </div>
+          </div>
+        </div>
+      )}
 
       {/* Add Due / Recovery Modal */}
       <Modal
@@ -857,6 +937,12 @@ export function DueListView({
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
             />
           </div>
+
+          {!isAdmin && (
+            <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-300">
+              Note: Submitted entries stay hidden until reviewed and approved by Admin.
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -1205,45 +1291,126 @@ export function DueListView({
         </form>
       </Modal>
 
-      {/* Monthly Due List PDF Statement Modal */}
+      {/* Due List PDF Statement Modal (Available to all signed-in users) */}
       <Modal
         open={pdfOpen}
         onClose={() => setPdfOpen(false)}
-        title="Download Monthly Due List (PDF)"
+        title="Download Due List (PDF)"
         maxWidthClass="max-w-sm"
       >
         <form onSubmit={handleDownloadPdf} className="space-y-4">
           <div>
-            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-              Select Month (Single Month)
-            </label>
-            <select
-              value={pdfMonth}
-              onChange={(e) => setPdfMonth(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
-            >
-              {availableMonths.map((ym) => {
-                const count = pdfMonthStats.counts[ym] || 0;
-                return (
-                  <option key={ym} value={ym}>
-                    {formatMonthLabel(ym)} ({count} {count === 1 ? 'entry' : 'entries'})
-                  </option>
-                );
-              })}
-              <option value="ALL">
-                All Months ({pdfMonthStats.allCount}{' '}
-                {pdfMonthStats.allCount === 1 ? 'entry' : 'entries'})
-              </option>
-            </select>
+            <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
+              Period Selection
+            </span>
+            <div className="grid grid-cols-2 gap-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+              <button
+                type="button"
+                onClick={() => setPdfFilterMode('range')}
+                className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                  pdfFilterMode === 'range'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                From – To Date
+              </button>
+              <button
+                type="button"
+                onClick={() => setPdfFilterMode('month')}
+                className={`rounded-md py-1.5 text-xs font-semibold transition-colors ${
+                  pdfFilterMode === 'month'
+                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
+                    : 'text-slate-600 dark:text-slate-400'
+                }`}
+              >
+                Single Month
+              </button>
+            </div>
           </div>
+
+          {pdfFilterMode === 'range' ? (
+            <div className="space-y-2">
+              <div className="flex items-center justify-between">
+                <span className="text-[11px] text-slate-500 dark:text-slate-400">
+                  Select start &amp; end dates
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const span = getFullDateSpanForScope(pdfScope, effectivePdfIncludePending);
+                    setPdfFromDate(span.from);
+                    setPdfToDate(span.to);
+                  }}
+                  className="text-[11px] font-semibold text-lime-700 dark:text-lime-300 hover:underline cursor-pointer"
+                >
+                  Full History
+                </button>
+              </div>
+              <div className="grid grid-cols-2 gap-3">
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    From Date
+                  </label>
+                  <input
+                    type="date"
+                    value={pdfFromDate}
+                    onChange={(e) => setPdfFromDate(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                    To Date
+                  </label>
+                  <input
+                    type="date"
+                    value={pdfToDate}
+                    onChange={(e) => setPdfToDate(e.target.value)}
+                    className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 text-xs font-mono text-slate-900 dark:text-slate-100"
+                  />
+                </div>
+              </div>
+            </div>
+          ) : (
+            <div>
+              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                Select Month
+              </label>
+              <select
+                value={pdfMonth}
+                onChange={(e) => setPdfMonth(e.target.value)}
+                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+              >
+                {availableMonths.map((ym) => {
+                  const count = pdfStats.counts[ym] || 0;
+                  return (
+                    <option key={ym} value={ym}>
+                      {formatMonthLabel(ym)} ({count} {count === 1 ? 'entry' : 'entries'})
+                    </option>
+                  );
+                })}
+                <option value="ALL">
+                  All Months ({pdfStats.allCount}{' '}
+                  {pdfStats.allCount === 1 ? 'entry' : 'entries'})
+                </option>
+              </select>
+            </div>
+          )}
 
           <div>
             <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-              Person / Driver
+              Person / Name
             </label>
             <select
               value={pdfScope}
-              onChange={(e) => setPdfScope(e.target.value as 'current' | 'all')}
+              onChange={(e) => {
+                const nextScope = e.target.value as 'current' | 'all';
+                setPdfScope(nextScope);
+                const span = getFullDateSpanForScope(nextScope, effectivePdfIncludePending);
+                setPdfFromDate(span.from);
+                setPdfToDate(span.to);
+              }}
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
             >
               {currentDriver && (
@@ -1253,15 +1420,36 @@ export function DueListView({
             </select>
           </div>
 
-          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
-            <input
-              type="checkbox"
-              checked={pdfIncludePending}
-              onChange={(e) => setPdfIncludePending(e.target.checked)}
-              className="h-4 w-4 rounded border-slate-300 accent-lime-500 text-lime-600"
-            />
-            <span>Include pending entries awaiting approval</span>
-          </label>
+          {isAdmin && (
+            <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+              <input
+                type="checkbox"
+                checked={pdfIncludePending}
+                onChange={(e) => setPdfIncludePending(e.target.checked)}
+                className="h-4 w-4 rounded border-slate-300 accent-lime-500 text-lime-600"
+              />
+              <span>Include pending entries awaiting approval</span>
+            </label>
+          )}
+
+          {pdfFilterMode === 'range' &&
+          pdfFromDate &&
+          pdfToDate &&
+          pdfFromDate > pdfToDate ? (
+            <div className="rounded-lg border border-rose-500/30 bg-rose-500/10 px-3 py-2 text-xs font-medium text-rose-700 dark:text-rose-300">
+              &ldquo;From Date&rdquo; cannot be later than &ldquo;To Date&rdquo;.
+            </div>
+          ) : (
+            <div className="rounded-lg bg-slate-100/80 dark:bg-slate-800/60 px-3 py-2 text-xs text-slate-600 dark:text-slate-300 font-mono">
+              {pdfFilterMode === 'range'
+                ? `${pdfStats.rangeCount} ${pdfStats.rangeCount === 1 ? 'entry' : 'entries'} in selected date range`
+                : pdfMonth === 'ALL'
+                ? `${pdfStats.allCount} ${pdfStats.allCount === 1 ? 'entry' : 'entries'} across all months`
+                : `${pdfStats.counts[pdfMonth] || 0} ${
+                    (pdfStats.counts[pdfMonth] || 0) === 1 ? 'entry' : 'entries'
+                  } in ${formatMonthLabel(pdfMonth)}`}
+            </div>
+          )}
 
           <div className="flex justify-end gap-2 pt-2">
             <button
@@ -1273,7 +1461,11 @@ export function DueListView({
             </button>
             <button
               type="submit"
-              disabled={pdfBusy}
+              disabled={
+                pdfBusy ||
+                (pdfFilterMode === 'range' &&
+                  Boolean(pdfFromDate && pdfToDate && pdfFromDate > pdfToDate))
+              }
               className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] disabled:opacity-60 cursor-pointer"
             >
               <FileText className="h-4 w-4" />

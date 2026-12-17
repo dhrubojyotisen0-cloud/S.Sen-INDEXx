@@ -49,10 +49,10 @@ const ROLE_META: Record<
   viewer: {
     label: 'General (View Only)',
     shortLabel: 'View Only',
-    desc: 'View all tabs only. No Quick Entry or edits anywhere.',
+    desc: 'View all tabs & download Due List PDFs. No Quick Entry or edits anywhere.',
     permissions: [
-      'View Dashboard, Income, Revenue, Maintenance, Due List & mParivahan',
-      'Cannot submit Quick Entry or add/edit/delete any data',
+      'View Dashboard, Income, Revenue, Maintenance, Due List, Live Tracking & mParivahan',
+      'Download approved Due List statements (PDF); cannot submit or edit any data',
       'Sign-in, sign-out, and page visits are logged in activity history',
     ],
     badgeClass:
@@ -61,11 +61,11 @@ const ROLE_META: Record<
   manager: {
     label: 'Manager',
     shortLabel: 'Manager',
-    desc: 'Quick Entry + full mParivahan access + view all ledgers.',
+    desc: 'Quick Entry + Due List entry submission + full mParivahan control.',
     permissions: [
-      'Submit Quick Entry (append-only new daily collections)',
+      'Submit Quick Entry (append-only) and new Due/Recovery entries (shown after Admin approval)',
       'Full mParivahan control (scan, upload, edit, update & delete docs)',
-      'View-only access on Income, Revenue, Maintenance & Due List',
+      'View Income, Revenue, Maintenance, Live Tracking & download approved Due List PDFs',
     ],
     badgeClass:
       'border border-lime-500/40 bg-lime-500/15 text-lime-800 dark:text-lime-200',

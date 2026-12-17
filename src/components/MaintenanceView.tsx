@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Plus, Eye, AlertTriangle, CheckCircle2, ImagePlus, Trash2, RefreshCw } from 'lucide-react';
 import type { AppState, MaintenanceEntry } from '../types/fleet';
-import { formatCurrency, formatDateDisplay } from '../data/seed';
+import { formatCurrency, formatDateDisplay, getLocalDateStr } from '../data/seed';
 import { isSafeImageDataUrl } from '../utils/docStatus';
 import { Modal } from './Modal';
 
@@ -37,7 +37,7 @@ export function MaintenanceView({
 
   const [formState, setFormState] = useState<MaintenanceEntry>({
     v: vehicles[0] || '',
-    d: new Date().toISOString().slice(0, 10),
+    d: getLocalDateStr(),
     p: 0,
     c: 0,
     b: '',
@@ -54,7 +54,7 @@ export function MaintenanceView({
     setEditIndex(null);
     setFormState({
       v: defaultVeh,
-      d: new Date().toISOString().slice(0, 10),
+      d: getLocalDateStr(),
       p: lastForVeh ? lastForVeh.c : 0,
       c: 0,
       b: '',

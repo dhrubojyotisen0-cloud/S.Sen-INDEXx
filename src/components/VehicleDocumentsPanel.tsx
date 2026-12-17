@@ -39,6 +39,7 @@ import {
   type DocStatusEval,
   type VehicleSummaryRow,
 } from '../utils/docStatus';
+import { getLocalDateStr } from '../data/seed';
 import { Modal } from './Modal';
 import { ModuleLogo } from './ModuleLogo';
 
@@ -220,7 +221,7 @@ export function VehicleDocumentsPanel({
       fuelType: meta.fuelType ? meta.fuelType.toUpperCase() : existingRecord?.fuelType,
       vehicleAge: resolvedAge,
       registrationDate: resolvedRegDate,
-      updatedAt: new Date().toISOString().slice(0, 10),
+      updatedAt: getLocalDateStr(),
       screenshot: thumbDataUrl || existingRecord?.screenshot,
       items: Array.from(mergedItemsMap.values()),
     };
@@ -324,7 +325,7 @@ export function VehicleDocumentsPanel({
               {
                 id: `${Date.now()}-0`,
                 docType: 'RC',
-                validUpto: cleanRegDate || new Date().toISOString().slice(0, 10),
+                validUpto: cleanRegDate || getLocalDateStr(),
                 rawText: 'RC Details',
               },
             ];
@@ -438,7 +439,7 @@ export function VehicleDocumentsPanel({
         fuelType: editRecordModal.fuelType.trim().toUpperCase() || undefined,
         vehicleAge: cleanAge,
         registrationDate: cleanRegDate,
-        updatedAt: new Date().toISOString().slice(0, 10),
+        updatedAt: getLocalDateStr(),
         items: cleanItems,
       },
       'edit'
@@ -1050,7 +1051,7 @@ export function VehicleDocumentsPanel({
                         {
                           id: `${Date.now()}`,
                           docType: 'Fitness',
-                          validUpto: new Date().toISOString().slice(0, 10),
+                          validUpto: getLocalDateStr(),
                         },
                       ],
                     })

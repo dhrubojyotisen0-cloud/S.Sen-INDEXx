@@ -6,7 +6,9 @@ import {
   MONTHS,
   formatCurrency,
   getLatestPopulatedMonth,
+  getLocalYm,
   getTargetForMonth,
+  getYearOptions,
   ikey,
 } from '../data/seed';
 import { DonutChart, HorizontalBarChart } from './Charts';
@@ -103,7 +105,7 @@ export function IncomeView({
     const avgActive = activeDaysSet.size > 0 ? Math.round(total / activeDaysSet.size) : 0;
 
     // Avg/Day till current date (if current month) vs previous month
-    const todayYm = now.toISOString().slice(0, 7);
+    const todayYm = getLocalYm(now);
     const cut = ym === todayYm ? now.getDate() : daysInMonth;
     const prevDate = new Date(y, m - 2, 1);
     const prevYm = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
@@ -245,7 +247,7 @@ export function IncomeView({
               }
               className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none min-w-[100px]"
             >
-              {[2025, 2026, 2027, 2028].map((yr) => (
+              {getYearOptions(y).map((yr) => (
                 <option key={yr} value={yr}>
                   {yr}
                 </option>
@@ -268,6 +270,15 @@ export function IncomeView({
             <button
               type="button"
               onClick={() => {
+                const todayNow = new Date();
+                const currentYmNow = getLocalYm(todayNow);
+                setNeYear(y);
+                setNeMonth(m);
+                setNeDay(
+                  ym === currentYmNow
+                    ? todayNow.getDate()
+                    : Math.min(neDay, daysInMonth)
+                );
                 setNeVeh(activeVehicles[0]?.n || '');
                 setNewEntryOpen(true);
               }}
@@ -566,7 +577,10 @@ export function IncomeView({
                 onChange={(e) => setNeDay(Number(e.target.value))}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
               >
-                {Array.from({ length: 31 }, (_, i) => i + 1).map((d) => (
+                {Array.from(
+                  { length: new Date(neYear, neMonth, 0).getDate() },
+                  (_, i) => i + 1
+                ).map((d) => (
                   <option key={d} value={d}>
                     {d}
                   </option>
@@ -574,7 +588,12 @@ export function IncomeView({
               </select>
               <select
                 value={neMonth}
-                onChange={(e) => setNeMonth(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextM = Number(e.target.value);
+                  const maxDay = new Date(neYear, nextM, 0).getDate();
+                  setNeMonth(nextM);
+                  if (neDay > maxDay) setNeDay(maxDay);
+                }}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 text-sm text-slate-900 dark:text-slate-100"
               >
                 {MONTHS.map((label, idx) => (
@@ -585,10 +604,15 @@ export function IncomeView({
               </select>
               <select
                 value={neYear}
-                onChange={(e) => setNeYear(Number(e.target.value))}
+                onChange={(e) => {
+                  const nextY = Number(e.target.value);
+                  const maxDay = new Date(nextY, neMonth, 0).getDate();
+                  setNeYear(nextY);
+                  if (neDay > maxDay) setNeDay(maxDay);
+                }}
                 className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-2.5 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
               >
-                {[2025, 2026, 2027, 2028].map((yr) => (
+                {getYearOptions(neYear).map((yr) => (
                   <option key={yr} value={yr}>
                     {yr}
                   </option>

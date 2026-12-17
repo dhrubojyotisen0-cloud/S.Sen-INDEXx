@@ -191,11 +191,31 @@ export const formatCurrency = (x: number | string | undefined) =>
 export const formatDateDisplay = (d: string) =>
   d ? d.split('-').reverse().join('/') : '';
 
+export function getLocalDateStr(d: Date = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(
+    d.getDate()
+  ).padStart(2, '0')}`;
+}
+
+export function getLocalYm(d: Date = new Date()): string {
+  return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}`;
+}
+
+export function getYearOptions(selectedYear?: number): number[] {
+  const maxYear = Math.max(2028, new Date().getFullYear() + 2, selectedYear || 0);
+  const minYear = Math.min(2025, selectedYear || 2025);
+  const years: number[] = [];
+  for (let yr = minYear; yr <= maxYear; yr++) {
+    years.push(yr);
+  }
+  return years;
+}
+
 export const getLatestPopulatedMonth = (inc: Record<string, Record<string, number>>): string => {
   const keys = Object.keys(inc)
     .filter((k) => Object.keys(inc[k] || {}).length > 0)
     .sort();
-  return keys.length > 0 ? keys[keys.length - 1] : new Date().toISOString().slice(0, 7);
+  return keys.length > 0 ? keys[keys.length - 1] : getLocalYm();
 };
 
 export function getTargetForMonth(

@@ -22,6 +22,7 @@ import {
   applyHistoricalImports,
   formatCurrency,
   formatDateDisplay,
+  getLocalDateStr,
   getTargetForMonth,
   ikey,
 } from '../data/seed';
@@ -116,7 +117,7 @@ export function AdminView({
   onConfirm,
   onNotice,
 }: AdminViewProps) {
-  const todayStr = new Date().toISOString().slice(0, 10);
+  const todayStr = getLocalDateStr();
   const currentYmDefault = todayStr.slice(0, 7);
 
   const [targetEffectiveYm, setTargetEffectiveYm] = useState(currentYmDefault);
@@ -574,7 +575,7 @@ export function AdminView({
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
     a.href = url;
-    a.download = `vehicle-accounts-backup-${new Date().toISOString().slice(0, 10)}.json`;
+    a.download = `vehicle-accounts-backup-${getLocalDateStr()}.json`;
     a.click();
     URL.revokeObjectURL(url);
   };
@@ -1230,29 +1231,6 @@ export function AdminView({
                           Rs {formatCurrency(row.amount)}
                         </td>
                         <td className="py-2 px-3 text-right whitespace-nowrap space-x-2 text-xs">
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onSetIncomeCell(
-                                incYm,
-                                row.day,
-                                row.vehicle,
-                                Math.max(0, row.amount - 50) || null
-                              )
-                            }
-                            className="font-mono text-slate-600 dark:text-slate-300 hover:underline"
-                          >
-                            -50
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onSetIncomeCell(incYm, row.day, row.vehicle, row.amount + 50)
-                            }
-                            className="font-mono text-slate-600 dark:text-slate-300 hover:underline"
-                          >
-                            +50
-                          </button>
                           <button
                             type="button"
                             onClick={() => {

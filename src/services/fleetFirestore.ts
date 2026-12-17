@@ -37,7 +37,7 @@ import type {
   Vehicle,
   VehicleDocRecord,
 } from '../types/fleet';
-import { ikey } from '../data/seed';
+import { getLocalDateStr, ikey } from '../data/seed';
 import { isSafeImageDataUrl } from '../utils/docStatus';
 import { normalizeSafeTrackingUrl, sanitizeLinkedGmail } from '../utils/trackingUrl';
 
@@ -159,7 +159,7 @@ function sanitizeMaintenancePayload(
     id,
     fleetId: FLEET_ID,
     v: String(entry.v || '').trim().slice(0, 32) || '4532',
-    d: String(entry.d || new Date().toISOString().slice(0, 10)).trim().slice(0, 16),
+    d: String(entry.d || getLocalDateStr()).trim().slice(0, 16),
     p: Math.max(0, Math.min(10000000, Number(entry.p) || 0)),
     c: Math.max(0, Math.min(10000000, Number(entry.c) || 0)),
     b: String(entry.b || '').trim().slice(0, 80),
@@ -182,7 +182,7 @@ function sanitizeVehicleDocPayload(
     plateKey,
     fleetId: FLEET_ID,
     vehicle: String(record.vehicle || plateKey).trim().slice(0, 40),
-    updatedDate: String(record.updatedAt || new Date().toISOString().slice(0, 10)).trim().slice(0, 20),
+    updatedDate: String(record.updatedAt || getLocalDateStr()).trim().slice(0, 20),
     items: (record.items || []).slice(0, 20).map((it, idx) => ({
       id: String(it.id || `${Date.now()}-${idx}`).slice(0, 60),
       docType: String(it.docType || 'Document').trim().slice(0, 40),
@@ -665,7 +665,7 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
 
   const mtPath = `fleets/${FLEET_ID}/maintenance`;
   const unsubMt = onSnapshot(
-    query(collection(db, mtPath), where('fleetId', '==', FLEET_ID), limit(300)),
+    query(collection(db, mtPath), where('fleetId', '==', FLEET_ID), limit(1000)),
     (snap) => {
       const list: Array<MaintenanceEntry & { _ts: number }> = [];
       snap.forEach((docSnap) => {
@@ -701,7 +701,7 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
 
   const duePath = `fleets/${FLEET_ID}/dueEntries`;
   const unsubDue = onSnapshot(
-    query(collection(db, duePath), where('fleetId', '==', FLEET_ID), limit(500)),
+    query(collection(db, duePath), where('fleetId', '==', FLEET_ID), limit(2000)),
     (snap) => {
       const grouped: Record<string, Array<DueEntry & { _ts: number }>> = {};
       snap.forEach((docSnap) => {
@@ -1094,7 +1094,7 @@ export async function onboardVehicleCloud(params: OnboardVehicleParams): Promise
     throw new Error('Enter a valid vehicle number.');
   }
 
-  const today = new Date().toISOString().slice(0, 10);
+  const today = getLocalDateStr();
   const newVehObj: Vehicle = {
     n: cleanName,
     e: Math.max(0, Number(params.dailyAmount) || 0),
@@ -1560,7 +1560,7 @@ export async function registerDuePersonCloud(params: {
       id: dueId,
       fleetId: FLEET_ID,
       driver: cleanName,
-      d: String(params.date || new Date().toISOString().slice(0, 10)).slice(0, 16),
+      d: String(params.date || getLocalDateStr()).slice(0, 16),
       du: params.type === 're' ? 0 : amt,
       re: params.type === 're' ? amt : 0,
       r: cleanRemarks || 'New registration',
