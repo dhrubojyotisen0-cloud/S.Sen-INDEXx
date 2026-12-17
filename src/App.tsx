@@ -93,7 +93,7 @@ import { ConfirmDialog, NoticeDialog } from './components/Modal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ModuleLogo, type ModuleLogoVariant } from './components/ModuleLogo';
-import { AutoMechanicLoader } from './components/AutoMechanicLoader';
+import { AppBootLoader } from './components/AppBootLoader';
 import {
   computeMparivahanAlerts,
   computeRevenuePaceAlert,
@@ -117,6 +117,11 @@ import {
 import { runPageNavigationTransition } from './utils/pageTransition';
 import { useRubberBandScroll } from './utils/useRubberBandScroll';
 import {
+  loadUiTapSoundEnabled,
+  playUiTapSound,
+  saveUiTapSoundEnabled,
+} from './utils/uiSound';
+import {
   getNotificationPermission,
   hasDispatchedNotifId,
   isIOSDevice,
@@ -139,6 +144,17 @@ const ACTIVE_SESSION_PAGE_KEY = 'va_session_page_v1';
 const ACTIVE_YM_KEY = 'va_active_ym_v1';
 const ACTIVE_YEAR_KEY = 'va_active_year_v1';
 const ACTIVE_DRIVER_KEY = 'va_active_driver_v1';
+const LAST_USER_NAME_KEY = 'va_last_user_name_v1';
+
+function loadLastUserName(): string {
+  try {
+    const saved = localStorage.getItem(LAST_USER_NAME_KEY);
+    if (saved && saved.trim()) return saved.trim();
+  } catch {
+    // Ignore storage read errors
+  }
+  return 'APNA AUTO';
+}
 
 function loadInitialPage(): PageView {
   try {
@@ -291,6 +307,9 @@ export default function App() {
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
   const [loginOpen, setLoginOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
+  const [bootDone, setBootDone] = useState(false);
+  const [cachedDisplayName, setCachedDisplayName] = useState<string>(() => loadLastUserName());
+  const [tapSoundEnabled, setTapSoundEnabled] = useState<boolean>(() => loadUiTapSoundEnabled());
   const [notifications, setNotifications] = useState<FleetNotificationRecord[]>([]);
   const [notifPrefs, setNotifPrefs] = useState<DeviceNotificationPrefs>(() =>
     loadDeviceNotificationPrefs()
@@ -364,12 +383,38 @@ export default function App() {
     root.style.fontSize = `${uiSettings.fs}px`;
   }, [uiSettings]);
 
+  // Global subtle "pik" micro-interaction sound on icon, card, tab, and button clicks
+  useEffect(() => {
+    if (!tapSoundEnabled) return;
+    const handleInteractiveClick = (evt: MouseEvent) => {
+      if (!(evt.target instanceof Element)) return;
+      const trigger = evt.target.closest(
+        'button:not(:disabled), [role="button"]:not([aria-disabled="true"]), a[href], summary, input[type="checkbox"], input[type="radio"]'
+      );
+      if (!trigger) return;
+      const isAccent = trigger.classList.contains('glass-btn-accent');
+      playUiTapSound(isAccent ? 'accent' : 'tap');
+    };
+    document.addEventListener('click', handleInteractiveClick, { capture: true, passive: true });
+    return () => document.removeEventListener('click', handleInteractiveClick, { capture: true });
+  }, [tapSoundEnabled]);
+
   // Firebase Auth listener (mount once — never tear down on navigation)
   useEffect(() => {
     const unsub = onAuthStateChanged(auth, (nextUser) => {
       setUser(nextUser);
       setAuthReady(true);
-      if (!nextUser) {
+      if (nextUser) {
+        const name =
+          nextUser.displayName?.trim() ||
+          (nextUser.email ? nextUser.email.split('@')[0] : 'APNA AUTO');
+        setCachedDisplayName(name);
+        try {
+          localStorage.setItem(LAST_USER_NAME_KEY, name);
+        } catch {
+          // Ignore storage write errors
+        }
+      } else {
         joinedUidRef.current = null;
         setMemberRole('viewer');
         setMembers([]);
@@ -378,6 +423,7 @@ export default function App() {
         seenStreamIdsRef.current.clear();
         autoPromptAttemptedRef.current = false;
         setCloudReady(false);
+        setBootDone(false);
       }
     });
     return unsub;
@@ -1076,20 +1122,12 @@ export default function App() {
     });
   };
 
-  // Auth loading / Google Sign-In Gate
-  if (!authReady) {
-    return (
-      <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
-        <AutoMechanicLoader
-          showLogo
-          label="Starting APNA AUTO…"
-          sublabel="Checking your session"
-        />
-      </div>
-    );
-  }
+  const accountDisplayName = user
+    ? user.displayName?.trim() || (user.email ? user.email.split('@')[0] : 'User')
+    : cachedDisplayName;
 
-  if (!user) {
+  // Google Sign-In Gate (only once auth resolves with no active session)
+  if (authReady && !user) {
     return (
       <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
         <div className="glass-panel max-w-md w-full rounded-2xl p-6 sm:p-7 space-y-5 text-center">
@@ -1117,12 +1155,13 @@ export default function App() {
           )}
 
           {authLoading ? (
-            <div className="rounded-2xl border border-lime-500/25 bg-lime-500/8 px-4 py-3">
-              <AutoMechanicLoader
-                compact
-                label="Signing you in…"
-                sublabel="Preparing your fleet dashboard"
-              />
+            <div className="rounded-xl border border-lime-500/25 bg-lime-500/8 px-4 py-3.5 space-y-2.5">
+              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
+                Signing you in…
+              </p>
+              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/12">
+                <div className="boot-bar-shimmer h-full rounded-full pace-progress-bar" />
+              </div>
             </div>
           ) : (
             <button
@@ -1141,21 +1180,23 @@ export default function App() {
     );
   }
 
-  if (!cloudReady) {
+  // Creative Scramble-Name -> 100% -> Green Checkmark Portal Loader
+  if (!authReady || !user || !cloudReady || !bootDone) {
     return (
-      <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
-        <AutoMechanicLoader
-          showLogo
-          label="Loading workspace…"
-          sublabel="Syncing live fleet data"
-        />
-      </div>
+      <AppBootLoader
+        userName={accountDisplayName}
+        ready={Boolean(authReady && user && cloudReady)}
+        onReveal={(origin) => {
+          runPageNavigationTransition({
+            origin,
+            commitState: () => {
+              setBootDone(true);
+            },
+          });
+        }}
+      />
     );
   }
-
-  const accountDisplayName =
-    user.displayName?.trim() ||
-    (user.email ? user.email.split('@')[0] : 'User');
 
   const navItems: {
     id: PageView;
@@ -1725,6 +1766,15 @@ export default function App() {
         userEmail={user.email}
         notifEnabled={notifPrefs.enabled}
         onToggleNotifEnabled={handleToggleNotifEnabled}
+        tapSoundEnabled={tapSoundEnabled}
+        onToggleTapSound={() => {
+          setTapSoundEnabled((prev) => {
+            const next = !prev;
+            saveUiTapSoundEnabled(next);
+            if (next) playUiTapSound('accent');
+            return next;
+          });
+        }}
         onToggleTheme={(event) => {
           const nextTheme = uiSettings.theme === 'dark' ? 'light' : 'dark';
           runThemeWipeTransition({

@@ -10,6 +10,8 @@ import {
   Users,
   Bell,
   BellOff,
+  Volume2,
+  VolumeX,
 } from 'lucide-react';
 import type { AppSettings, PageView, UserRole } from '../types/fleet';
 import { PWAInstallButton } from './PWAInstallButton';
@@ -23,6 +25,8 @@ interface SettingsModalProps {
   userEmail?: string | null;
   notifEnabled: boolean;
   onToggleNotifEnabled: () => void;
+  tapSoundEnabled: boolean;
+  onToggleTapSound: () => void;
   onToggleTheme: (event?: React.MouseEvent<HTMLButtonElement>) => void;
   onChangeFontSize: (fs: number) => void;
   onOpenLogin: () => void;
@@ -54,6 +58,8 @@ export function SettingsModal({
   userEmail,
   notifEnabled,
   onToggleNotifEnabled,
+  tapSoundEnabled,
+  onToggleTapSound,
   onToggleTheme,
   onChangeFontSize,
   onOpenLogin,
@@ -119,6 +125,47 @@ export function SettingsModal({
                 <span
                   className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
                     notifEnabled ? 'translate-x-4.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+            </span>
+          </button>
+        </div>
+
+        <div>
+          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
+            Sound Effects
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={tapSoundEnabled}
+            onClick={onToggleTapSound}
+            className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              {tapSoundEnabled ? (
+                <Volume2 className="h-4 w-4 text-emerald-500" />
+              ) : (
+                <VolumeX className="h-4 w-4 text-slate-400" />
+              )}
+              <span>Tap Sounds</span>
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                {tapSoundEnabled ? 'On' : 'Off'}
+              </span>
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  tapSoundEnabled
+                    ? 'bg-emerald-500'
+                    : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                    tapSoundEnabled ? 'translate-x-4.5' : 'translate-x-0.5'
                   }`}
                 />
               </span>

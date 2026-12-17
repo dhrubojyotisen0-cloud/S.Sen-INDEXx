@@ -1,8 +1,15 @@
 import type React from 'react';
 import { flushSync } from 'react-dom';
 
+export interface PageTransitionOrigin {
+  x: number;
+  y: number;
+  startRadius?: number;
+}
+
 export interface PageTransitionOptions {
   event?: React.SyntheticEvent | MouseEvent | null;
+  origin?: PageTransitionOrigin | null;
   commitState: () => void;
 }
 
@@ -12,8 +19,21 @@ function prefersReducedMotion(): boolean {
 }
 
 function resolveOriginCoords(
-  event?: React.SyntheticEvent | MouseEvent | null
+  event?: React.SyntheticEvent | MouseEvent | null,
+  explicitOrigin?: PageTransitionOrigin | null
 ): { x: number; y: number; startRadius: number } {
+  if (
+    explicitOrigin &&
+    Number.isFinite(explicitOrigin.x) &&
+    Number.isFinite(explicitOrigin.y)
+  ) {
+    return {
+      x: explicitOrigin.x,
+      y: explicitOrigin.y,
+      startRadius: explicitOrigin.startRadius ?? 28,
+    };
+  }
+
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   let x = vw / 2;
@@ -105,6 +125,7 @@ let activeViewTransition: { skipTransition?: () => void } | null = null;
  */
 export function runPageNavigationTransition({
   event,
+  origin,
   commitState,
 }: PageTransitionOptions): void {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
@@ -118,7 +139,7 @@ export function runPageNavigationTransition({
     return;
   }
 
-  const { x, y, startRadius } = resolveOriginCoords(event);
+  const { x, y, startRadius } = resolveOriginCoords(event, origin);
   const vw = window.innerWidth;
   const vh = window.innerHeight;
   const endRadius = Math.hypot(Math.max(x, vw - x), Math.max(y, vh - y));
