@@ -1,4 +1,4 @@
-import { Suspense, lazy, useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -78,7 +78,15 @@ import {
   updateMaintenanceCloud,
 } from './services/fleetFirestore';
 import { DashboardView } from './components/DashboardView';
-import type { DuePersonRegistrationInput } from './components/DueListView';
+import { QuickEntryView } from './components/QuickEntryView';
+import { IncomeView } from './components/IncomeView';
+import { RevenueView } from './components/RevenueView';
+import { MaintenanceView } from './components/MaintenanceView';
+import { DueListView, type DuePersonRegistrationInput } from './components/DueListView';
+import { VehicleDocumentsPanel } from './components/VehicleDocumentsPanel';
+import { LiveTrackingView } from './components/LiveTrackingView';
+import { UsersView } from './components/UsersView';
+import { AdminView } from './components/AdminView';
 import { LoginModal } from './components/LoginModal';
 import { SettingsModal } from './components/SettingsModal';
 import { ConfirmDialog, NoticeDialog } from './components/Modal';
@@ -101,6 +109,13 @@ import {
   replacePageHistory,
   setTrackedCurrentPage,
 } from './utils/appHistory';
+import { applyThemeToDom, runThemeWipeTransition } from './utils/themeTransition';
+import {
+  applyPaceThemeVarsToDom,
+  computeTargetPaceMetrics,
+} from './utils/targetPaceColor';
+import { runPageNavigationTransition } from './utils/pageTransition';
+import { useRubberBandScroll } from './utils/useRubberBandScroll';
 import {
   getNotificationPermission,
   hasDispatchedNotifId,
@@ -116,54 +131,6 @@ import {
   showDeviceNotification,
   type DeviceNotificationPrefs,
 } from './services/deviceNotifications';
-
-const loadQuickEntryView = () =>
-  import('./components/QuickEntryView').then((m) => ({ default: m.QuickEntryView }));
-const loadIncomeView = () =>
-  import('./components/IncomeView').then((m) => ({ default: m.IncomeView }));
-const loadRevenueView = () =>
-  import('./components/RevenueView').then((m) => ({ default: m.RevenueView }));
-const loadMaintenanceView = () =>
-  import('./components/MaintenanceView').then((m) => ({ default: m.MaintenanceView }));
-const loadDueListView = () =>
-  import('./components/DueListView').then((m) => ({ default: m.DueListView }));
-const loadVehicleDocumentsPanel = () =>
-  import('./components/VehicleDocumentsPanel').then((m) => ({ default: m.VehicleDocumentsPanel }));
-const loadLiveTrackingView = () =>
-  import('./components/LiveTrackingView').then((m) => ({ default: m.LiveTrackingView }));
-const loadUsersView = () =>
-  import('./components/UsersView').then((m) => ({ default: m.UsersView }));
-const loadAdminView = () =>
-  import('./components/AdminView').then((m) => ({ default: m.AdminView }));
-
-const PAGE_PRELOADERS: Partial<Record<PageView, () => Promise<unknown>>> = {
-  quick: loadQuickEntryView,
-  inc: loadIncomeView,
-  rev: loadRevenueView,
-  mt: loadMaintenanceView,
-  due: loadDueListView,
-  docs: loadVehicleDocumentsPanel,
-  tracking: loadLiveTrackingView,
-  users: loadUsersView,
-  admin: loadAdminView,
-};
-
-function preloadPage(pageId: PageView): void {
-  const loader = PAGE_PRELOADERS[pageId];
-  if (loader) {
-    void loader().catch(() => {});
-  }
-}
-
-const QuickEntryView = lazy(loadQuickEntryView);
-const IncomeView = lazy(loadIncomeView);
-const RevenueView = lazy(loadRevenueView);
-const MaintenanceView = lazy(loadMaintenanceView);
-const DueListView = lazy(loadDueListView);
-const VehicleDocumentsPanel = lazy(loadVehicleDocumentsPanel);
-const LiveTrackingView = lazy(loadLiveTrackingView);
-const UsersView = lazy(loadUsersView);
-const AdminView = lazy(loadAdminView);
 
 const SETTINGS_STORAGE_KEY = 'va_ui_settings';
 const WS_CACHE_PREFIX = 'va_ws_cache_v1_';
@@ -354,6 +321,8 @@ export default function App() {
   const notifHydratedRef = useRef(false);
   const seenStreamIdsRef = useRef<Set<string>>(new Set());
   const autoPromptAttemptedRef = useRef(false);
+  const mainRubberRef = useRef<HTMLElement | null>(null);
+  useRubberBandScroll(mainRubberRef);
   const sessionStartRef = useRef<number>(Date.now());
 
   if (syncError) {
@@ -365,19 +334,33 @@ export default function App() {
   const canQuickEntry = userRole === 'manager' || isAdmin;
   const canEditDocs = userRole === 'manager' || isAdmin;
 
-  // Persist local per-device display settings & apply theme/font-size
+  const [paceDayKey, setPaceDayKey] = useState<string>(() => getLocalYm() + '-' + new Date().getDate());
+
   useEffect(() => {
+    const syncDayKey = () => {
+      const nextKey = getLocalYm() + '-' + new Date().getDate();
+      setPaceDayKey((prev) => (prev === nextKey ? prev : nextKey));
+    };
+    const timer = window.setInterval(syncDayKey, 60_000);
+    const onVis = () => {
+      if (document.visibilityState === 'visible') syncDayKey();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    return () => {
+      window.clearInterval(timer);
+      document.removeEventListener('visibilitychange', onVis);
+    };
+  }, []);
+
+  // Persist local per-device display settings & apply theme/font-size
+  useLayoutEffect(() => {
     try {
       localStorage.setItem(SETTINGS_STORAGE_KEY, JSON.stringify(uiSettings));
     } catch {
       // Ignore storage errors
     }
     const root = document.documentElement;
-    if (uiSettings.theme === 'dark') {
-      root.classList.add('dark');
-    } else {
-      root.classList.remove('dark');
-    }
+    applyThemeToDom(uiSettings.theme);
     root.style.fontSize = `${uiSettings.fs}px`;
   }, [uiSettings]);
 
@@ -558,27 +541,8 @@ export default function App() {
     return () => unsubMembers();
   }, [authReady, uid, emailVerified, cloudReady, isAdmin]);
 
-  // Quietly warm lazy view chunks once logged in so page navigation feels instant
-  useEffect(() => {
-    if (!cloudReady) return;
-    const timer = window.setTimeout(() => {
-      preloadPage('quick');
-      preloadPage('inc');
-      preloadPage('rev');
-      preloadPage('mt');
-      preloadPage('due');
-      preloadPage('docs');
-      preloadPage('tracking');
-      if (isAdmin) {
-        preloadPage('users');
-        preloadPage('admin');
-      }
-    }, 180);
-    return () => window.clearTimeout(timer);
-  }, [cloudReady, isAdmin]);
-
   // Build combined AppState view for all existing UI components
-  const state: AppState = useMemo(() => {
+  const workspaceCore = useMemo(() => {
     const mergedDr: Record<string, DueEntry[]> = {};
     const allDriverNames = Array.from(new Set([...drList, ...Object.keys(dueMap)]));
     allDriverNames.forEach((name) => {
@@ -594,16 +558,35 @@ export default function App() {
       dr: mergedDr,
       docs,
       qf,
-      set: uiSettings,
+      set: seedDefaults.set,
     };
-  }, [target, targetHistory, veh, inc, mt, drList, dueMap, docs, qf, uiSettings]);
+  }, [target, targetHistory, veh, inc, mt, drList, dueMap, docs, qf, seedDefaults.set]);
+
+  const state: AppState = useMemo(
+    () => ({
+      ...workspaceCore,
+      set: uiSettings,
+    }),
+    [workspaceCore, uiSettings]
+  );
 
   const todayStatus = useMemo(
-    () => computeTodayIncomeStatus(state, notifications),
-    [state, notifications]
+    () => computeTodayIncomeStatus(workspaceCore, notifications),
+    [workspaceCore, notifications]
   );
-  const revenuePace = useMemo(() => computeRevenuePaceAlert(state), [state]);
-  const docAlerts = useMemo(() => computeMparivahanAlerts(state.docs), [state.docs]);
+  const revenuePace = useMemo(() => computeRevenuePaceAlert(workspaceCore), [workspaceCore]);
+  const docAlerts = useMemo(() => computeMparivahanAlerts(workspaceCore.docs), [workspaceCore.docs]);
+
+  const paceMetrics = useMemo(
+    () => computeTargetPaceMetrics(workspaceCore),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [workspaceCore, paceDayKey]
+  );
+
+  // Smoothly apply Yellow+Green+Black <-> Yellow+Red+Black color grade globally for all user roles
+  useLayoutEffect(() => {
+    applyPaceThemeVarsToDom(paceMetrics.mix, uiSettings.theme);
+  }, [paceMetrics.mix, uiSettings.theme]);
 
   // Automatically request OS notification permission after sign-in (no extra confirmation popup)
   useEffect(() => {
@@ -841,20 +824,43 @@ export default function App() {
     void recordMemberActivityCloud(uid, action, category, detail);
   };
 
-  const navigate = (nextPage: PageView, options?: { ym?: string }) => {
-    if (options?.ym) setYm(options.ym);
+  const navigate = (
+    nextPage: PageView,
+    options?: { ym?: string; event?: SyntheticEvent }
+  ) => {
     if ((nextPage === 'admin' || nextPage === 'users') && !isAdmin) {
+      if (options?.ym) setYm(options.ym);
       setMobileNavOpen(false);
       setLoginOpen(true);
       return;
     }
-    setMobileNavOpen(false);
-    if (nextPage !== pageRef.current) {
-      pushPageHistory(nextPage);
-      setPage(nextPage);
+
+    const pageChanged = nextPage !== pageRef.current;
+    if (!pageChanged && !options?.ym) {
+      setMobileNavOpen(false);
+      return;
     }
+
     logActivity(`Opened ${PAGE_TITLES[nextPage]}`, 'visit');
-    window.scrollTo({ top: 0, behavior: 'smooth' });
+
+    if (!pageChanged) {
+      if (options?.ym) setYm(options.ym);
+      setMobileNavOpen(false);
+      window.scrollTo(0, 0);
+      return;
+    }
+
+    runPageNavigationTransition({
+      event: options?.event,
+      commitState: () => {
+        setMobileNavOpen(false);
+        if (options?.ym) setYm(options.ym);
+        if (nextPage !== pageRef.current) {
+          pushPageHistory(nextPage);
+          setPage(nextPage);
+        }
+      },
+    });
   };
 
   const pushIncomeNotification = (
@@ -1178,20 +1184,32 @@ export default function App() {
     0
   );
 
-  const renderSidebarLinks = () => (
-    <nav className="flex-1 px-3 py-4 space-y-1">
-      {navItems.map((item) => {
+  const renderSidebarLinks = (staggerOpen = false) => (
+    <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto overscroll-contain">
+      {navItems.map((item, idx) => {
         const Icon = item.icon;
         const active = page === item.id;
         return (
           <button
             key={item.id}
             type="button"
-            onClick={() => navigate(item.id)}
-            onMouseEnter={() => preloadPage(item.id)}
-            onFocus={() => preloadPage(item.id)}
-            onTouchStart={() => preloadPage(item.id)}
-            className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold transition-all duration-200 whitespace-nowrap ${
+            onClick={(e) => navigate(item.id, { event: e })}
+            style={
+              staggerOpen
+                ? {
+                    transitionDelay: mobileNavOpen ? `${25 + idx * 14}ms` : '0ms',
+                  }
+                : undefined
+            }
+            className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold whitespace-nowrap ${
+              staggerOpen
+                ? `transition-[transform,opacity,background-color,color] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    mobileNavOpen
+                      ? 'translate-x-0 opacity-100'
+                      : '-translate-x-3 opacity-0'
+                  }`
+                : 'transition-colors duration-150'
+            } ${
               active
                 ? 'glass-btn-accent text-[#0c1206]'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-slate-100'
@@ -1199,7 +1217,12 @@ export default function App() {
           >
             <span className="flex items-center gap-2.5 min-w-0">
               {item.logoVariant ? (
-                <ModuleLogo variant={item.logoVariant} size="xs" active={active} />
+                <ModuleLogo
+                  variant={item.logoVariant}
+                  size="xs"
+                  active={active}
+                  paceMix={paceMetrics.mix}
+                />
               ) : (
                 <Icon className="h-4 w-4 shrink-0" />
               )}
@@ -1229,7 +1252,7 @@ export default function App() {
         <div className="h-14 flex items-center px-4 border-b border-slate-200/70 dark:border-slate-800/80">
           <button
             type="button"
-            onClick={() => navigate('home')}
+            onClick={(e) => navigate('home', { event: e })}
             className="flex items-center gap-2.5 text-left min-w-0"
           >
             <img
@@ -1260,7 +1283,8 @@ export default function App() {
       {/* Mobile Navigation Drawer */}
       <div
         aria-hidden={!mobileNavOpen}
-        className={`fixed inset-0 z-40 lg:hidden bg-slate-950/60 backdrop-blur-[3px] transition-opacity duration-200 ease-out ${
+        data-mobile-drawer="true"
+        className={`fixed inset-0 z-40 lg:hidden bg-slate-950/55 transition-opacity duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
           mobileNavOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
         onClick={(e) => {
@@ -1268,8 +1292,10 @@ export default function App() {
         }}
       >
         <aside
-          className={`glass-panel w-64 h-full rounded-none border-y-0 border-l-0 flex flex-col transition-transform duration-250 ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            mobileNavOpen ? 'translate-x-0' : '-translate-x-full'
+          className={`glass-panel relative w-[17.5rem] -ml-6 pl-6 h-full rounded-none border-y-0 border-l-0 flex flex-col will-change-transform ${
+            mobileNavOpen
+              ? 'translate-x-0 transition-transform duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+              : '-translate-x-full transition-transform duration-[220ms] ease-[cubic-bezier(0.32,0.72,0,1)]'
           }`}
         >
           <div className="h-14 flex items-center justify-between px-4 border-b border-slate-200/70 dark:border-slate-800/80">
@@ -1297,7 +1323,7 @@ export default function App() {
               <X className="h-4 w-4" />
             </button>
           </div>
-          {renderSidebarLinks()}
+          {renderSidebarLinks(true)}
         </aside>
       </div>
 
@@ -1337,20 +1363,16 @@ export default function App() {
               type="button"
               onClick={() => setSettingsOpen(true)}
               title={isAdmin ? 'Admin Settings' : user.email || accountDisplayName}
-              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all whitespace-nowrap shrink-0 ${
-                isAdmin
-                  ? 'border border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300'
-                  : 'border border-lime-500/35 bg-lime-500/12 text-slate-800 dark:text-lime-200 hover:bg-lime-500/20'
-              }`}
+              className="pace-profile-chip inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all hover:brightness-110 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isAdmin ? (
                 <>
-                  <UserCheck className="h-3.5 w-3.5 shrink-0" />
+                  <UserCheck className="pace-profile-chip-icon h-3.5 w-3.5 shrink-0" />
                   <span>Admin</span>
                 </>
               ) : (
                 <>
-                  <User className="h-3.5 w-3.5 text-lime-700 dark:text-lime-300 shrink-0" />
+                  <User className="pace-profile-chip-icon h-3.5 w-3.5 shrink-0" />
                   <span className="max-w-[120px] sm:max-w-[180px] truncate">
                     {accountDisplayName}
                   </span>
@@ -1360,8 +1382,11 @@ export default function App() {
           </div>
         </header>
 
-        {/* Viewport Container */}
-        <main className="flex-1 w-full max-w-[1200px] mx-auto p-4 sm:p-6 overflow-x-clip">
+        {/* Viewport Container with Rubber-Band Overscroll Stretch */}
+        <main
+          ref={mainRubberRef}
+          className="flex-1 w-full max-w-[1200px] mx-auto p-4 sm:p-6 overflow-x-clip"
+        >
           <div key={page} className="view-enter">
           {page === 'home' && (
             <DashboardView
@@ -1369,200 +1394,161 @@ export default function App() {
               currentYm={ym}
               isAdmin={isAdmin}
               canQuickEntry={canQuickEntry}
+              pace={paceMetrics}
               onNavigate={navigate}
-              onPrefetchPage={preloadPage}
             />
           )}
 
-          {page !== 'home' && (
-            <Suspense
-              fallback={
-                <div className="flex min-h-[260px] items-center justify-center">
-                  <AutoMechanicLoader
-                    compact
-                    label={`Loading ${PAGE_TITLES[page]}…`}
-                  />
-                </div>
-              }
-            >
-              {page === 'quick' && (
-                <QuickEntryView
-                  state={state}
-                  isAdmin={isAdmin}
-                  canQuickEntry={canQuickEntry}
-                  onSubmitEntry={handleQuickSubmit}
-                  onNotice={setNoticeMsg}
-                />
-              )}
-
-              {page === 'inc' && (
-                <IncomeView
-                  state={state}
-                  ym={ym}
-                  isAdmin={isAdmin}
-                  onChangeYm={(nextYm) => {
-                    setYm(nextYm);
-                    logActivity(`Viewed Income (${nextYm})`, 'visit');
-                  }}
-                  onSetEntry={handleSetIncomeEntry}
-                  onSetDayEntries={handleSetDayEntries}
-                  onNotice={setNoticeMsg}
-                />
-              )}
-
-              {page === 'rev' && (
-                <RevenueView
-                  state={state}
-                  year={fiscalYear}
-                  onChangeYear={(nextYear) => {
-                    setFiscalYear(nextYear);
-                    logActivity(`Viewed Revenue (${nextYear})`, 'visit');
-                  }}
-                  onOpenMonth={(targetYm) => {
-                    setYm(targetYm);
-                    if (pageRef.current !== 'inc') {
-                      pushPageHistory('inc');
-                      setPage('inc');
-                    }
-                    logActivity(`Opened Income (${targetYm}) from Revenue`, 'visit');
-                    window.scrollTo({ top: 0, behavior: 'smooth' });
-                  }}
-                />
-              )}
-
-              {page === 'mt' && (
-                <MaintenanceView
-                  state={state}
-                  isAdmin={isAdmin}
-                  onAddEntry={handleAddMaintenance}
-                  onUpdateEntry={handleUpdateMaintenance}
-                  onDeleteEntry={handleDeleteMaintenance}
-                  onConfirm={(message, action) => setConfirmState({ message, action })}
-                  onNotice={setNoticeMsg}
-                />
-              )}
-
-              {page === 'due' && (
-                <DueListView
-                  state={state}
-                  activeDriver={activeDriver}
-                  isAdmin={isAdmin}
-                  canAddEntry={canQuickEntry}
-                  onSelectDriver={(driver) => {
-                    setActiveDriver(driver);
-                    logActivity(`Viewed Due List: ${driver}`, 'visit');
-                  }}
-                  onAddEntry={handleAddDueEntry}
-                  onUpdateEntry={(id, driver, entry) =>
-                    runCloudWrite(async () => {
-                      await updateDueEntryCloud(id, driver, entry);
-                      logActivity(
-                        `Updated Due entry: ${driver}`,
-                        'entry',
-                        `Date: ${entry.d} · Due Rs ${entry.du}, Rec Rs ${entry.re}`
-                      );
-                    })
-                  }
-                  onApproveEntry={handleApproveDueEntry}
-                  onApproveAllForDriver={(driver) =>
-                    runCloudWrite(async () => {
-                      await approveAllDueForDriverCloud(state.dr[driver] || []);
-                      logActivity(`Approved all Due entries: ${driver}`, 'entry');
-                    })
-                  }
-                  onDeleteEntry={handleDeleteDueEntry}
-                  onRegisterPerson={(input: DuePersonRegistrationInput) =>
-                    runCloudWrite(async () => {
-                      await registerDuePersonCloud({
-                        ...input,
-                        currentState: state,
-                      });
-                      logActivity(`Registered Due person: ${input.name}`, 'entry');
-                    })
-                  }
-                  onRenamePerson={(oldName, newName) =>
-                    runCloudWrite(async () => {
-                      await renameDriverCloud(oldName, newName, state);
-                      logActivity(`Renamed Due person: ${oldName} → ${newName}`, 'entry');
-                    })
-                  }
-                  onDeletePerson={(name) =>
-                    runCloudWrite(async () => {
-                      await deleteDriverCloud(name, state);
-                      logActivity(`Deleted Due person: ${name}`, 'entry');
-                    })
-                  }
-                  onConfirm={(message, action) => setConfirmState({ message, action })}
-                  onNotice={setNoticeMsg}
-                />
-              )}
-
-              {page === 'docs' && (
-                <VehicleDocumentsPanel
-                  state={state}
-                  canEdit={canEditDocs}
-                  onSaveDocRecord={handleSaveDocRecord}
-                  onDeleteDocRecord={handleDeleteDocRecord}
-                  onInspectVehicle={(vehicleLabel, docCount) =>
-                    logActivity(
-                      `Viewed mParivahan: ${vehicleLabel}`,
-                      'visit',
-                      `Checked ${docCount} document(s)`
-                    )
-                  }
-                  onConfirm={(message, action) => setConfirmState({ message, action })}
-                  onNotice={setNoticeMsg}
-                />
-              )}
-
-              {page === 'tracking' && <LiveTrackingView state={state} />}
-            </Suspense>
+          {page === 'quick' && (
+            <QuickEntryView
+              state={state}
+              isAdmin={isAdmin}
+              canQuickEntry={canQuickEntry}
+              onSubmitEntry={handleQuickSubmit}
+              onNotice={setNoticeMsg}
+            />
           )}
 
-          {page === 'users' && isAdmin && (
-            <Suspense
-              fallback={
-                <div className="flex min-h-[260px] items-center justify-center">
-                  <AutoMechanicLoader
-                    compact
-                    label="Loading Users…"
-                  />
-                </div>
+          {page === 'inc' && (
+            <IncomeView
+              state={state}
+              ym={ym}
+              isAdmin={isAdmin}
+              onChangeYm={(nextYm) => {
+                setYm(nextYm);
+                logActivity(`Viewed Income (${nextYm})`, 'visit');
+              }}
+              onSetEntry={handleSetIncomeEntry}
+              onSetDayEntries={handleSetDayEntries}
+              onNotice={setNoticeMsg}
+            />
+          )}
+
+          {page === 'rev' && (
+            <RevenueView
+              state={state}
+              year={fiscalYear}
+              onChangeYear={(nextYear) => {
+                setFiscalYear(nextYear);
+                logActivity(`Viewed Revenue (${nextYear})`, 'visit');
+              }}
+              onOpenMonth={(targetYm, event) => {
+                navigate('inc', { ym: targetYm, event });
+                logActivity(`Opened Income (${targetYm}) from Revenue`, 'visit');
+              }}
+            />
+          )}
+
+          {page === 'mt' && (
+            <MaintenanceView
+              state={state}
+              isAdmin={isAdmin}
+              onAddEntry={handleAddMaintenance}
+              onUpdateEntry={handleUpdateMaintenance}
+              onDeleteEntry={handleDeleteMaintenance}
+              onConfirm={(message, action) => setConfirmState({ message, action })}
+              onNotice={setNoticeMsg}
+            />
+          )}
+
+          {page === 'due' && (
+            <DueListView
+              state={state}
+              activeDriver={activeDriver}
+              isAdmin={isAdmin}
+              canAddEntry={canQuickEntry}
+              onSelectDriver={(driver) => {
+                setActiveDriver(driver);
+                logActivity(`Viewed Due List: ${driver}`, 'visit');
+              }}
+              onAddEntry={handleAddDueEntry}
+              onUpdateEntry={(id, driver, entry) =>
+                runCloudWrite(async () => {
+                  await updateDueEntryCloud(id, driver, entry);
+                  logActivity(
+                    `Updated Due entry: ${driver}`,
+                    'entry',
+                    `Date: ${entry.d} · Due Rs ${entry.du}, Rec Rs ${entry.re}`
+                  );
+                })
               }
-            >
-              <UsersView
-                members={members}
-                currentUserUid={user.uid}
-                ownerName={accountDisplayName}
-                ownerEmail={user.email || ''}
-                onChangeRole={(memberUid, displayName, nextRole) =>
-                  runCloudWrite(async () => {
-                    await updateFleetMemberRoleCloud(memberUid, nextRole);
-                    const label =
-                      nextRole === 'owner'
-                        ? 'Owner'
-                        : nextRole === 'manager'
-                        ? 'Manager'
-                        : 'General (View Only)';
-                    logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
-                    setNoticeMsg(`Approved ${displayName} as ${label}.`);
-                  })
-                }
-              />
-            </Suspense>
+              onApproveEntry={handleApproveDueEntry}
+              onApproveAllForDriver={(driver) =>
+                runCloudWrite(async () => {
+                  await approveAllDueForDriverCloud(state.dr[driver] || []);
+                  logActivity(`Approved all Due entries: ${driver}`, 'entry');
+                })
+              }
+              onDeleteEntry={handleDeleteDueEntry}
+              onRegisterPerson={(input: DuePersonRegistrationInput) =>
+                runCloudWrite(async () => {
+                  await registerDuePersonCloud({
+                    ...input,
+                    currentState: state,
+                  });
+                  logActivity(`Registered Due person: ${input.name}`, 'entry');
+                })
+              }
+              onRenamePerson={(oldName, newName) =>
+                runCloudWrite(async () => {
+                  await renameDriverCloud(oldName, newName, state);
+                  logActivity(`Renamed Due person: ${oldName} → ${newName}`, 'entry');
+                })
+              }
+              onDeletePerson={(name) =>
+                runCloudWrite(async () => {
+                  await deleteDriverCloud(name, state);
+                  logActivity(`Deleted Due person: ${name}`, 'entry');
+                })
+              }
+              onConfirm={(message, action) => setConfirmState({ message, action })}
+              onNotice={setNoticeMsg}
+            />
+          )}
+
+          {page === 'docs' && (
+            <VehicleDocumentsPanel
+              state={state}
+              canEdit={canEditDocs}
+              onSaveDocRecord={handleSaveDocRecord}
+              onDeleteDocRecord={handleDeleteDocRecord}
+              onInspectVehicle={(vehicleLabel, docCount) =>
+                logActivity(
+                  `Viewed mParivahan: ${vehicleLabel}`,
+                  'visit',
+                  `Checked ${docCount} document(s)`
+                )
+              }
+              onConfirm={(message, action) => setConfirmState({ message, action })}
+              onNotice={setNoticeMsg}
+            />
+          )}
+
+          {page === 'tracking' && <LiveTrackingView state={state} />}
+
+          {page === 'users' && isAdmin && (
+            <UsersView
+              members={members}
+              currentUserUid={user.uid}
+              ownerName={accountDisplayName}
+              ownerEmail={user.email || ''}
+              onChangeRole={(memberUid, displayName, nextRole) =>
+                runCloudWrite(async () => {
+                  await updateFleetMemberRoleCloud(memberUid, nextRole);
+                  const label =
+                    nextRole === 'owner'
+                      ? 'Owner'
+                      : nextRole === 'manager'
+                      ? 'Manager'
+                      : 'General (View Only)';
+                  logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
+                  setNoticeMsg(`Approved ${displayName} as ${label}.`);
+                })
+              }
+            />
           )}
 
           {page === 'admin' && isAdmin && (
-            <Suspense
-              fallback={
-                <div className="flex min-h-[260px] items-center justify-center">
-                  <AutoMechanicLoader
-                    compact
-                    label="Loading Admin Panel…"
-                  />
-                </div>
-              }
-            >
               <AdminView
                 state={state}
                 onUpdateTarget={(nextTarget, effectiveYm) => {
@@ -1716,7 +1702,6 @@ export default function App() {
                 onConfirm={(message, action) => setConfirmState({ message, action })}
                 onNotice={setNoticeMsg}
               />
-            </Suspense>
           )}
           </div>
         </main>
@@ -1740,12 +1725,18 @@ export default function App() {
         userEmail={user.email}
         notifEnabled={notifPrefs.enabled}
         onToggleNotifEnabled={handleToggleNotifEnabled}
-        onToggleTheme={() =>
-          setUiSettings((prev) => ({
-            ...prev,
-            theme: prev.theme === 'dark' ? 'light' : 'dark',
-          }))
-        }
+        onToggleTheme={(event) => {
+          const nextTheme = uiSettings.theme === 'dark' ? 'light' : 'dark';
+          runThemeWipeTransition({
+            nextTheme,
+            event,
+            commitState: () =>
+              setUiSettings((prev) => ({
+                ...prev,
+                theme: nextTheme,
+              })),
+          });
+        }}
         onChangeFontSize={(fs) =>
           setUiSettings((prev) => ({ ...prev, fs }))
         }
@@ -1755,17 +1746,17 @@ export default function App() {
       />
 
       {liveToast && (
-        <div className="fixed bottom-4 right-4 z-50 max-w-sm w-[calc(100vw-2rem)]">
-          <div className="glass-panel rounded-xl border border-lime-500/45 bg-white/95 dark:bg-slate-900/95 p-3.5 shadow-xl flex items-start gap-3">
-            <div className="flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-lime-500/20 text-lime-700 dark:text-lime-300">
+        <div className="fixed bottom-4 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] modal-panel-in">
+          <div className="glass-panel rounded-xl p-3.5 shadow-xl flex items-start gap-3">
+            <div className="pace-tile-mini flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-amber-500 dark:text-amber-300">
               <Bell className="h-4 w-4" />
             </div>
             <button
               type="button"
-              onClick={() => {
+              onClick={(e) => {
                 const target = liveToast;
                 setLiveToast(null);
-                navigate(target.page, target.ym ? { ym: target.ym } : undefined);
+                navigate(target.page, { ym: target.ym, event: e });
               }}
               className="flex-1 text-left min-w-0 cursor-pointer"
             >

@@ -1,4 +1,5 @@
 import { useId } from 'react';
+import { lerpHex } from '../utils/targetPaceColor';
 
 export type ModuleLogoVariant = 'inc' | 'rev' | 'mt' | 'due' | 'docs' | 'tracking';
 export type ModuleLogoSize = 'xs' | 'md' | 'lg';
@@ -7,6 +8,7 @@ interface ModuleLogoProps {
   variant: ModuleLogoVariant;
   size?: ModuleLogoSize;
   active?: boolean;
+  paceMix?: number;
   className?: string;
 }
 
@@ -60,19 +62,29 @@ export function ModuleLogo({
   variant,
   size = 'lg',
   active = false,
+  paceMix = 0,
   className = '',
 }: ModuleLogoProps) {
   const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
   const style = TILE_STYLES[variant];
+  const isPaceTile = variant === 'inc' || variant === 'rev';
 
   const containerCls =
     size === 'xs'
       ? `flex h-6 w-6 shrink-0 items-center justify-center rounded-lg ${
-          active ? style.activeMiniClass : style.miniClass
+          active
+            ? style.activeMiniClass
+            : isPaceTile
+            ? 'pace-tile-mini'
+            : style.miniClass
         }`
       : size === 'md'
-      ? `flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${style.boxClass}`
-      : `flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl ${style.boxClass}`;
+      ? `flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${
+          isPaceTile ? 'pace-tile-surface' : style.boxClass
+        }`
+      : `flex h-13 w-13 shrink-0 items-center justify-center rounded-2xl ${
+          isPaceTile ? 'pace-tile-surface' : style.boxClass
+        }`;
 
   const svgCls =
     size === 'xs'
@@ -99,13 +111,13 @@ export function ModuleLogo({
                 <stop offset="100%" stopColor="#ca8a04" />
               </linearGradient>
               <linearGradient id={`${uid}-wallet`} x1="4" y1="11" x2="30" y2="31" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#84cc16" />
-                <stop offset="52%" stopColor="#16a34a" />
-                <stop offset="100%" stopColor="#14532d" />
+                <stop offset="0%" stopColor={lerpHex('#84cc16', '#f87171', paceMix)} />
+                <stop offset="52%" stopColor={lerpHex('#16a34a', '#dc2626', paceMix)} />
+                <stop offset="100%" stopColor={lerpHex('#14532d', '#7f1d1d', paceMix)} />
               </linearGradient>
               <linearGradient id={`${uid}-flap`} x1="20" y1="17" x2="32" y2="25" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#d9f99d" />
-                <stop offset="100%" stopColor="#84cc16" />
+                <stop offset="0%" stopColor={lerpHex('#d9f99d', '#fde047', paceMix)} />
+                <stop offset="100%" stopColor={lerpHex('#84cc16', '#eab308', paceMix)} />
               </linearGradient>
             </defs>
             {/* Glowing Rupee coin peeking out */}
@@ -121,7 +133,7 @@ export function ModuleLogo({
             {/* Sparkle accent */}
             <path
               d="M9 7.5l.8 2 2 .8-2 .8-.8 2-.8-2-2-.8 2-.8.8-2z"
-              fill="#bef264"
+              fill={lerpHex('#bef264', '#fde047', paceMix)}
             />
             {/* Wallet body */}
             <rect
@@ -131,14 +143,14 @@ export function ModuleLogo({
               height="18.5"
               rx="4.8"
               fill={`url(#${uid}-wallet)`}
-              stroke="#bef264"
+              stroke={lerpHex('#bef264', '#fca5a5', paceMix)}
               strokeOpacity="0.65"
               strokeWidth="1.15"
             />
             {/* Inner stitch line */}
             <path
               d="M8.5 15.8h15"
-              stroke="#ecfccb"
+              stroke="#fef9c3"
               strokeOpacity="0.45"
               strokeWidth="1"
               strokeDasharray="2.2 2"
@@ -152,11 +164,11 @@ export function ModuleLogo({
               height="7.2"
               rx="3.4"
               fill={`url(#${uid}-flap)`}
-              stroke="#14532d"
-              strokeOpacity="0.35"
+              stroke={lerpHex('#14532d', '#7f1d1d', paceMix)}
+              strokeOpacity="0.4"
               strokeWidth="0.9"
             />
-            <circle cx="25.2" cy="21.8" r="1.5" fill="#14532d" />
+            <circle cx="25.2" cy="21.8" r="1.5" fill={lerpHex('#14532d', '#7f1d1d', paceMix)} />
           </>
         )}
 
@@ -164,20 +176,20 @@ export function ModuleLogo({
           <>
             <defs>
               <linearGradient id={`${uid}-b1`} x1="8" y1="20" x2="8" y2="31" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#34d399" />
-                <stop offset="100%" stopColor="#047857" />
+                <stop offset="0%" stopColor={lerpHex('#34d399', '#f87171', paceMix)} />
+                <stop offset="100%" stopColor={lerpHex('#047857', '#991b1b', paceMix)} />
               </linearGradient>
               <linearGradient id={`${uid}-b2`} x1="16.5" y1="15" x2="16.5" y2="31" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#a3e635" />
-                <stop offset="100%" stopColor="#16a34a" />
+                <stop offset="0%" stopColor={lerpHex('#a3e635', '#fb923c', paceMix)} />
+                <stop offset="100%" stopColor={lerpHex('#16a34a', '#dc2626', paceMix)} />
               </linearGradient>
               <linearGradient id={`${uid}-b3`} x1="25" y1="10" x2="25" y2="31" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#ecfccb" />
-                <stop offset="45%" stopColor="#bef264" />
-                <stop offset="100%" stopColor="#65a30d" />
+                <stop offset="0%" stopColor={lerpHex('#ecfccb', '#fef08a', paceMix)} />
+                <stop offset="45%" stopColor={lerpHex('#bef264', '#facc15', paceMix)} />
+                <stop offset="100%" stopColor={lerpHex('#65a30d', '#ea580c', paceMix)} />
               </linearGradient>
               <linearGradient id={`${uid}-arrow`} x1="6" y1="18" x2="30" y2="5" gradientUnits="userSpaceOnUse">
-                <stop offset="0%" stopColor="#34d399" />
+                <stop offset="0%" stopColor={lerpHex('#34d399', '#f87171', paceMix)} />
                 <stop offset="50%" stopColor="#fde047" />
                 <stop offset="100%" stopColor="#facc15" />
               </linearGradient>
@@ -185,7 +197,7 @@ export function ModuleLogo({
             {/* Base horizon rail */}
             <path
               d="M4.5 31h27"
-              stroke="#34d399"
+              stroke={lerpHex('#34d399', '#f87171', paceMix)}
               strokeOpacity="0.45"
               strokeWidth="1.5"
               strokeLinecap="round"

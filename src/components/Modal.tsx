@@ -33,7 +33,7 @@ export function Modal({
     const timer = window.setTimeout(() => {
       setRendered(false);
       setClosing(false);
-    }, 160);
+    }, 220);
     return () => window.clearTimeout(timer);
   }, [open, rendered]);
 

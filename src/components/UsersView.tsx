@@ -266,18 +266,18 @@ export function UsersView({
 
   return (
     <div className="space-y-5">
-      {/* Header + Summary Counts */}
-      <div className="glass-panel rounded-2xl p-5 space-y-4">
+      {/* Deep Green Glass Hero Header + Summary Counts */}
+      <div className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-lime-500/15 text-lime-700 dark:bg-lime-400/15 dark:text-lime-300 border border-lime-500/25">
+            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 shadow-inner">
               <Users className="h-5 w-5" />
             </div>
             <div className="min-w-0">
-              <h2 className="text-base font-bold text-slate-950 dark:text-white">
+              <h2 className="text-base sm:text-lg font-bold text-white">
                 Users &amp; Access Control
               </h2>
-              <p className="text-xs text-slate-600 dark:text-slate-300">
+              <p className="text-xs text-lime-100/75">
                 Tap any user&apos;s Last Activity to inspect their complete timestamped history, or approve Manager / Owner roles.
               </p>
             </div>
@@ -285,35 +285,35 @@ export function UsersView({
         </div>
 
         <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-950/60 px-3.5 py-2.5">
-            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="rounded-xl border border-lime-300/20 bg-black/25 px-3.5 py-2.5 backdrop-blur-sm">
+            <span className="block text-[11px] font-medium text-lime-100/70">
               Total Gmail Users
             </span>
-            <span className="mt-1 block font-mono text-lg font-bold tabular-nums text-slate-950 dark:text-white">
+            <span className="mt-1 block font-mono text-lg font-bold tabular-nums text-white">
               {counts.total}
             </span>
           </div>
-          <div className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-950/60 px-3.5 py-2.5">
-            <span className="block text-[11px] font-medium text-slate-500 dark:text-slate-400">
+          <div className="rounded-xl border border-lime-300/20 bg-black/25 px-3.5 py-2.5 backdrop-blur-sm">
+            <span className="block text-[11px] font-medium text-lime-100/70">
               General (View Only)
             </span>
-            <span className="mt-1 block font-mono text-lg font-bold tabular-nums text-slate-800 dark:text-slate-200">
+            <span className="mt-1 block font-mono text-lg font-bold tabular-nums text-white/90">
               {counts.viewer}
             </span>
           </div>
-          <div className="rounded-xl border border-lime-500/25 bg-lime-500/10 px-3.5 py-2.5">
-            <span className="block text-[11px] font-medium text-lime-800 dark:text-lime-300">
+          <div className="rounded-xl border border-lime-300/30 bg-lime-400/12 px-3.5 py-2.5 backdrop-blur-sm">
+            <span className="block text-[11px] font-medium text-lime-200">
               Managers
             </span>
-            <span className="mt-1 block font-mono text-lg font-bold tabular-nums text-lime-800 dark:text-lime-200">
+            <span className="mt-1 block font-mono text-lg font-bold tabular-nums text-lime-200">
               {counts.manager}
             </span>
           </div>
-          <div className="rounded-xl border border-emerald-500/25 bg-emerald-500/10 px-3.5 py-2.5">
-            <span className="block text-[11px] font-medium text-emerald-800 dark:text-emerald-300">
+          <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3.5 py-2.5 backdrop-blur-sm">
+            <span className="block text-[11px] font-medium text-emerald-200">
               Owners (Admin)
             </span>
-            <span className="mt-1 block font-mono text-lg font-bold tabular-nums text-emerald-800 dark:text-emerald-200">
+            <span className="mt-1 block font-mono text-lg font-bold tabular-nums text-emerald-200">
               {counts.owner}
             </span>
           </div>

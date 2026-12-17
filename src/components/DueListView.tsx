@@ -261,6 +261,10 @@ export function DueListView({
       onNotice('Register or select a person first.');
       return;
     }
+    if (!entryDate) {
+      onNotice('Select a date.');
+      return;
+    }
     const amount = Number(entryAmount);
     if (!amount || amount <= 0) {
       onNotice('Enter a valid amount.');
@@ -287,6 +291,10 @@ export function DueListView({
   const handleSaveEditEntry = (e: React.FormEvent) => {
     e.preventDefault();
     if (!editModal) return;
+    if (!editModal.d) {
+      onNotice('Select a valid date.');
+      return;
+    }
     const amt = Number(editModal.amount);
     if (Number.isNaN(amt) || amt < 0) {
       onNotice('Enter a valid price / amount.');
@@ -573,25 +581,32 @@ export function DueListView({
         </div>
       )}
 
-      {/* Driver Segmented Tabs + New Registration & Entry Controls */}
-      <div className="glass-panel rounded-2xl p-4 flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1.5 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+      {/* Deep Green Glass Hero Driver Tabs + Statement & Entry Controls */}
+      <div className="glass-hero card-stagger-in rounded-2xl p-5 text-white flex flex-wrap items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-1.5 rounded-xl border border-lime-300/20 bg-black/30 p-1 backdrop-blur-sm">
           {drivers.map((d) => {
             const pCount = pendingByDriver[d] || 0;
+            const isActive = d === currentDriver;
             return (
               <button
                 key={d}
                 type="button"
                 onClick={() => onSelectDriver(d)}
-                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-md transition-colors whitespace-nowrap shrink-0 ${
-                  d === currentDriver
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                className={`inline-flex items-center gap-1.5 px-3.5 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
+                  isActive
+                    ? 'bg-lime-300 text-[#0c1206] shadow-sm'
+                    : 'text-lime-100/80 hover:text-white hover:bg-white/10'
                 }`}
               >
                 <span>{d}</span>
                 {isAdmin && pCount > 0 && (
-                  <span className="rounded-full bg-amber-500/20 text-amber-700 dark:text-amber-300 px-1.5 py-0.5 text-[10px] font-mono leading-none">
+                  <span
+                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono leading-none ${
+                      isActive
+                        ? 'bg-[#0c1206]/15 text-[#0c1206]'
+                        : 'bg-amber-400/25 text-amber-200'
+                    }`}
+                  >
                     {pCount}
                   </span>
                 )}
@@ -613,7 +628,7 @@ export function DueListView({
                   setRegRemarks('New registration');
                   setNewPersonOpen(true);
                 }}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-lime-500/40 bg-lime-500/10 px-3 py-2 text-xs font-semibold text-lime-800 dark:text-lime-200 hover:bg-lime-500/20 transition-colors whitespace-nowrap shrink-0"
+                className="inline-flex items-center gap-1.5 rounded-xl border border-lime-300/35 bg-lime-400/15 px-3 py-2 text-xs font-semibold text-lime-200 hover:bg-lime-400/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
               >
                 <UserPlus className="h-3.5 w-3.5" />
                 <span>New Person</span>
@@ -628,7 +643,7 @@ export function DueListView({
                         newName: currentDriver,
                       })
                     }
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+                    className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-medium text-white hover:bg-white/18 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
                   >
                     <Pencil className="h-3.5 w-3.5" />
                     <span>Edit Name</span>
@@ -645,7 +660,7 @@ export function DueListView({
                       )
                     }
                     aria-label={`Delete ${currentDriver}`}
-                    className="inline-flex items-center justify-center rounded-lg border border-red-300/80 dark:border-red-900/70 px-2.5 py-2 text-xs font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 transition-colors shrink-0"
+                    className="inline-flex items-center justify-center rounded-xl border border-rose-400/35 bg-rose-500/15 px-2.5 py-2 text-xs font-medium text-rose-200 hover:bg-rose-500/25 transition-colors shrink-0 cursor-pointer"
                   >
                     <Trash2 className="h-3.5 w-3.5" />
                   </button>
@@ -673,7 +688,7 @@ export function DueListView({
               setPdfToDate(span.to);
               setPdfOpen(true);
             }}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-lime-500/40 bg-lime-500/10 px-3 py-2 text-xs font-semibold text-lime-800 dark:text-lime-200 hover:bg-lime-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+            className="inline-flex items-center gap-1.5 rounded-xl border border-lime-300/35 bg-lime-400/15 px-3 py-2 text-xs font-semibold text-lime-200 hover:bg-lime-400/25 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <FileText className="h-3.5 w-3.5" />
             <span>Download PDF</span>
@@ -687,7 +702,7 @@ export function DueListView({
                 setExportIncludePending(true);
                 setExportOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl border border-white/20 bg-white/10 px-3 py-2 text-xs font-semibold text-white hover:bg-white/18 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Download className="h-3.5 w-3.5" />
               <span>Export CSV</span>
@@ -697,7 +712,7 @@ export function DueListView({
             <button
               type="button"
               onClick={openNewEntryModal}
-              className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-xl glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               <span>New Entry</span>
@@ -853,7 +868,10 @@ export function DueListView({
                 Rec: Rs {formatCurrency(totalRecovery)}
               </span>
               <span className="rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-slate-900 dark:text-white">
-                Balance: Rs {formatCurrency(totalDue - totalRecovery)}
+                Balance:{' '}
+                {totalDue - totalRecovery < 0
+                  ? `-Rs ${formatCurrency(Math.abs(totalDue - totalRecovery))}`
+                  : `Rs ${formatCurrency(totalDue - totalRecovery)}`}
               </span>
             </div>
           </div>

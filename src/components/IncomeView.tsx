@@ -108,15 +108,23 @@ export function IncomeView({
     const todayYm = getLocalYm(now);
     const cut = ym === todayYm ? now.getDate() : daysInMonth;
     const prevDate = new Date(y, m - 2, 1);
-    const prevYm = `${prevDate.getFullYear()}-${String(prevDate.getMonth() + 1).padStart(2, '0')}`;
+    const prevYm = getLocalYm(prevDate);
+    const daysInPrevMonth = new Date(
+      prevDate.getFullYear(),
+      prevDate.getMonth() + 1,
+      0
+    ).getDate();
+    const prevCut = Math.min(cut, daysInPrevMonth);
     const sumToCut = (data: Record<string, number> | undefined, cutoff: number) =>
       Object.entries(data || {}).reduce((acc, [key, val]) => {
-        const dayNum = +key.split('|')[0];
-        return dayNum <= cutoff ? acc + (+val || 0) : acc;
+        const [dStr, vName] = key.split('|');
+        const dayNum = +dStr;
+        if (!vName || vName === 'Other') return acc;
+        return dayNum >= 1 && dayNum <= cutoff ? acc + (+val || 0) : acc;
       }, 0);
 
     const currDailyAvg = sumToCut(monthData, cut) / cut;
-    const prevDailyAvg = sumToCut(state.inc[prevYm], cut) / cut;
+    const prevDailyAvg = sumToCut(state.inc[prevYm], prevCut) / prevCut;
     const avgChangePct = prevDailyAvg > 0 ? ((currDailyAvg - prevDailyAvg) / prevDailyAvg) * 100 : null;
 
     return {
@@ -207,13 +215,13 @@ export function IncomeView({
 
   return (
     <div className="space-y-5">
-      {/* Filter Toolbar */}
-      <div className="glass-panel rounded-2xl p-4 flex flex-wrap items-end justify-between gap-4">
+      {/* Deep Green Glass Hero Filter Toolbar */}
+      <div className="glass-hero card-stagger-in rounded-2xl p-5 text-white flex flex-wrap items-end justify-between gap-4">
         <div className="flex flex-wrap items-end gap-3">
           <div>
             <label
               htmlFor="income-month"
-              className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
+              className="block text-xs font-medium text-lime-100/75 mb-1.5"
             >
               Month
             </label>
@@ -223,10 +231,10 @@ export function IncomeView({
               onChange={(e) =>
                 onChangeYm(`${y}-${String(e.target.value).padStart(2, '0')}`)
               }
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none min-w-[140px]"
+              className="rounded-xl border border-lime-300/25 bg-black/30 px-3.5 py-2 text-sm font-semibold text-white focus:border-lime-400 focus:outline-none backdrop-blur-sm min-w-[140px] cursor-pointer"
             >
               {MONTHS.map((label, idx) => (
-                <option key={label} value={idx + 1}>
+                <option key={label} value={idx + 1} className="bg-[#141810] text-white">
                   {label}
                 </option>
               ))}
@@ -235,7 +243,7 @@ export function IncomeView({
           <div>
             <label
               htmlFor="income-year"
-              className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
+              className="block text-xs font-medium text-lime-100/75 mb-1.5"
             >
               Year
             </label>
@@ -245,10 +253,10 @@ export function IncomeView({
               onChange={(e) =>
                 onChangeYm(`${e.target.value}-${String(m).padStart(2, '0')}`)
               }
-              className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none min-w-[100px]"
+              className="rounded-xl border border-lime-300/25 bg-black/30 px-3.5 py-2 text-sm font-mono font-semibold text-white focus:border-lime-400 focus:outline-none backdrop-blur-sm min-w-[100px] cursor-pointer"
             >
               {getYearOptions(y).map((yr) => (
-                <option key={yr} value={yr}>
+                <option key={yr} value={yr} className="bg-[#141810] text-white">
                   {yr}
                 </option>
               ))}
@@ -261,7 +269,7 @@ export function IncomeView({
             <button
               type="button"
               onClick={() => onChangeYm(latestPopulated)}
-              className="px-3.5 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
+              className="px-3.5 py-2 text-sm font-medium rounded-xl border border-lime-300/35 bg-white/10 text-lime-100 hover:bg-white/18 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               View Latest ({latestPopulated})
             </button>
@@ -282,7 +290,7 @@ export function IncomeView({
                 setNeVeh(activeVehicles[0]?.n || '');
                 setNewEntryOpen(true);
               }}
-              className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
+              className="inline-flex items-center gap-1.5 rounded-xl glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
             >
               <Plus className="h-4 w-4" />
               <span>New Entry</span>

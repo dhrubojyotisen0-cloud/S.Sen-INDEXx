@@ -1,15 +1,16 @@
-import { useState } from 'react';
+import { useEffect, useState, type SyntheticEvent } from 'react';
 import { TrendingUp, TrendingDown } from 'lucide-react';
 import type { AppState } from '../types/fleet';
 import { MONTHS, formatCurrency, getTargetForMonth, getYearOptions } from '../data/seed';
 import { computeRevenuePaceAlert } from '../utils/fleetAlerts';
 import { DonutChart } from './Charts';
+import { OdometerNumber } from './OdometerNumber';
 
 interface RevenueViewProps {
   state: AppState;
   year: number;
   onChangeYear: (year: number) => void;
-  onOpenMonth: (ym: string) => void;
+  onOpenMonth: (ym: string, event?: SyntheticEvent) => void;
 }
 
 const MONTH_PALETTE = [
@@ -34,6 +35,23 @@ export function RevenueView({
   onOpenMonth,
 }: RevenueViewProps) {
   const [selectedMonthIdx, setSelectedMonthIdx] = useState<number | null>(null);
+  const [barsMounted, setBarsMounted] = useState(false);
+
+  useEffect(() => {
+    setSelectedMonthIdx(null);
+    setBarsMounted(false);
+    let raf1 = 0;
+    let raf2 = 0;
+    raf1 = window.requestAnimationFrame(() => {
+      raf2 = window.requestAnimationFrame(() => {
+        setBarsMounted(true);
+      });
+    });
+    return () => {
+      window.cancelAnimationFrame(raf1);
+      window.cancelAnimationFrame(raf2);
+    };
+  }, [year]);
 
   const monthlyTotals = Array.from({ length: 12 }, (_, idx) => {
     const key = `${year}-${String(idx + 1).padStart(2, '0')}`;
@@ -120,12 +138,12 @@ export function RevenueView({
         </div>
       )}
 
-      {/* Year Filter & KPIs */}
-      <div className="glass-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-6">
+      {/* Deep Green Glass Hero Top KPIs & Year Filter */}
+      <div className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white flex flex-wrap items-center justify-between gap-6">
         <div>
           <label
             htmlFor="rev-year"
-            className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1"
+            className="block text-xs font-medium text-lime-100/75 mb-1.5"
           >
             Fiscal Year
           </label>
@@ -133,39 +151,44 @@ export function RevenueView({
             id="rev-year"
             value={year}
             onChange={(e) => onChangeYear(Number(e.target.value))}
-            className="rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none min-w-[120px]"
+            className="rounded-xl border border-lime-300/25 bg-black/30 px-3.5 py-2 text-sm font-mono font-semibold text-white focus:border-lime-400 focus:outline-none backdrop-blur-sm min-w-[120px] cursor-pointer"
           >
             {getYearOptions(year).map((y) => (
-              <option key={y} value={y}>
+              <option key={y} value={y} className="bg-[#141810] text-white">
                 {y}
               </option>
             ))}
           </select>
         </div>
 
-        <div className="flex flex-wrap items-center gap-8">
+        <div className="flex flex-wrap items-center gap-6 sm:gap-8">
           <div>
-            <span className="block text-xs text-slate-500 dark:text-slate-400">
+            <span className="block text-xs font-medium text-lime-100/75">
               Year Total
             </span>
-            <span className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              Rs {formatCurrency(yearTotal)}
+            <span className="mt-1.5 inline-flex items-baseline gap-1.5 font-mono text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-white leading-none">
+              <span className="text-lg sm:text-xl font-semibold text-lime-200/90">Rs</span>
+              <OdometerNumber key={`rev-year-total-${year}`} value={yearTotal} />
             </span>
           </div>
-          <div className="border-l border-slate-200 dark:border-slate-800 pl-8">
-            <span className="block text-xs text-slate-500 dark:text-slate-400">
+          <div className="sm:border-l sm:border-lime-300/20 sm:pl-8">
+            <span className="block text-xs font-medium text-lime-100/75">
               {inspectedMonthIdx >= 0 ? `Target (${MONTHS[inspectedMonthIdx].slice(0, 3)})` : 'Monthly Target'}
             </span>
-            <span className="mt-1 block font-mono text-2xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              Rs {formatCurrency(inspectedTarget)}
+            <span className="mt-1.5 inline-flex items-baseline gap-1.5 font-mono text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-lime-200 leading-none">
+              <span className="text-lg sm:text-xl font-semibold text-lime-300/85">Rs</span>
+              <OdometerNumber key={`rev-target-${year}`} value={inspectedTarget} />
             </span>
           </div>
         </div>
       </div>
 
-      {/* Table + Graphs */}
+      {/* Table + Graphs (Light Green Glass Panels) */}
       <div className="grid grid-cols-1 lg:grid-cols-[2fr_1fr] gap-5 items-start">
-        <div className="glass-panel rounded-2xl overflow-hidden">
+        <div
+          className="glass-panel card-stagger-in rounded-2xl overflow-hidden"
+          style={{ animationDelay: '25ms' }}
+        >
           <div className="overflow-x-auto">
             <table className="w-full border-collapse text-sm">
               <thead>
@@ -187,7 +210,7 @@ export function RevenueView({
                   return (
                     <tr
                       key={MONTHS[idx]}
-                      onClick={() => onOpenMonth(ymKey)}
+                      onClick={(e) => onOpenMonth(ymKey, e)}
                       className="cursor-pointer hover:bg-slate-50 dark:hover:bg-slate-800/50 transition-colors"
                     >
                       <td className="py-2.5 px-4 font-medium text-slate-800 dark:text-slate-200">
@@ -228,7 +251,10 @@ export function RevenueView({
         </div>
 
         <div className="space-y-4">
-          <div className="glass-panel rounded-2xl p-5">
+          <div
+            className="glass-panel card-stagger-in rounded-2xl p-5"
+            style={{ animationDelay: '45ms' }}
+          >
             <div className="flex items-center justify-between gap-2 mb-3">
               <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                 Monthly Graph
@@ -276,7 +302,7 @@ export function RevenueView({
                     >
                       <div className="w-full flex-1 flex items-end">
                         <div
-                          className={`w-full rounded-t transition-all duration-150 ${
+                          className={`w-full rounded-t transition-[height,background-color] duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                             val === 0
                               ? 'bg-slate-100 dark:bg-slate-800/60 h-[3px]'
                               : metTarget
@@ -287,7 +313,14 @@ export function RevenueView({
                               ? 'bg-lime-400 dark:bg-lime-300'
                               : 'bg-lime-500/75 dark:bg-lime-400/65 group-hover:bg-lime-400'
                           }`}
-                          style={val > 0 ? { height: `${heightPct}%` } : undefined}
+                          style={
+                            val > 0
+                              ? {
+                                  height: `${barsMounted ? heightPct : 0}%`,
+                                  transitionDelay: `${idx * 25}ms`,
+                                }
+                              : undefined
+                          }
                         />
                       </div>
                       <span
@@ -317,7 +350,10 @@ export function RevenueView({
             </div>
           </div>
 
-          <div className="glass-panel rounded-2xl p-5">
+          <div
+            className="glass-panel card-stagger-in rounded-2xl p-5"
+            style={{ animationDelay: '65ms' }}
+          >
             <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-4">
               Monthly Share (%)
             </h3>
@@ -336,7 +372,10 @@ export function RevenueView({
       </div>
 
       {/* Vehicle-wise Annual Revenue Breakdown */}
-      <div className="glass-panel rounded-2xl overflow-hidden">
+      <div
+        className="glass-panel card-stagger-in rounded-2xl overflow-hidden"
+        style={{ animationDelay: '85ms' }}
+      >
         <div className="px-5 py-3.5 border-b border-slate-200 dark:border-slate-800 flex items-center justify-between gap-2">
           <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
             Vehicle-wise Revenue ({year})

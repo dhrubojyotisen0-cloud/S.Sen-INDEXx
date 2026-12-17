@@ -1,3 +1,4 @@
+import type React from 'react';
 import { Modal } from './Modal';
 import {
   Moon,
@@ -22,11 +23,11 @@ interface SettingsModalProps {
   userEmail?: string | null;
   notifEnabled: boolean;
   onToggleNotifEnabled: () => void;
-  onToggleTheme: () => void;
+  onToggleTheme: (event?: React.MouseEvent<HTMLButtonElement>) => void;
   onChangeFontSize: (fs: number) => void;
   onOpenLogin: () => void;
   onLogout: () => void;
-  onNavigate: (page: PageView) => void;
+  onNavigate: (page: PageView, options?: { event?: React.SyntheticEvent }) => void;
 }
 
 const ROLE_LABELS: Record<UserRole, { text: string; cls: string }> = {
@@ -133,7 +134,7 @@ export function SettingsModal({
             type="button"
             role="switch"
             aria-checked={settings.theme === 'dark'}
-            onClick={onToggleTheme}
+            onClick={(e) => onToggleTheme(e)}
             className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
           >
             <span className="flex items-center gap-2.5">
@@ -150,6 +151,7 @@ export function SettingsModal({
               </span>
               <span
                 aria-hidden="true"
+                data-theme-switch-track
                 className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
                   settings.theme === 'dark'
                     ? 'bg-emerald-500'
@@ -213,9 +215,9 @@ export function SettingsModal({
             <>
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
                   onClose();
-                  onNavigate('users');
+                  onNavigate('users', { event: e });
                 }}
                 className="flex w-full items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >
@@ -224,9 +226,9 @@ export function SettingsModal({
               </button>
               <button
                 type="button"
-                onClick={() => {
+                onClick={(e) => {
                   onClose();
-                  onNavigate('admin');
+                  onNavigate('admin', { event: e });
                 }}
                 className="flex w-full items-center gap-2.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors"
               >

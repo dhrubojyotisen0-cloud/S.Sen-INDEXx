@@ -1,5 +1,5 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Lock } from 'lucide-react';
+import { CheckCircle2, Lock, Zap } from 'lucide-react';
 import type { AppState } from '../types/fleet';
 import { formatCurrency, ikey } from '../data/seed';
 
@@ -94,10 +94,20 @@ export function QuickEntryView({
 
   return (
     <div className="max-w-xl mx-auto space-y-5">
-      <div className="glass-panel rounded-2xl p-5">
-        <h2 className="text-base font-semibold text-slate-900 dark:text-slate-100">
-          Quick Entry
-        </h2>
+      <div className="glass-hero card-stagger-in rounded-2xl p-5 text-white flex items-center justify-between gap-4">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 border border-emerald-400/40 shadow-inner">
+            <Zap className="h-5 w-5 text-emerald-300 fill-emerald-300/25" />
+          </div>
+          <div className="min-w-0">
+            <h2 className="text-base sm:text-lg font-bold tracking-tight text-white">
+              Quick Entry
+            </h2>
+            <p className="text-xs text-lime-100/75 truncate">
+              Fast single-tap daily income submission
+            </p>
+          </div>
+        </div>
       </div>
 
       {!canQuickEntry && (

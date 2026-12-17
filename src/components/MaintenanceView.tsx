@@ -156,6 +156,10 @@ export function MaintenanceView({
       onNotice('Enter a valid date and Current KM.');
       return;
     }
+    if (Number(formState.c) < Number(formState.p)) {
+      onNotice('Current KM cannot be less than Past KM.');
+      return;
+    }
     const cleanEntry: MaintenanceEntry = {
       ...formState,
       p: Math.max(0, Number(formState.p) || 0),
@@ -186,19 +190,19 @@ export function MaintenanceView({
 
   return (
     <div className="space-y-5">
-      {/* Toolbar */}
-      <div className="glass-panel rounded-2xl p-4 flex flex-wrap items-center justify-between gap-4">
+      {/* Deep Green Glass Hero Filter Toolbar */}
+      <div className="glass-hero card-stagger-in rounded-2xl p-5 text-white flex flex-wrap items-center justify-between gap-4">
         <div className="flex flex-wrap items-center gap-3">
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+          <div className="flex flex-wrap items-center gap-1 rounded-xl border border-lime-300/20 bg-black/30 p-1 backdrop-blur-sm">
             {(['ALL', ...vehicles] as string[]).map((v) => (
               <button
                 key={v}
                 type="button"
                 onClick={() => setVehFilter(v)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   vehFilter === v
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'bg-lime-300 text-[#0c1206] shadow-sm'
+                    : 'text-lime-100/80 hover:text-white hover:bg-white/10'
                 }`}
               >
                 {v === 'ALL' ? 'All Vehicles' : v}
@@ -206,7 +210,7 @@ export function MaintenanceView({
             ))}
           </div>
 
-          <div className="flex items-center gap-1 rounded-lg bg-slate-100 dark:bg-slate-800 p-1">
+          <div className="flex items-center gap-1 rounded-xl border border-lime-300/20 bg-black/30 p-1 backdrop-blur-sm">
             {(
               [
                 { id: 'ALL', label: 'All Status' },
@@ -218,10 +222,10 @@ export function MaintenanceView({
                 key={s.id}
                 type="button"
                 onClick={() => setStatusFilter(s.id)}
-                className={`px-3 py-1.5 text-xs font-medium rounded-md transition-colors whitespace-nowrap shrink-0 ${
+                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
                   statusFilter === s.id
-                    ? 'bg-white dark:bg-slate-900 text-slate-900 dark:text-slate-100 shadow-sm'
-                    : 'text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-200'
+                    ? 'bg-lime-300 text-[#0c1206] shadow-sm'
+                    : 'text-lime-100/80 hover:text-white hover:bg-white/10'
                 }`}
               >
                 {s.label}
@@ -234,7 +238,7 @@ export function MaintenanceView({
           <button
             type="button"
             onClick={openNewForm}
-            className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0"
+            className="inline-flex items-center gap-1.5 rounded-xl glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
           >
             <Plus className="h-4 w-4" />
             <span>New Entry</span>

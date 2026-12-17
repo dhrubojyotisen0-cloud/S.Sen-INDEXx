@@ -35,26 +35,26 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
 
   return (
     <div className="space-y-6">
-      {/* Header Summary */}
-      <section className="glass-panel rounded-2xl p-5 space-y-4">
+      {/* Deep Green Glass Hero Header Summary */}
+      <section className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
             <ModuleLogo variant="tracking" size="md" />
             <div className="min-w-0">
-              <h2 className="text-base sm:text-lg font-bold text-slate-950 dark:text-white">
+              <h2 className="text-base sm:text-lg font-bold text-white">
                 Live Tracking
               </h2>
-              <p className="mt-0.5 text-xs text-slate-600 dark:text-slate-400">
+              <p className="mt-0.5 text-xs text-lime-100/75">
                 Tap any vehicle to open its shared Find Hub / live location link on your phone or browser.
               </p>
             </div>
           </div>
 
           <div className="text-right font-mono tabular-nums">
-            <span className="block text-xs text-slate-500 dark:text-slate-400">
+            <span className="block text-xs text-lime-100/75">
               Active Links
             </span>
-            <span className="text-sm font-bold text-slate-950 dark:text-white">
+            <span className="text-sm font-bold text-lime-300">
               {linkedCount} / {registeredVehicles.length} Linked
             </span>
           </div>
@@ -62,13 +62,13 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
 
         {registeredVehicles.length > 0 && (
           <div className="relative max-w-sm">
-            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-400" />
+            <Search className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-lime-200/60" />
             <input
               type="search"
               value={query}
               onChange={(e) => setQuery(e.target.value)}
               placeholder="Search vehicle or linked Gmail…"
-              className="w-full rounded-xl border border-slate-300/90 dark:border-slate-700/90 bg-slate-50/80 dark:bg-slate-950/70 pl-9 pr-3 py-2 text-xs sm:text-sm text-slate-900 dark:text-slate-100 placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-sky-500/40"
+              className="w-full rounded-xl border border-lime-300/25 bg-black/30 pl-9 pr-3 py-2 text-xs sm:text-sm text-white placeholder:text-lime-100/45 focus:outline-none focus:border-lime-400 backdrop-blur-sm"
             />
           </div>
         )}

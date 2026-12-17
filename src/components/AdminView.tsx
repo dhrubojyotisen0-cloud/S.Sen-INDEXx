@@ -455,11 +455,19 @@ export function AdminView({
       onNotice('Vehicle and date are required.');
       return;
     }
+    if (Number(entry.c) <= 0) {
+      onNotice('Enter a valid Current KM.');
+      return;
+    }
+    if (Number(entry.c) < Number(entry.p)) {
+      onNotice('Current KM cannot be less than Past KM.');
+      return;
+    }
     const clean: MaintenanceEntry = {
       ...entry,
       p: Math.max(0, Number(entry.p) || 0),
       c: Math.max(0, Number(entry.c) || 0),
-      l: Math.max(0, Number(entry.l) || 5000),
+      l: Math.max(100, Number(entry.l) || 5000),
       k: Math.max(0, Number(entry.k) || 0),
     };
     if (mtModal.id) {
@@ -475,6 +483,10 @@ export function AdminView({
   const handleSaveDueModal = (e: React.FormEvent) => {
     e.preventDefault();
     if (!dueModal) return;
+    if (!dueModal.d) {
+      onNotice('Select a valid date.');
+      return;
+    }
     const amt = Number(dueModal.amount);
     if (Number.isNaN(amt) || amt < 0) {
       onNotice('Enter a valid amount.');
@@ -643,30 +655,30 @@ export function AdminView({
 
   return (
     <div className="space-y-6 max-w-5xl">
-      {/* Monthly Target */}
-      <section className="glass-panel rounded-2xl p-5 space-y-4">
+      {/* Deep Green Glass Hero Monthly Target */}
+      <section className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white space-y-4">
         <div>
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
+          <h2 className="text-base font-bold text-white">
             Monthly Target
           </h2>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
+          <p className="mt-0.5 text-xs text-lime-100/75">
             Changes only apply from the chosen effective month onward — all past 2025–2026 records keep their original target.
           </p>
         </div>
         <form onSubmit={handleSaveTarget} className="flex flex-wrap items-end gap-3">
           <div className="flex-1 min-w-[160px] max-w-xs">
-            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+            <label className="block text-xs font-medium text-lime-100/75 mb-1.5">
               Target Amount (Rs)
             </label>
             <input
               type="number"
               value={targetInput}
               onChange={(e) => setTargetInput(e.target.value)}
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              className="w-full rounded-xl border border-lime-300/25 bg-black/30 px-3.5 py-2 text-sm font-mono text-white focus:border-lime-400 focus:outline-none backdrop-blur-sm"
             />
           </div>
           <div className="min-w-[170px]">
-            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+            <label className="block text-xs font-medium text-lime-100/75 mb-1.5">
               Effective From Month
             </label>
             <input
@@ -675,26 +687,26 @@ export function AdminView({
               onChange={(e) =>
                 setTargetEffectiveYm(e.target.value || currentYmDefault)
               }
-              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+              className="w-full rounded-xl border border-lime-300/25 bg-black/30 px-3.5 py-2 text-sm font-mono text-white focus:border-lime-400 focus:outline-none backdrop-blur-sm [color-scheme:dark]"
             />
           </div>
           <button
             type="submit"
-            className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] whitespace-nowrap shrink-0"
+            className="px-4 py-2 text-sm font-semibold rounded-xl glass-btn-accent text-[#0c1206] whitespace-nowrap shrink-0 cursor-pointer"
           >
             Save Target
           </button>
         </form>
 
         {state.targetHistory && Object.keys(state.targetHistory).length > 0 && (
-          <div className="border-t border-slate-200/80 dark:border-slate-800 pt-3">
-            <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400 mb-2">
+          <div className="border-t border-lime-300/15 pt-3">
+            <span className="block text-[11px] font-semibold uppercase tracking-wider text-lime-200/70 mb-2">
               Target History Milestones
             </span>
             <div className="flex flex-wrap gap-2">
               {Object.entries(state.targetHistory)
                 .sort(([a], [b]) => a.localeCompare(b))
-                .map(([ymKey, amt], idx, arr) => {
+                .map(([ymKey, amt], _idx, arr) => {
                   const [yr, mo] = ymKey.split('-').map(Number);
                   const label =
                     ymKey <= '2000-01'
@@ -703,10 +715,10 @@ export function AdminView({
                   return (
                     <div
                       key={ymKey}
-                      className="inline-flex items-center gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50/80 dark:bg-slate-950/60 px-3 py-1.5 text-xs"
+                      className="inline-flex items-center gap-2 rounded-xl border border-lime-300/20 bg-black/25 px-3 py-1.5 text-xs backdrop-blur-sm"
                     >
-                      <span className="text-slate-500 dark:text-slate-400">{label}:</span>
-                      <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                      <span className="text-lime-100/75">{label}:</span>
+                      <span className="font-mono font-semibold text-white">
                         Rs {formatCurrency(amt)}
                       </span>
                       {onDeleteTargetMilestone && arr.length > 1 && ymKey > '2000-01' && (
@@ -719,7 +731,7 @@ export function AdminView({
                             )
                           }
                           title="Remove milestone"
-                          className="ml-0.5 text-slate-400 hover:text-red-500 transition-colors"
+                          className="ml-0.5 text-lime-200/65 hover:text-rose-300 transition-colors cursor-pointer"
                         >
                           ×
                         </button>
