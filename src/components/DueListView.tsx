@@ -8,9 +8,11 @@ import {
   UserPlus,
   Bell,
   Download,
+  FileText,
 } from 'lucide-react';
 import type { AppState, DueEntry } from '../types/fleet';
 import { formatCurrency, formatDateDisplay } from '../data/seed';
+import { downloadDueListPdf } from '../utils/duePdfExport';
 import { Modal } from './Modal';
 
 export interface DuePersonRegistrationInput {
@@ -117,6 +119,13 @@ export function DueListView({
   const [exportScope, setExportScope] = useState<'current' | 'all'>('current');
   const [exportIncludePending, setExportIncludePending] = useState(true);
 
+  // PDF Statement Modal state (All signed-in users)
+  const [pdfOpen, setPdfOpen] = useState(false);
+  const [pdfMonth, setPdfMonth] = useState<string>(currentYmDefault);
+  const [pdfScope, setPdfScope] = useState<'current' | 'all'>('current');
+  const [pdfIncludePending, setPdfIncludePending] = useState(true);
+  const [pdfBusy, setPdfBusy] = useState(false);
+
   const availableMonths = useMemo(() => {
     const monthSet = new Set<string>([currentYmDefault]);
     drivers.forEach((d) => {
@@ -128,6 +137,26 @@ export function DueListView({
     });
     return Array.from(monthSet).sort((a, b) => b.localeCompare(a));
   }, [drivers, state.dr, currentYmDefault]);
+
+  const pdfMonthStats = useMemo(() => {
+    const targetDrivers =
+      pdfScope === 'all' ? drivers : currentDriver ? [currentDriver] : [];
+    const counts: Record<string, number> = {};
+    let allCount = 0;
+
+    targetDrivers.forEach((d) => {
+      (state.dr[d] || []).forEach((row) => {
+        if (!pdfIncludePending && !row.ok) return;
+        allCount++;
+        const entryYm = (row.d || '').slice(0, 7);
+        if (/^\d{4}-\d{2}$/.test(entryYm)) {
+          counts[entryYm] = (counts[entryYm] || 0) + 1;
+        }
+      });
+    });
+
+    return { counts, allCount };
+  }, [drivers, state.dr, currentDriver, pdfScope, pdfIncludePending]);
 
   const pendingByDriver = useMemo(() => {
     const map: Record<string, number> = {};
@@ -405,6 +434,50 @@ export function DueListView({
     );
   };
 
+  const handleDownloadPdf = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (pdfBusy) return;
+
+    const targetDrivers =
+      pdfScope === 'all' ? drivers : currentDriver ? [currentDriver] : [];
+    if (targetDrivers.length === 0) {
+      onNotice('No person ledger available to export.');
+      return;
+    }
+
+    setPdfBusy(true);
+    try {
+      const result = await downloadDueListPdf({
+        drivers,
+        dueMap: state.dr,
+        selectedDriver: currentDriver,
+        scope: pdfScope,
+        month: pdfMonth,
+        includePending: pdfIncludePending,
+      });
+
+      if (result.exportedCount === 0) {
+        onNotice(
+          pdfMonth === 'ALL'
+            ? 'No matching due or recovery entries found for PDF.'
+            : `No entries found for ${formatMonthLabel(pdfMonth)}.`
+        );
+        return;
+      }
+
+      setPdfOpen(false);
+      onNotice(
+        `Downloaded PDF (${result.exportedCount} ${
+          result.exportedCount === 1 ? 'entry' : 'entries'
+        }) — ${pdfMonth === 'ALL' ? 'All Months' : formatMonthLabel(pdfMonth)}.`
+      );
+    } catch {
+      onNotice('Failed to generate PDF statement. Please try again.');
+    } finally {
+      setPdfBusy(false);
+    }
+  };
+
   return (
     <div className="space-y-5">
       {/* Pending Approval Notification Banner */}
@@ -522,6 +595,24 @@ export function DueListView({
               )}
             </>
           )}
+          <button
+            type="button"
+            onClick={() => {
+              const nonEmptyMonth = availableMonths.find((m) =>
+                (currentDriver ? state.dr[currentDriver] || [] : []).some(
+                  (r) => (r.d || '').slice(0, 7) === m
+                )
+              );
+              setPdfMonth(nonEmptyMonth || availableMonths[0] || currentYmDefault);
+              setPdfScope(currentDriver ? 'current' : 'all');
+              setPdfIncludePending(true);
+              setPdfOpen(true);
+            }}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-lime-500/40 bg-lime-500/10 px-3 py-2 text-xs font-semibold text-lime-800 dark:text-lime-200 hover:bg-lime-500/20 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+          >
+            <FileText className="h-3.5 w-3.5" />
+            <span>Download PDF</span>
+          </button>
           {isAdmin && (
             <>
               <button
@@ -750,26 +841,9 @@ export function DueListView({
                 min="1"
                 value={entryAmount}
                 onChange={(e) => setEntryAmount(e.target.value)}
-                placeholder="e.g. 500"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
             </div>
-          </div>
-
-          <div className="flex flex-wrap gap-1.5">
-            {[-100, -50, 50, 100].map((delta) => (
-              <button
-                key={delta}
-                type="button"
-                onClick={() => {
-                  const curr = Number(entryAmount) || 0;
-                  setEntryAmount(String(Math.max(0, curr + delta)));
-                }}
-                className="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-mono text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-              >
-                {delta > 0 ? `+${delta}` : delta}
-              </button>
-            ))}
           </div>
 
           <div>
@@ -780,7 +854,6 @@ export function DueListView({
               type="text"
               value={entryRemarks}
               onChange={(e) => setEntryRemarks(e.target.value)}
-              placeholder="Optional note"
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
             />
           </div>
@@ -873,25 +946,6 @@ export function DueListView({
               </div>
             </div>
 
-            <div className="flex flex-wrap gap-1.5">
-              {[-100, -50, 50, 100].map((delta) => (
-                <button
-                  key={delta}
-                  type="button"
-                  onClick={() => {
-                    const curr = Number(editModal.amount) || 0;
-                    setEditModal({
-                      ...editModal,
-                      amount: String(Math.max(0, curr + delta)),
-                    });
-                  }}
-                  className="rounded-md border border-slate-300 dark:border-slate-700 px-2.5 py-1 text-xs font-mono text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-                >
-                  {delta > 0 ? `+${delta}` : delta}
-                </button>
-              ))}
-            </div>
-
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
                 Remarks
@@ -951,7 +1005,6 @@ export function DueListView({
                 autoFocus
                 value={regName}
                 onChange={(e) => setRegName(e.target.value)}
-                placeholder="e.g. RAHUL"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
             </div>
@@ -1017,7 +1070,6 @@ export function DueListView({
               type="text"
               value={regRemarks}
               onChange={(e) => setRegRemarks(e.target.value)}
-              placeholder="New registration"
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
             />
           </div>
@@ -1148,6 +1200,84 @@ export function DueListView({
             >
               <Download className="h-4 w-4" />
               <span>Download CSV</span>
+            </button>
+          </div>
+        </form>
+      </Modal>
+
+      {/* Monthly Due List PDF Statement Modal */}
+      <Modal
+        open={pdfOpen}
+        onClose={() => setPdfOpen(false)}
+        title="Download Monthly Due List (PDF)"
+        maxWidthClass="max-w-sm"
+      >
+        <form onSubmit={handleDownloadPdf} className="space-y-4">
+          <div>
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+              Select Month (Single Month)
+            </label>
+            <select
+              value={pdfMonth}
+              onChange={(e) => setPdfMonth(e.target.value)}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+            >
+              {availableMonths.map((ym) => {
+                const count = pdfMonthStats.counts[ym] || 0;
+                return (
+                  <option key={ym} value={ym}>
+                    {formatMonthLabel(ym)} ({count} {count === 1 ? 'entry' : 'entries'})
+                  </option>
+                );
+              })}
+              <option value="ALL">
+                All Months ({pdfMonthStats.allCount}{' '}
+                {pdfMonthStats.allCount === 1 ? 'entry' : 'entries'})
+              </option>
+            </select>
+          </div>
+
+          <div>
+            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+              Person / Driver
+            </label>
+            <select
+              value={pdfScope}
+              onChange={(e) => setPdfScope(e.target.value as 'current' | 'all')}
+              className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
+            >
+              {currentDriver && (
+                <option value="current">Selected Person ({currentDriver})</option>
+              )}
+              <option value="all">All Persons ({drivers.length})</option>
+            </select>
+          </div>
+
+          <label className="flex items-center gap-2 text-xs text-slate-700 dark:text-slate-300 cursor-pointer">
+            <input
+              type="checkbox"
+              checked={pdfIncludePending}
+              onChange={(e) => setPdfIncludePending(e.target.checked)}
+              className="h-4 w-4 rounded border-slate-300 accent-lime-500 text-lime-600"
+            />
+            <span>Include pending entries awaiting approval</span>
+          </label>
+
+          <div className="flex justify-end gap-2 pt-2">
+            <button
+              type="button"
+              onClick={() => setPdfOpen(false)}
+              className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+            >
+              Cancel
+            </button>
+            <button
+              type="submit"
+              disabled={pdfBusy}
+              className="inline-flex items-center gap-1.5 px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] disabled:opacity-60 cursor-pointer"
+            >
+              <FileText className="h-4 w-4" />
+              <span>{pdfBusy ? 'Creating PDF…' : 'Download PDF'}</span>
             </button>
           </div>
         </form>

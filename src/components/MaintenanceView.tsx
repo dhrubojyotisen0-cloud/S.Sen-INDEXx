@@ -476,7 +476,6 @@ export function MaintenanceView({
                 type="text"
                 value={formState.b}
                 onChange={(e) => setFormState({ ...formState, b: e.target.value })}
-                placeholder="e.g. Motul"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
               />
             </div>
@@ -502,7 +501,6 @@ export function MaintenanceView({
                 type="text"
                 value={formState.g}
                 onChange={(e) => setFormState({ ...formState, g: e.target.value })}
-                placeholder="e.g. Pobir"
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
               />
             </div>

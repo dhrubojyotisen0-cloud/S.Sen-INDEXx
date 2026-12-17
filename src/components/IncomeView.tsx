@@ -623,7 +623,6 @@ export function IncomeView({
               min="1"
               value={neAmt}
               onChange={(e) => setNeAmt(e.target.value)}
-              placeholder="e.g. 400"
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none"
             />
           </div>
@@ -725,7 +724,6 @@ export function IncomeView({
                       values: { ...editDay.values, [v.n]: e.target.value },
                     })
                   }
-                  placeholder="Empty"
                   className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100 focus:border-lime-500 focus:outline-none"
                 />
               </div>

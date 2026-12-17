@@ -93,6 +93,14 @@ import {
   summarizeVehicleAmounts,
 } from './utils/fleetAlerts';
 import {
+  initAppHistory,
+  isValidPage,
+  pushBackOverlay,
+  pushPageHistory,
+  replacePageHistory,
+  setTrackedCurrentPage,
+} from './utils/appHistory';
+import {
   getNotificationPermission,
   hasDispatchedNotifId,
   isIOSDevice,
@@ -158,36 +166,23 @@ const AdminView = lazy(loadAdminView);
 
 const SETTINGS_STORAGE_KEY = 'va_ui_settings';
 const WS_CACHE_PREFIX = 'va_ws_cache_v1_';
-const ACTIVE_PAGE_KEY = 'va_active_page_v1';
+const LEGACY_ACTIVE_PAGE_KEY = 'va_active_page_v1';
+const ACTIVE_SESSION_PAGE_KEY = 'va_session_page_v1';
 const ACTIVE_YM_KEY = 'va_active_ym_v1';
 const ACTIVE_YEAR_KEY = 'va_active_year_v1';
 const ACTIVE_DRIVER_KEY = 'va_active_driver_v1';
 
-const VALID_PAGES: readonly PageView[] = [
-  'home',
-  'quick',
-  'inc',
-  'rev',
-  'mt',
-  'due',
-  'docs',
-  'tracking',
-  'users',
-  'admin',
-];
-
-function isValidPage(val: string | null | undefined): val is PageView {
-  return Boolean(val && (VALID_PAGES as readonly string[]).includes(val));
-}
-
 function loadInitialPage(): PageView {
   try {
+    // Clear legacy persistent page key so every fresh app launch starts on Dashboard
+    localStorage.removeItem(LEGACY_ACTIVE_PAGE_KEY);
     const cleanPath = window.location.pathname.replace(/\/+$/, '');
     if (cleanPath === '/tracking') return 'tracking';
     const fromHash = window.location.hash.replace(/^#\/?/, '').trim();
     if (isValidPage(fromHash)) return fromHash;
-    const fromStorage = localStorage.getItem(ACTIVE_PAGE_KEY);
-    if (isValidPage(fromStorage)) return fromStorage;
+    // Preserve current screen across refreshes within an already-open tab/session
+    const fromSession = sessionStorage.getItem(ACTIVE_SESSION_PAGE_KEY);
+    if (isValidPage(fromSession)) return fromSession;
   } catch {
     // Ignore storage or location read errors
   }
@@ -351,6 +346,8 @@ export default function App() {
   const joinedUidRef = useRef<string | null>(null);
   const userRef = useRef<FirebaseUser | null>(user);
   userRef.current = user;
+  const pageRef = useRef<PageView>(page);
+  pageRef.current = page;
   const lastActivityLogRef = useRef<{ action: string; at: number }>({ action: '', at: 0 });
   const selfNotifRef = useRef<Map<string, number>>(new Map());
   const notifHydratedRef = useRef(false);
@@ -402,48 +399,28 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Persist active page across browser refreshes (localStorage + /tracking path or URL hash)
+  // Initialize browser/Android hardware back-button history stack
   useEffect(() => {
+    return initAppHistory(pageRef.current, (nextPage) => {
+      setPage(nextPage);
+    });
+  }, []);
+
+  // Keep active tab session page & tracked history state synced with current view
+  useEffect(() => {
+    setTrackedCurrentPage(page);
     try {
-      localStorage.setItem(ACTIVE_PAGE_KEY, page);
-      const cleanPath = window.location.pathname.replace(/\/+$/, '');
-      if (page === 'tracking') {
-        if (cleanPath !== '/tracking' || window.location.hash) {
-          window.history.replaceState(null, '', '/tracking');
-        }
-      } else {
-        const targetHash = `#${page}`;
-        if (cleanPath === '/tracking') {
-          window.history.replaceState(null, '', `/${targetHash}`);
-        } else if (window.location.hash !== targetHash) {
-          window.history.replaceState(null, '', targetHash);
-        }
-      }
+      sessionStorage.setItem(ACTIVE_SESSION_PAGE_KEY, page);
     } catch {
-      // Ignore storage/history errors
+      // Ignore storage errors
     }
   }, [page]);
 
-  // Listen for browser back/forward path and hash changes
+  // Close mobile navigation drawer cleanly on Android hardware Back press
   useEffect(() => {
-    const handleRouteChange = () => {
-      const cleanPath = window.location.pathname.replace(/\/+$/, '');
-      if (cleanPath === '/tracking') {
-        setPage('tracking');
-        return;
-      }
-      const next = window.location.hash.replace(/^#\/?/, '').trim();
-      if (isValidPage(next)) {
-        setPage(next);
-      }
-    };
-    window.addEventListener('hashchange', handleRouteChange);
-    window.addEventListener('popstate', handleRouteChange);
-    return () => {
-      window.removeEventListener('hashchange', handleRouteChange);
-      window.removeEventListener('popstate', handleRouteChange);
-    };
-  }, []);
+    if (!mobileNavOpen) return;
+    return pushBackOverlay(() => setMobileNavOpen(false));
+  }, [mobileNavOpen]);
 
   // Persist active month, fiscal year, and driver selection across refreshes
   useEffect(() => {
@@ -474,6 +451,7 @@ export default function App() {
   useEffect(() => {
     if (!authReady) return;
     if ((!user || (cloudReady && !isAdmin)) && (page === 'admin' || page === 'users')) {
+      replacePageHistory('home');
       setPage('home');
     }
   }, [authReady, user, cloudReady, isAdmin, page]);
@@ -811,13 +789,12 @@ export default function App() {
       }
       await signOut(auth);
       try {
-        localStorage.removeItem(ACTIVE_PAGE_KEY);
-        if (window.location.pathname.replace(/\/+$/, '') === '/tracking') {
-          window.history.replaceState(null, '', '/#home');
-        }
+        localStorage.removeItem(LEGACY_ACTIVE_PAGE_KEY);
+        sessionStorage.removeItem(ACTIVE_SESSION_PAGE_KEY);
       } catch {
         // Ignore storage errors
       }
+      replacePageHistory('home');
       setPage('home');
     } catch (err) {
       setNoticeMsg(err instanceof Error ? err.message : 'Failed to sign out.');
@@ -866,11 +843,15 @@ export default function App() {
   const navigate = (nextPage: PageView, options?: { ym?: string }) => {
     if (options?.ym) setYm(options.ym);
     if ((nextPage === 'admin' || nextPage === 'users') && !isAdmin) {
+      setMobileNavOpen(false);
       setLoginOpen(true);
       return;
     }
-    setPage(nextPage);
     setMobileNavOpen(false);
+    if (nextPage !== pageRef.current) {
+      pushPageHistory(nextPage);
+      setPage(nextPage);
+    }
     logActivity(`Opened ${PAGE_TITLES[nextPage]}`, 'visit');
     window.scrollTo({ top: 0, behavior: 'smooth' });
   };
@@ -1437,8 +1418,12 @@ export default function App() {
                   }}
                   onOpenMonth={(targetYm) => {
                     setYm(targetYm);
-                    setPage('inc');
+                    if (pageRef.current !== 'inc') {
+                      pushPageHistory('inc');
+                      setPage('inc');
+                    }
                     logActivity(`Opened Income (${targetYm}) from Revenue`, 'visit');
+                    window.scrollTo({ top: 0, behavior: 'smooth' });
                   }}
                 />
               )}

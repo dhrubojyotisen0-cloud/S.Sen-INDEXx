@@ -1,5 +1,6 @@
-import React, { useEffect, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { X } from 'lucide-react';
+import { pushBackOverlay } from '../utils/appHistory';
 
 interface ModalProps {
   open: boolean;
@@ -18,6 +19,8 @@ export function Modal({
 }: ModalProps) {
   const [rendered, setRendered] = useState(open);
   const [closing, setClosing] = useState(false);
+  const onCloseRef = useRef(onClose);
+  onCloseRef.current = onClose;
 
   useEffect(() => {
     if (open) {
@@ -37,11 +40,15 @@ export function Modal({
   useEffect(() => {
     if (!open) return;
     const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
+      if (e.key === 'Escape') onCloseRef.current();
     };
     window.addEventListener('keydown', handleKey);
-    return () => window.removeEventListener('keydown', handleKey);
-  }, [open, onClose]);
+    const releaseBackOverlay = pushBackOverlay(() => onCloseRef.current());
+    return () => {
+      window.removeEventListener('keydown', handleKey);
+      releaseBackOverlay();
+    };
+  }, [open]);
 
   if (!rendered) return null;
 
