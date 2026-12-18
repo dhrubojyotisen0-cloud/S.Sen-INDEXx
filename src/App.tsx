@@ -1426,7 +1426,7 @@ export default function App() {
           className="flex-1 w-full max-w-[1200px] mx-auto p-4 sm:p-6 overflow-x-clip"
         >
           <div key={page} className="view-enter">
-          {page === 'home' && (
+          {(page === 'home' || ((page === 'users' || page === 'admin') && !isAdmin)) && (
             <DashboardView
               state={state}
               currentYm={ym}

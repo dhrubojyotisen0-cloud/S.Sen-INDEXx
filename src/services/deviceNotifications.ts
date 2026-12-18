@@ -141,8 +141,8 @@ export async function showDeviceNotification(params: {
 
   const options: NotificationOptions & { renotify?: boolean } = {
     body: params.body,
-    icon: '/pwa-192x192.png',
-    badge: '/pwa-192x192.png',
+    icon: '/aa-icon-192.png',
+    badge: '/aa-icon-192.png',
     tag: params.tag || `apna-auto-${Date.now()}`,
     renotify: true,
     data: { url: params.url || '/' },
