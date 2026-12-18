@@ -5,6 +5,7 @@ import {
   doc,
   getDoc,
   getDocFromCache,
+  getDocs,
   limit,
   onSnapshot,
   query,
@@ -27,11 +28,15 @@ import {
 import type {
   ActivityCategory,
   AppState,
+  BackupTrigger,
   DueEntry,
+  FleetBackupMeta,
+  FleetBackupSnapshot,
   FleetMemberRecord,
   FleetNotificationRecord,
   MaintenanceEntry,
   MemberActivityRecord,
+  PendingIncomeSubmission,
   QuickEntryConfig,
   UserRole,
   Vehicle,
@@ -40,6 +45,7 @@ import type {
 import { getLocalDateStr, ikey } from '../data/seed';
 import { isSafeImageDataUrl } from '../utils/docStatus';
 import { normalizeSafeTrackingUrl, sanitizeLinkedGmail } from '../utils/trackingUrl';
+import { computeBackupSummary, compactStateForSnapshot } from './backupManager';
 
 export function normalizeUserRole(rawRole: unknown, email?: string | null): UserRole {
   if (email && email.trim().toLowerCase() === ADMIN_EMAIL) {
@@ -61,6 +67,7 @@ export interface FleetSyncCallbacks {
     veh: Vehicle[];
     drList: string[];
     qf: QuickEntryConfig;
+    backupMeta: FleetBackupMeta;
   }) => void;
   onIncome: (inc: Record<string, Record<string, number>>) => void;
   onMaintenance: (mt: MaintenanceEntry[]) => void;
@@ -367,6 +374,9 @@ export async function ensureWorkspaceAndJoin(
   try {
     memberSnap = await getDoc(memberRef);
   } catch (err) {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return;
+    }
     handleFirestoreError(err, OperationType.GET, memberPath);
   }
 
@@ -620,6 +630,20 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
     (snap) => {
       if (!snap.exists()) return;
       const data = snap.data();
+      const updatedMillis =
+        data.updatedAt && typeof data.updatedAt.toMillis === 'function'
+          ? data.updatedAt.toMillis()
+          : null;
+      const trig = data.lastBackupTrigger;
+      const validTrigger: BackupTrigger | null =
+        trig === 'manual' ||
+        trig === 'auto_2am' ||
+        trig === 'catchup' ||
+        trig === 'pre_restore' ||
+        trig === 'pre_reset'
+          ? trig
+          : null;
+
       callbacks.onConfig({
         target: typeof data.target === 'number' ? data.target : 30000,
         targetHistory: sanitizeTargetHistory(data.targetHistory),
@@ -641,6 +665,14 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
           data.qf && Array.isArray(data.qf.v) && Array.isArray(data.qf.a)
             ? (data.qf as QuickEntryConfig)
             : { v: ['4532', '8087', '9996', 'Rohit'], a: [200, 380, 400, 450] },
+        backupMeta: {
+          autoBackup2Am: typeof data.autoBackup2Am === 'boolean' ? data.autoBackup2Am : true,
+          lastBackupAt: typeof data.lastBackupAt === 'number' ? data.lastBackupAt : null,
+          lastBackupTrigger: validTrigger,
+          lastBackupSlot: typeof data.lastBackupSlot === 'string' ? data.lastBackupSlot : '',
+          lastBackupBy: typeof data.lastBackupBy === 'string' ? data.lastBackupBy : '',
+          fleetUpdatedAt: updatedMillis,
+        },
       });
     },
     (err) => forwardError(err, OperationType.GET, fleetPath)
@@ -1686,4 +1718,506 @@ export function subscribeFleetNotificationsCloud(
     }
   );
 }
+
+// ---------- Cloud Backup Snapshots & Full Safe Restore ----------
+
+export async function updateAutoBackupConfigCloud(enabled: boolean): Promise<void> {
+  const uid = requireUid();
+  const path = `fleets/${FLEET_ID}`;
+  try {
+    await updateDoc(doc(db, 'fleets', FLEET_ID), {
+      autoBackup2Am: Boolean(enabled),
+      updatedAt: serverTimestamp(),
+      updatedBy: uid,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function createCloudBackupSnapshot(
+  snapshot: FleetBackupSnapshot
+): Promise<void> {
+  const uid = requireUid();
+  const backupId = snapshot.id.replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128) || makeSafeDocId('bak');
+  const compact = compactStateForSnapshot(snapshot.data);
+  const summary = computeBackupSummary(compact);
+  const path = `fleets/${FLEET_ID}/backups/${backupId}`;
+
+  const cleanDocsMap: Record<string, unknown> = {};
+  for (const [key, rec] of Object.entries(compact.docs || {})) {
+    const safeKey = normalizeSafePlateId(rec.detectedNumber || rec.vehicle || key);
+    cleanDocsMap[safeKey] = {
+      vehicle: String(rec.vehicle || safeKey).slice(0, 40),
+      ...(rec.detectedNumber ? { detectedNumber: String(rec.detectedNumber).slice(0, 40) } : {}),
+      ...(rec.rcStatus ? { rcStatus: String(rec.rcStatus).slice(0, 32) } : {}),
+      ...(rec.vehicleClass ? { vehicleClass: String(rec.vehicleClass).slice(0, 80) } : {}),
+      ...(rec.fuelType ? { fuelType: String(rec.fuelType).slice(0, 40) } : {}),
+      ...(rec.vehicleAge ? { vehicleAge: String(rec.vehicleAge).slice(0, 60) } : {}),
+      ...(rec.registrationDate ? { registrationDate: String(rec.registrationDate).slice(0, 30) } : {}),
+      updatedAt: String(rec.updatedAt || '').slice(0, 20),
+      items: (rec.items || []).slice(0, 20),
+    };
+  }
+
+  const cleanDrMap: Record<string, unknown> = {};
+  for (const [driver, list] of Object.entries(compact.dr || {}).slice(0, 50)) {
+    const cleanDriver = driver.trim().toUpperCase().slice(0, 60);
+    if (!cleanDriver) continue;
+    cleanDrMap[cleanDriver] = (list || []).slice(0, 500).map((e) => ({
+      d: String(e.d || '').slice(0, 16),
+      du: Math.max(0, Number(e.du) || 0),
+      re: Math.max(0, Number(e.re) || 0),
+      r: String(e.r || '').slice(0, 300),
+      ok: Boolean(e.ok),
+    }));
+  }
+
+  const cleanIncMap: Record<string, Record<string, number>> = {};
+  for (const [ym, map] of Object.entries(compact.inc || {}).slice(0, 120)) {
+    if (!/^\d{4}-\d{2}$/.test(ym) || !map) continue;
+    cleanIncMap[ym] = map;
+  }
+
+  const batch = writeBatch(db);
+  batch.set(doc(db, 'fleets', FLEET_ID, 'backups', backupId), {
+    id: backupId,
+    fleetId: FLEET_ID,
+    version: 1,
+    label: String(snapshot.label || 'Backup Snapshot').slice(0, 120),
+    trigger: snapshot.trigger,
+    scheduleSlot: String(snapshot.scheduleSlot || '').slice(0, 16),
+    createdAtMs: Number(snapshot.createdAtMs) || Date.now(),
+    createdAt: serverTimestamp(),
+    createdBy: uid,
+    createdByName: String(snapshot.createdByName || 'Admin').slice(0, 80),
+    summary,
+    target: Math.max(0, Number(compact.target) || 30000),
+    targetHistory: sanitizeTargetHistory(compact.targetHistory),
+    veh: sanitizeVehicles(compact.veh),
+    qf: sanitizeQuickEntry(compact.qf),
+    inc: cleanIncMap,
+    mt: (compact.mt || []).slice(0, 1000).map((m) => ({
+      v: String(m.v || '').slice(0, 32),
+      d: String(m.d || '').slice(0, 16),
+      p: Math.max(0, Number(m.p) || 0),
+      c: Math.max(0, Number(m.c) || 0),
+      b: String(m.b || '').slice(0, 80),
+      l: Math.max(0, Number(m.l) || 5000),
+      g: String(m.g || '').slice(0, 80),
+      k: Math.max(0, Number(m.k) || 0),
+      y: m.y === 'Yes' ? 'Yes' : 'No',
+    })),
+    dr: cleanDrMap,
+    docs: cleanDocsMap,
+  });
+
+  batch.update(doc(db, 'fleets', FLEET_ID), {
+    lastBackupAt: Number(snapshot.createdAtMs) || Date.now(),
+    lastBackupTrigger: snapshot.trigger,
+    lastBackupSlot: String(snapshot.scheduleSlot || '').slice(0, 16),
+    lastBackupBy: String(snapshot.createdByName || 'Admin').slice(0, 80),
+    updatedAt: serverTimestamp(),
+    updatedBy: uid,
+  });
+
+  try {
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export function subscribeCloudBackups(
+  onUpdate: (snapshots: FleetBackupSnapshot[]) => void,
+  onAsyncError: (err: Error) => void
+): Unsubscribe {
+  const path = `fleets/${FLEET_ID}/backups`;
+  return onSnapshot(
+    query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(25)),
+    (snap) => {
+      const items: FleetBackupSnapshot[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const trig = d.trigger;
+        const trigger: BackupTrigger =
+          trig === 'manual' ||
+          trig === 'auto_2am' ||
+          trig === 'catchup' ||
+          trig === 'pre_restore' ||
+          trig === 'pre_reset'
+            ? trig
+            : 'manual';
+        const restoredState: AppState = {
+          target: typeof d.target === 'number' ? d.target : 30000,
+          targetHistory: sanitizeTargetHistory(d.targetHistory),
+          veh: Array.isArray(d.veh) ? (d.veh as Vehicle[]) : [],
+          inc: (d.inc && typeof d.inc === 'object' ? d.inc : {}) as Record<
+            string,
+            Record<string, number>
+          >,
+          mt: Array.isArray(d.mt)
+            ? (d.mt as MaintenanceEntry[]).map((row) => ({
+                ...row,
+                ph: row.ph || '',
+              }))
+            : [],
+          dr: (d.dr && typeof d.dr === 'object' ? d.dr : {}) as Record<string, DueEntry[]>,
+          docs: (d.docs && typeof d.docs === 'object' ? d.docs : {}) as Record<
+            string,
+            VehicleDocRecord
+          >,
+          qf:
+            d.qf && Array.isArray(d.qf.v) && Array.isArray(d.qf.a)
+              ? (d.qf as QuickEntryConfig)
+              : { v: [], a: [200, 380, 400, 450] },
+          set: { theme: 'dark', fs: 15 },
+        };
+        const createdAtMs =
+          typeof d.createdAtMs === 'number'
+            ? d.createdAtMs
+            : d.createdAt && typeof d.createdAt.toMillis === 'function'
+            ? d.createdAt.toMillis()
+            : Date.now();
+        items.push({
+          id: docSnap.id,
+          version: Number(d.version) || 1,
+          label: String(d.label || 'Cloud Snapshot'),
+          trigger,
+          source: 'cloud',
+          scheduleSlot: typeof d.scheduleSlot === 'string' ? d.scheduleSlot : '',
+          createdAtMs,
+          createdBy: String(d.createdBy || ''),
+          createdByName: String(d.createdByName || 'Admin'),
+          summary:
+            d.summary && typeof d.summary === 'object'
+              ? (d.summary as FleetBackupSnapshot['summary'])
+              : computeBackupSummary(restoredState),
+          data: restoredState,
+        });
+      });
+      items.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onUpdate(items);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onAsyncError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function deleteCloudBackupSnapshot(backupId: string): Promise<void> {
+  requireUid();
+  const path = `fleets/${FLEET_ID}/backups/${backupId}`;
+  try {
+    await deleteDoc(doc(db, 'fleets', FLEET_ID, 'backups', backupId));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
+  }
+}
+
+export async function restoreBackupToCloud(nextState: AppState): Promise<void> {
+  const uid = requireUid();
+  const path = `fleets/${FLEET_ID}`;
+
+  try {
+    // 1. Update main fleet workspace config
+    await updateFleetConfigCloud({
+      target: nextState.target,
+      targetHistory: nextState.targetHistory || {},
+      veh: nextState.veh,
+      drList: sanitizeDrivers(nextState.dr),
+      qf: nextState.qf,
+    });
+
+    // 2. Collect existing subcollection docs so restore replaces cleanly with zero duplicate ghosts
+    const [incSnap, mtSnap, dueSnap, docsSnap] = await Promise.all([
+      getDocs(query(collection(db, `fleets/${FLEET_ID}/incomeMonths`), where('fleetId', '==', FLEET_ID))),
+      getDocs(query(collection(db, `fleets/${FLEET_ID}/maintenance`), where('fleetId', '==', FLEET_ID))),
+      getDocs(query(collection(db, `fleets/${FLEET_ID}/dueEntries`), where('fleetId', '==', FLEET_ID))),
+      getDocs(query(collection(db, `fleets/${FLEET_ID}/vehicleDocs`), where('fleetId', '==', FLEET_ID))),
+    ]);
+
+    const ops: Array<(batch: ReturnType<typeof writeBatch>) => void> = [];
+
+    const nextIncMonths = new Set<string>();
+    for (const [ym, map] of Object.entries(nextState.inc || {})) {
+      if (!/^\d{4}-\d{2}$/.test(ym)) continue;
+      const cleanMap: Record<string, number> = {};
+      for (const [k, val] of Object.entries(map || {})) {
+        const [, veh] = k.split('|');
+        if (veh && veh !== 'Other' && Number.isFinite(Number(val))) {
+          cleanMap[k] = Number(val);
+        }
+      }
+      if (Object.keys(cleanMap).length === 0) continue;
+      nextIncMonths.add(ym);
+      ops.push((b) =>
+        b.set(doc(db, 'fleets', FLEET_ID, 'incomeMonths', ym), {
+          fleetId: FLEET_ID,
+          ym,
+          entries: cleanMap,
+          updatedAt: serverTimestamp(),
+          updatedBy: uid,
+        })
+      );
+    }
+    incSnap.forEach((docSnap) => {
+      if (!nextIncMonths.has(docSnap.id)) {
+        ops.push((b) => b.delete(docSnap.ref));
+      }
+    });
+
+    mtSnap.forEach((docSnap) => ops.push((b) => b.delete(docSnap.ref)));
+    (nextState.mt || []).forEach((entry, idx) => {
+      if (!entry || typeof entry !== 'object') return;
+      const id = makeSafeDocId(`mt_rst_${idx}`);
+      ops.push((b) =>
+        b.set(doc(db, 'fleets', FLEET_ID, 'maintenance', id), {
+          ...sanitizeMaintenancePayload(id, entry),
+          createdBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    });
+
+    dueSnap.forEach((docSnap) => ops.push((b) => b.delete(docSnap.ref)));
+    Object.entries(nextState.dr || {}).forEach(([driver, list]) => {
+      (list || []).forEach((dEntry, idx) => {
+        if (!dEntry || typeof dEntry !== 'object') return;
+        const id = makeSafeDocId(`due_rst_${idx}`);
+        ops.push((b) =>
+          b.set(doc(db, 'fleets', FLEET_ID, 'dueEntries', id), {
+            id,
+            fleetId: FLEET_ID,
+            driver: driver.trim().toUpperCase().slice(0, 60),
+            d: String(dEntry.d || '').slice(0, 16),
+            du: Math.max(0, Number(dEntry.du) || 0),
+            re: Math.max(0, Number(dEntry.re) || 0),
+            r: String(dEntry.r || '').slice(0, 300),
+            ok: Boolean(dEntry.ok),
+            createdBy: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          })
+        );
+      });
+    });
+
+    const nextPlateKeys = new Set<string>();
+    for (const [key, rec] of Object.entries(nextState.docs || {})) {
+      if (!rec?.items?.length) continue;
+      const plateKey = normalizeSafePlateId(rec.detectedNumber || rec.vehicle || key);
+      nextPlateKeys.add(plateKey);
+      ops.push((b) =>
+        b.set(doc(db, 'fleets', FLEET_ID, 'vehicleDocs', plateKey), {
+          ...sanitizeVehicleDocPayload(plateKey, rec),
+          updatedBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        })
+      );
+    }
+    docsSnap.forEach((docSnap) => {
+      if (!nextPlateKeys.has(docSnap.id)) {
+        ops.push((b) => b.delete(docSnap.ref));
+      }
+    });
+
+    // Execute in 400-op chunks to respect Firestore 500-op writeBatch limit
+    for (let i = 0; i < ops.length; i += 400) {
+      const batch = writeBatch(db);
+      const chunk = ops.slice(i, i + 400);
+      chunk.forEach((fn) => fn(batch));
+      await batch.commit();
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+// ---------- Pending Income Approval & Offline Conflict Resolution ----------
+
+export async function checkIncomeCellHasExistingEntryCloud(
+  ym: string,
+  day: number,
+  vehicle: string
+): Promise<boolean> {
+  const docSnap = await getDoc(doc(db, 'fleets', FLEET_ID, 'incomeMonths', ym));
+  if (!docSnap.exists()) return false;
+  const entries = (docSnap.data().entries as Record<string, number>) || {};
+  const existing = entries[ikey(day, vehicle)];
+  return existing != null && Number(existing) > 0;
+}
+
+export async function submitPendingIncomeCloud(params: {
+  id?: string;
+  ym: string;
+  day: number;
+  vehicle: string;
+  amount: number;
+  source: 'Quick Entry' | 'Income';
+  submittedByName: string;
+  submittedRole: 'manager' | 'owner';
+  submittedOffline: boolean;
+  createdAtMs?: number;
+}): Promise<void> {
+  const uid = requireUid();
+  const submissionId = (params.id || makeSafeDocId('pinc')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const path = `fleets/${FLEET_ID}/pendingIncome/${submissionId}`;
+
+  try {
+    await setDoc(doc(db, 'fleets', FLEET_ID, 'pendingIncome', submissionId), {
+      id: submissionId,
+      fleetId: FLEET_ID,
+      ym: params.ym,
+      day: Math.max(1, Math.min(31, Math.round(params.day))),
+      vehicle: params.vehicle.trim().slice(0, 32),
+      amount: Math.max(1, Math.min(10000000, Math.round(params.amount))),
+      source: params.source,
+      submittedBy: uid,
+      submittedByName: (params.submittedByName || 'Member').trim().slice(0, 80),
+      submittedRole: params.submittedRole,
+      submittedOffline: Boolean(params.submittedOffline),
+      status: 'pending',
+      createdAtMs: Number(params.createdAtMs) || Date.now(),
+      createdAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+  }
+}
+
+export function subscribePendingIncomeCloud(
+  params: { isAdmin: boolean; uid: string },
+  onUpdate: (items: PendingIncomeSubmission[]) => void,
+  onAsyncError: (err: Error) => void
+): Unsubscribe {
+  const path = `fleets/${FLEET_ID}/pendingIncome`;
+  const q = params.isAdmin
+    ? query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(200))
+    : query(
+        collection(db, path),
+        where('fleetId', '==', FLEET_ID),
+        where('submittedBy', '==', params.uid),
+        limit(100)
+      );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: PendingIncomeSubmission[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d.status !== 'pending') return;
+        list.push({
+          id: docSnap.id,
+          fleetId: String(d.fleetId || FLEET_ID),
+          ym: String(d.ym || ''),
+          day: Number(d.day) || 1,
+          vehicle: String(d.vehicle || ''),
+          amount: Number(d.amount) || 0,
+          source: d.source === 'Income' ? 'Income' : 'Quick Entry',
+          submittedBy: String(d.submittedBy || ''),
+          submittedByName: String(d.submittedByName || 'Member'),
+          submittedRole: d.submittedRole === 'owner' ? 'owner' : 'manager',
+          submittedOffline: Boolean(d.submittedOffline),
+          status: 'pending',
+          createdAtMs:
+            typeof d.createdAtMs === 'number'
+              ? d.createdAtMs
+              : d.createdAt && typeof d.createdAt.toMillis === 'function'
+              ? d.createdAt.toMillis()
+              : Date.now(),
+        });
+      });
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onUpdate(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onAsyncError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function approvePendingIncomeCloud(
+  submission: PendingIncomeSubmission,
+  competingIds: string[] = []
+): Promise<void> {
+  const uid = requireUid();
+  const monthRef = doc(db, 'fleets', FLEET_ID, 'incomeMonths', submission.ym);
+  const key = ikey(submission.day, submission.vehicle);
+
+  try {
+    const existingSnap = await getDoc(monthRef);
+    const serverEntries = existingSnap.exists()
+      ? { ...((existingSnap.data().entries as Record<string, number>) || {}) }
+      : {};
+    serverEntries[key] = submission.amount;
+
+    const batch = writeBatch(db);
+    if (!existingSnap.exists()) {
+      batch.set(monthRef, {
+        fleetId: FLEET_ID,
+        ym: submission.ym,
+        entries: serverEntries,
+        updatedAt: serverTimestamp(),
+        updatedBy: uid,
+      });
+    } else {
+      batch.update(monthRef, {
+        entries: serverEntries,
+        updatedAt: serverTimestamp(),
+        updatedBy: uid,
+      });
+    }
+
+    batch.update(doc(db, 'fleets', FLEET_ID, 'pendingIncome', submission.id), {
+      status: 'approved',
+      reviewedBy: uid,
+      reviewedAt: serverTimestamp(),
+    });
+
+    for (const otherId of competingIds) {
+      if (otherId && otherId !== submission.id) {
+        batch.update(doc(db, 'fleets', FLEET_ID, 'pendingIncome', otherId), {
+          status: 'rejected',
+          reviewedBy: uid,
+          reviewedAt: serverTimestamp(),
+        });
+      }
+    }
+
+    await batch.commit();
+  } catch (err) {
+    handleFirestoreError(
+      err,
+      OperationType.WRITE,
+      `fleets/${FLEET_ID}/pendingIncome/${submission.id}`
+    );
+  }
+}
+
+export async function rejectPendingIncomeCloud(submissionId: string): Promise<void> {
+  const uid = requireUid();
+  const path = `fleets/${FLEET_ID}/pendingIncome/${submissionId}`;
+  try {
+    await updateDoc(doc(db, 'fleets', FLEET_ID, 'pendingIncome', submissionId), {
+      status: 'rejected',
+      reviewedBy: uid,
+      reviewedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 

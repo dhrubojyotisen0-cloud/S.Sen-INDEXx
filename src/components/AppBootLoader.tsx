@@ -3,7 +3,7 @@ import type { PageTransitionOrigin } from '../utils/pageTransition';
 import { playUiTapSound } from '../utils/uiSound';
 
 interface AppBootLoaderProps {
-  /** User display name to unscramble & resolve at 100% */
+  /** User display name to resolve cleanly at 100% */
   userName: string;
   /** True once Firebase Auth & workspace data are ready to display */
   ready: boolean;
@@ -13,17 +13,27 @@ interface AppBootLoaderProps {
 
 type BootPhase = 'loading' | 'resolved' | 'checkmark';
 
-function shuffleIndices(list: number[], seed: number): number[] {
-  const arr = [...list];
-  let s = seed + 1;
-  for (let i = arr.length - 1; i > 0; i--) {
-    s = (s * 1664525 + 1013904223) >>> 0;
-    const j = s % (i + 1);
-    const tmp = arr[i];
-    arr[i] = arr[j];
-    arr[j] = tmp;
+const UPPER_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ';
+const LOWER_ALPHABET = 'abcdefghijklmnopqrstuvwxyz';
+const DIGITS = '0123456789';
+
+function pickAlphabetGlyph(targetChar: string, slotOrder: number, tick: number): string {
+  const upperIdx = UPPER_ALPHABET.indexOf(targetChar);
+  if (upperIdx >= 0) {
+    const idx = (upperIdx + 5 + slotOrder * 7 + tick * 6) % UPPER_ALPHABET.length;
+    return UPPER_ALPHABET[idx];
   }
-  return arr;
+  const lowerIdx = LOWER_ALPHABET.indexOf(targetChar);
+  if (lowerIdx >= 0) {
+    const idx = (lowerIdx + 5 + slotOrder * 7 + tick * 6) % LOWER_ALPHABET.length;
+    return LOWER_ALPHABET[idx];
+  }
+  const digitIdx = DIGITS.indexOf(targetChar);
+  if (digitIdx >= 0) {
+    const idx = (digitIdx + 3 + slotOrder * 3 + tick * 3) % DIGITS.length;
+    return DIGITS[idx];
+  }
+  return targetChar;
 }
 
 export function AppBootLoader({
@@ -37,16 +47,17 @@ export function AppBootLoader({
   }, [userName]);
 
   const chars = useMemo(() => Array.from(cleanName), [cleanName]);
-  const letterSlots = useMemo(
-    () =>
-      chars
-        .map((ch, idx) => (ch.trim().length > 0 ? idx : -1))
-        .filter((idx) => idx >= 0),
-    [chars]
+  const slotMap = useMemo(() => {
+    let cursor = 0;
+    return chars.map((ch) => (ch.trim().length > 0 ? cursor++ : -1));
+  }, [chars]);
+  const totalSlots = useMemo(
+    () => slotMap.reduce((count, s) => (s >= 0 ? count + 1 : count), 0),
+    [slotMap]
   );
 
   const [progress, setProgress] = useState(0);
-  const [scrambleTick, setScrambleTick] = useState(0);
+  const [cycleTick, setCycleTick] = useState(0);
   const [phase, setPhase] = useState<BootPhase>('loading');
 
   const readyRef = useRef(ready);
@@ -56,7 +67,7 @@ export function AppBootLoader({
   const checkCircleRef = useRef<HTMLDivElement | null>(null);
   const revealedRef = useRef(false);
 
-  // Smoothly advance percentage: holds near ~88% until `ready` is true, then sweeps cleanly to 100%
+  // Calm ~1.3s progress sweep: holds softly near ~88% only if cloud is still loading
   useEffect(() => {
     const reduced =
       typeof window !== 'undefined' &&
@@ -72,7 +83,7 @@ export function AppBootLoader({
     let readyAt: number | null = readyRef.current ? startTime : null;
     let rafId = 0;
     let prevProgress = 0;
-    const MIN_SHOW_MS = 720;
+    const MIN_SHOW_MS = 1280;
 
     const tick = (now: number) => {
       const elapsed = now - startTime;
@@ -82,17 +93,16 @@ export function AppBootLoader({
 
       let nextVal = prevProgress;
 
-      if (readyAt !== null && elapsed >= MIN_SHOW_MS * 0.45) {
+      if (readyAt !== null && elapsed >= MIN_SHOW_MS * 0.4) {
         const finishElapsed = now - readyAt;
-        const remainBudget = Math.max(360, MIN_SHOW_MS - elapsed + 220);
+        const remainBudget = Math.max(460, MIN_SHOW_MS - elapsed + 220);
         const t = Math.min(1, finishElapsed / remainBudget);
-        const eased = 1 - Math.pow(1 - t, 3);
-        const floorTarget = Math.max(prevProgress, Math.min(92, (elapsed / MIN_SHOW_MS) * 90));
+        const eased = 1 - Math.pow(1 - t, 2.5);
+        const floorTarget = Math.max(prevProgress, Math.min(90, (elapsed / MIN_SHOW_MS) * 90));
         nextVal = floorTarget + (100 - floorTarget) * eased;
       } else {
-        // Gentle asymptotic climb up to 88% while waiting for backend
         const targetCap = 88;
-        const ratio = 1 - Math.exp(-elapsed / 520);
+        const ratio = 1 - Math.exp(-elapsed / 680);
         nextVal = Math.max(prevProgress, targetCap * ratio);
       }
 
@@ -111,16 +121,16 @@ export function AppBootLoader({
     return () => window.cancelAnimationFrame(rafId);
   }, []);
 
-  // Rapid letter rearrangement ticks while progress < 100
+  // Calm, stylish A-Z glyph cadence (only 2-3 clean shifts per slot, never hectic)
   useEffect(() => {
     if (phase !== 'loading') return;
     const timer = window.setInterval(() => {
-      setScrambleTick((t) => t + 1);
-    }, 85);
+      setCycleTick((t) => t + 1);
+    }, 165);
     return () => window.clearInterval(timer);
   }, [phase]);
 
-  // Phase 2 -> Phase 3: Show resolved exact name at 100%, morph to Green Checkmark circle, then open app out of checkmark
+  // Phase 2 -> Phase 3: Brief crisp hold on full resolved name -> green checkmark -> zoom into app
   useEffect(() => {
     if (phase === 'resolved') {
       const t1 = window.setTimeout(() => {
@@ -151,33 +161,28 @@ export function AppBootLoader({
     return undefined;
   }, [phase]);
 
-  // Compute displayed rearranged characters based on current progress & scrambleTick
+  // Progressively resolve each character left-to-right from A-Z into the exact display name
   const displayedChars = useMemo(() => {
-    if (phase !== 'loading' || progress >= 100) {
+    if (phase !== 'loading' || progress >= 100 || totalSlots === 0) {
       return chars.map((ch) => ({ char: ch, locked: true }));
     }
 
-    const totalLetters = letterSlots.length;
-    if (totalLetters <= 1) {
-      return chars.map((ch) => ({ char: ch, locked: true }));
-    }
-
-    // Lock characters smoothly from left to right only in the final 45%->100% stretch
-    const lockRatio = progress < 35 ? 0 : Math.min(1, (progress - 35) / 63);
-    const lockedCount = Math.floor(lockRatio * totalLetters);
-    const unlockedSlots = letterSlots.slice(lockedCount);
-    const shuffled = shuffleIndices(unlockedSlots, scrambleTick + Math.floor(progress));
-
-    const out = chars.map((ch) => ({ char: ch, locked: true }));
-    unlockedSlots.forEach((slotIdx, i) => {
-      const sourceIdx = shuffled[i];
-      out[slotIdx] = {
-        char: chars[sourceIdx],
-        locked: sourceIdx === slotIdx,
+    return chars.map((ch, idx) => {
+      const slotOrder = slotMap[idx];
+      if (slotOrder < 0) {
+        return { char: ch, locked: true };
+      }
+      // Lock characters gradually between 24% and 96% so every slot sees 2-4 clean A-Z shifts first
+      const lockAt = 24 + ((slotOrder + 1) / totalSlots) * 72;
+      if (progress >= lockAt) {
+        return { char: ch, locked: true };
+      }
+      return {
+        char: pickAlphabetGlyph(ch, slotOrder, cycleTick),
+        locked: false,
       };
     });
-    return out;
-  }, [chars, letterSlots, phase, progress, scrambleTick]);
+  }, [chars, slotMap, totalSlots, phase, progress, cycleTick]);
 
   const pctRounded = Math.min(100, Math.round(progress));
 
@@ -189,7 +194,7 @@ export function AppBootLoader({
       className="glass-canvas min-h-screen flex items-center justify-center p-6 text-slate-900 dark:text-slate-100 select-none overflow-hidden"
     >
       <div className="relative w-full max-w-sm flex items-center justify-center min-h-[180px]">
-        {/* Stage 1 & 2: Rearranging User Name + Centered Percentage Above Glowing Progress Line */}
+        {/* Stage 1 & 2: Calm A-Z Name Reveal + Centered Percentage Above Glowing Progress Line */}
         <div
           className={`w-full flex flex-col items-center justify-center transition-all duration-200 ${
             phase === 'checkmark'
@@ -197,11 +202,11 @@ export function AppBootLoader({
               : 'opacity-100 scale-100'
           }`}
         >
-          {/* Animated Rearranging User Name (Zero Extra Copy) */}
+          {/* Stylish Baseline-Steady User Name Reveal (Zero Extra Copy) */}
           <div className="min-h-[3rem] flex items-center justify-center px-2">
             <div
-              className={`font-display text-2xl sm:text-3xl font-bold tracking-tight text-center flex flex-wrap items-center justify-center transition-transform duration-200 ${
-                phase === 'resolved' ? 'scale-[1.04]' : 'scale-100'
+              className={`font-display text-2xl sm:text-3xl font-bold tracking-tight text-center flex flex-wrap items-center justify-center transition-transform duration-300 ${
+                phase === 'resolved' ? 'scale-[1.03]' : 'scale-100'
               }`}
             >
               {displayedChars.map((item, idx) => {
@@ -209,19 +214,13 @@ export function AppBootLoader({
                 if (isSpace) {
                   return <span key={idx} className="inline-block w-2.5" aria-hidden="true" />;
                 }
-                const jitterCls =
-                  phase === 'loading' && !item.locked
-                    ? (idx + scrambleTick) % 2 === 0
-                      ? '-translate-y-0.5'
-                      : 'translate-y-0.5'
-                    : 'translate-y-0';
                 return (
                   <span
                     key={idx}
-                    className={`inline-block transition-all duration-100 ${jitterCls} ${
+                    className={`inline-block min-w-[0.58ch] text-center transition-colors duration-200 ${
                       phase === 'resolved' || item.locked
                         ? 'text-slate-950 dark:text-white opacity-100'
-                        : 'text-emerald-700/85 dark:text-lime-300/85 opacity-85'
+                        : 'text-emerald-600/80 dark:text-lime-300/80 opacity-85'
                     }`}
                   >
                     {item.char}
@@ -244,7 +243,7 @@ export function AppBootLoader({
               className="h-2.5 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/12 shadow-inner"
             >
               <div
-                className="h-full rounded-full pace-progress-bar transition-[width] duration-100 ease-out"
+                className="h-full rounded-full pace-progress-bar transition-[width] duration-150 ease-out"
                 style={{ width: `${progress}%` }}
               />
             </div>

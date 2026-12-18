@@ -1,6 +1,11 @@
 import React, { useMemo, useState } from 'react';
-import { Plus, TrendingUp, TrendingDown } from 'lucide-react';
-import type { AppState, Vehicle } from '../types/fleet';
+import { Plus, TrendingUp, TrendingDown, Clock, WifiOff, Check, X } from 'lucide-react';
+import type {
+  AppState,
+  OfflineOutboxItem,
+  PendingIncomeSubmission,
+  Vehicle,
+} from '../types/fleet';
 import {
   DAYS,
   MONTHS,
@@ -18,6 +23,11 @@ interface IncomeViewProps {
   state: AppState;
   ym: string;
   isAdmin: boolean;
+  privacyMode?: boolean;
+  pendingSubmissions?: PendingIncomeSubmission[];
+  offlineIncomeItems?: Array<Extract<OfflineOutboxItem, { kind: 'income' }>>;
+  onApprovePendingIncome?: (sub: PendingIncomeSubmission) => void;
+  onRejectPendingIncome?: (id: string) => void;
   onChangeYm: (ym: string) => void;
   onSetEntry: (ym: string, day: number, vehicle: string, amount: number | null) => void;
   onSetDayEntries: (ym: string, day: number, updates: Record<string, number | null>) => void;
@@ -30,6 +40,11 @@ export function IncomeView({
   state,
   ym,
   isAdmin,
+  privacyMode = false,
+  pendingSubmissions = [],
+  offlineIncomeItems = [],
+  onApprovePendingIncome,
+  onRejectPendingIncome,
   onChangeYm,
   onSetEntry,
   onSetDayEntries,
@@ -38,6 +53,14 @@ export function IncomeView({
   const [y, m] = ym.split('-').map(Number);
   const daysInMonth = new Date(y, m, 0).getDate();
   const monthData = state.inc[ym] || {};
+  const monthPending = useMemo(
+    () => pendingSubmissions.filter((p) => p.ym === ym),
+    [pendingSubmissions, ym]
+  );
+  const monthOffline = useMemo(
+    () => offlineIncomeItems.filter((item) => item.ym === ym),
+    [offlineIncomeItems, ym]
+  );
 
   const activeVehicles = useMemo(
     () => state.veh.filter((v) => v.active !== false && v.n !== 'Other'),
@@ -164,11 +187,6 @@ export function IncomeView({
       return;
     }
     const targetYm = `${neYear}-${String(neMonth).padStart(2, '0')}`;
-    const existing = state.inc[targetYm]?.[ikey(neDay, resolvedVeh)];
-    if (existing != null && !isAdmin) {
-      onNotice('An entry already exists for this vehicle on this date. Only admin can change it.');
-      return;
-    }
     onSetEntry(targetYm, neDay, resolvedVeh, Math.round(amount));
     setNewEntryOpen(false);
     setNeAmt('');
@@ -274,7 +292,7 @@ export function IncomeView({
               View Latest ({latestPopulated})
             </button>
           )}
-          {isAdmin && (
+          {isAdmin && !privacyMode && (
             <button
               type="button"
               onClick={() => {
@@ -299,6 +317,89 @@ export function IncomeView({
         </div>
       </div>
 
+      {/* Held Offline & Pending Approval Strip for Selected Month */}
+      {!privacyMode && (monthOffline.length > 0 || monthPending.length > 0) && (
+        <div className="glass-panel rounded-2xl border-amber-500/40 bg-amber-500/8 p-4 space-y-2.5">
+          <div className="flex items-center justify-between gap-2 text-xs font-bold text-slate-900 dark:text-slate-100">
+            <span>
+              {monthOffline.length + monthPending.length} Pending / Held {monthOffline.length + monthPending.length === 1 ? 'Entry' : 'Entries'} in {MONTHS[m - 1]} {y}
+            </span>
+            <span className="text-[11px] font-normal text-slate-500 dark:text-slate-400">
+              Counts in official totals only after Owner approval
+            </span>
+          </div>
+          <div className="space-y-2">
+            {monthOffline.map((item) => (
+              <div
+                key={item.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/40 bg-sky-500/10 px-3.5 py-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                    {item.vehicle}
+                  </span>
+                  <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                    {item.amount !== null ? `Rs ${formatCurrency(item.amount)}` : 'Clear Cell'}
+                  </span>
+                  <span className="font-mono text-slate-600 dark:text-slate-300">
+                    Day {String(item.day).padStart(2, '0')}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
+                    <WifiOff className="h-2.5 w-2.5" />
+                    Held Offline · Syncs automatically
+                  </span>
+                </div>
+              </div>
+            ))}
+            {monthPending.map((sub) => (
+              <div
+                key={sub.id}
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-amber-400/40 bg-amber-500/10 px-3.5 py-2 text-xs"
+              >
+                <div className="flex flex-wrap items-center gap-2">
+                  <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
+                    {sub.vehicle}
+                  </span>
+                  <span className="font-mono font-semibold text-emerald-700 dark:text-emerald-300">
+                    Rs {formatCurrency(sub.amount)}
+                  </span>
+                  <span className="font-mono text-slate-600 dark:text-slate-300">
+                    Day {String(sub.day).padStart(2, '0')}
+                  </span>
+                  <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
+                    <Clock className="h-2.5 w-2.5" />
+                    Pending Approval ({sub.submittedByName})
+                  </span>
+                </div>
+                {isAdmin && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {onApprovePendingIncome && (
+                      <button
+                        type="button"
+                        onClick={() => onApprovePendingIncome(sub)}
+                        className="inline-flex items-center gap-1 rounded-lg glass-btn-accent px-2.5 py-1 text-[11px] font-semibold text-[#0c1206] cursor-pointer"
+                      >
+                        <Check className="h-3 w-3" />
+                        <span>Approve</span>
+                      </button>
+                    )}
+                    {onRejectPendingIncome && (
+                      <button
+                        type="button"
+                        onClick={() => onRejectPendingIncome(sub.id)}
+                        className="inline-flex items-center gap-1 rounded-lg border border-red-300 dark:border-red-900 px-2 py-1 text-[11px] font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                      >
+                        <X className="h-3 w-3" />
+                      </button>
+                    )}
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
+
       {/* KPI Strip */}
       <div className="glass-panel rounded-2xl p-5">
         <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100 mb-4">
@@ -308,19 +409,19 @@ export function IncomeView({
           <div className="border-b sm:border-b-0 sm:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
             <span className="block text-xs text-slate-500 dark:text-slate-400">Total</span>
             <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              Rs {formatCurrency(stats.total)}
+              {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(stats.total)}`}
             </span>
           </div>
           <div className="border-b sm:border-b-0 lg:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
             <span className="block text-xs text-slate-500 dark:text-slate-400">Completed</span>
             <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-              {stats.pct}%
+              {privacyMode ? '**.*%' : `${stats.pct}%`}
             </span>
           </div>
           <div className="border-b sm:border-b-0 sm:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
             <span className="block text-xs text-slate-500 dark:text-slate-400">Target</span>
             <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              Rs {formatCurrency(stats.target)}
+              {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(stats.target)}`}
             </span>
           </div>
           <div className="border-b sm:border-b-0 lg:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
@@ -332,16 +433,16 @@ export function IncomeView({
           <div className="border-b sm:border-b-0 sm:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
             <span className="block text-xs text-slate-500 dark:text-slate-400">Pending</span>
             <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-red-600 dark:text-red-400">
-              Rs {formatCurrency(stats.pending)}
+              {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(stats.pending)}`}
             </span>
           </div>
           <div>
             <span className="block text-xs text-slate-500 dark:text-slate-400">Avg / Day</span>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                Rs {formatCurrency(Math.round(stats.currDailyAvg))}
+                {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(Math.round(stats.currDailyAvg))}`}
               </span>
-              {stats.avgChangePct !== null && (
+              {!privacyMode && stats.avgChangePct !== null && (
                 <span
                   className={`inline-flex items-center gap-0.5 text-xs font-mono tabular-nums font-medium ${
                     stats.avgChangePct >= 0
@@ -369,7 +470,7 @@ export function IncomeView({
       <div className="grid grid-cols-1 lg:grid-cols-[2fr_1fr] gap-5 items-start">
         {/* Daily Ledger Table */}
         <div className="glass-panel rounded-2xl overflow-hidden">
-          {isAdmin && (
+          {isAdmin && !privacyMode && (
             <div className="px-4 py-2.5 border-b border-slate-200 dark:border-slate-800 bg-slate-50 dark:bg-slate-950/60 text-xs text-slate-600 dark:text-slate-400">
               Admin mode active: tap any date cell to edit the full day, or tap an amount cell to edit/clear it.
             </div>
@@ -402,7 +503,7 @@ export function IncomeView({
                     >
                       <td
                         onClick={() => {
-                          if (!isAdmin) return;
+                          if (!isAdmin || privacyMode) return;
                           const vals: Record<string, string> = {};
                           vehicles.forEach((v) => {
                             const val = getAmt(d, v.n);
@@ -414,7 +515,7 @@ export function IncomeView({
                           isSunday
                             ? 'text-amber-600 dark:text-amber-400 font-semibold'
                             : 'text-slate-700 dark:text-slate-300'
-                        } ${isAdmin ? 'cursor-pointer hover:underline' : ''}`}
+                        } ${isAdmin && !privacyMode ? 'cursor-pointer hover:underline' : ''}`}
                       >
                         {dateLabel}
                       </td>
@@ -432,7 +533,7 @@ export function IncomeView({
                           <td
                             key={v.n}
                             onClick={() => {
-                              if (!isAdmin) return;
+                              if (!isAdmin || privacyMode) return;
                               setEditCell({
                                 day: d,
                                 vehicle: v.n,
@@ -440,10 +541,10 @@ export function IncomeView({
                               });
                             }}
                             className={`py-2 px-3 text-right font-mono tabular-nums whitespace-nowrap border-l border-slate-100 dark:border-slate-800 ${cellTone} ${
-                              isAdmin ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-lime-500' : ''
+                              isAdmin && !privacyMode ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-lime-500' : ''
                             }`}
                           >
-                            {x > 0 ? x : ''}
+                            {x > 0 ? (privacyMode ? '****' : x) : ''}
                           </td>
                         );
                       })}
@@ -459,7 +560,7 @@ export function IncomeView({
                       key={v.n}
                       className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 border-l border-slate-200 dark:border-slate-700"
                     >
-                      {formatCurrency(stats.vehTotals[v.n])}
+                      {privacyMode ? '*****' : formatCurrency(stats.vehTotals[v.n])}
                     </td>
                   ))}
                 </tr>
@@ -482,7 +583,7 @@ export function IncomeView({
                     colSpan={vehicles.length}
                     className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100"
                   >
-                    Rs {formatCurrency(stats.total)}
+                    {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(stats.total)}`}
                   </td>
                 </tr>
               </tfoot>
@@ -497,6 +598,7 @@ export function IncomeView({
               Income by Vehicle
             </h3>
             <HorizontalBarChart
+              privacyMode={privacyMode}
               items={vehicles.map((v, idx) => ({
                 label: v.n,
                 value: stats.vehTotals[v.n] || 0,
@@ -510,6 +612,7 @@ export function IncomeView({
               Contribution Share
             </h3>
             <DonutChart
+              privacyMode={privacyMode}
               totalLabel="Month Total"
               segments={vehicles.map((v, idx) => ({
                 label: v.n,
@@ -524,7 +627,10 @@ export function IncomeView({
               Vehicle Performance
             </h3>
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-3.5">
-              Fleet daily average: <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">Rs {formatCurrency(stats.avgActive)}</span>
+              Fleet daily average:{' '}
+              <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
+                {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(stats.avgActive)}`}
+              </span>
             </p>
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
               {vehicles
@@ -556,7 +662,7 @@ export function IncomeView({
                         {v.n}
                       </span>
                       <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                        Avg Rs {formatCurrency(Math.round(av))}
+                        {privacyMode ? 'Avg Rs *****' : `Avg Rs ${formatCurrency(Math.round(av))}`}
                       </span>
                       <span className={ratingCls}>{rating}</span>
                     </div>

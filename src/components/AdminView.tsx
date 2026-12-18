@@ -1,8 +1,6 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Plus,
-  Download,
-  Upload,
   Pencil,
   Trash2,
   ArrowLeftRight,
@@ -13,13 +11,15 @@ import {
 } from 'lucide-react';
 import type {
   AppState,
+  BackupSource,
+  BackupTrigger,
   DueEntry,
+  FleetBackupSnapshot,
   MaintenanceEntry,
   QuickEntryConfig,
 } from '../types/fleet';
 import {
   MONTHS,
-  applyHistoricalImports,
   formatCurrency,
   formatDateDisplay,
   getLocalDateStr,
@@ -36,6 +36,7 @@ import {
   sanitizeLinkedGmail,
 } from '../utils/trackingUrl';
 import { Modal } from './Modal';
+import { BackupManagerPanel } from './BackupManagerPanel';
 import type { DuePersonRegistrationInput } from './DueListView';
 
 export interface OnboardVehicleInput {
@@ -52,6 +53,20 @@ export interface OnboardVehicleInput {
 
 interface AdminViewProps {
   state: AppState;
+  backupSnapshots: FleetBackupSnapshot[];
+  backupLatestAt: number | null;
+  backupLatestUpdatedAt: number | null;
+  backupLatestSource: BackupSource | 'none';
+  backupLatestTrigger: BackupTrigger | null;
+  autoBackup2Am: boolean;
+  backupMissedRun: boolean;
+  next2AmLabel: string;
+  backupBusy?: boolean;
+  onToggleAutoBackup2Am: () => void;
+  onCreateBackupSnapshot: () => void;
+  onRestoreBackupState: (nextState: AppState, label: string) => void;
+  onDeleteBackupSnapshot: (snapshot: FleetBackupSnapshot) => void;
+  onPreResetBackup?: (reason: string) => Promise<void> | void;
   onUpdateTarget: (target: number, effectiveYm: string) => void;
   onDeleteTargetMilestone?: (ymKey: string) => void;
   onOnboardVehicle: (input: OnboardVehicleInput) => void;
@@ -83,7 +98,6 @@ interface AdminViewProps {
   onDeleteDriver: (driverName: string) => void;
   onDeleteDocRecord: (key: string) => void;
   onUpdateQuickEntry: (qf: QuickEntryConfig) => void;
-  onImportState: (next: AppState) => void;
   onConfirm: (msg: string, action: () => void) => void;
   onNotice: (msg: string) => void;
 }
@@ -92,6 +106,20 @@ type DataManagerTab = 'inc' | 'mt' | 'due';
 
 export function AdminView({
   state,
+  backupSnapshots,
+  backupLatestAt,
+  backupLatestUpdatedAt,
+  backupLatestSource,
+  backupLatestTrigger,
+  autoBackup2Am,
+  backupMissedRun,
+  next2AmLabel,
+  backupBusy = false,
+  onToggleAutoBackup2Am,
+  onCreateBackupSnapshot,
+  onRestoreBackupState,
+  onDeleteBackupSnapshot,
+  onPreResetBackup,
   onUpdateTarget,
   onDeleteTargetMilestone,
   onOnboardVehicle,
@@ -113,7 +141,6 @@ export function AdminView({
   onDeleteDriver,
   onDeleteDocRecord,
   onUpdateQuickEntry,
-  onImportState,
   onConfirm,
   onNotice,
 }: AdminViewProps) {
@@ -580,69 +607,6 @@ export function AdminView({
       }
     }
     setQfModal(null);
-  };
-
-  const handleExportJson = () => {
-    const blob = new Blob([JSON.stringify(state, null, 2)], { type: 'application/json' });
-    const url = URL.createObjectURL(blob);
-    const a = document.createElement('a');
-    a.href = url;
-    a.download = `vehicle-accounts-backup-${getLocalDateStr()}.json`;
-    a.click();
-    URL.revokeObjectURL(url);
-  };
-
-  const handleImportJson = (e: React.ChangeEvent<HTMLInputElement>) => {
-    const file = e.target.files?.[0];
-    if (!file) return;
-    const reader = new FileReader();
-    reader.onload = () => {
-      try {
-        const parsed = JSON.parse(String(reader.result)) as AppState;
-        if (
-          !parsed ||
-          typeof parsed !== 'object' ||
-          Array.isArray(parsed) ||
-          !Array.isArray(parsed.veh) ||
-          !parsed.inc ||
-          typeof parsed.inc !== 'object' ||
-          Array.isArray(parsed.inc)
-        ) {
-          onNotice('Invalid backup file format.');
-          return;
-        }
-        const validVehicles = parsed.veh.filter(
-          (v) => v && typeof v === 'object' && typeof v.n === 'string' && v.n.trim() && v.n !== 'Other'
-        );
-        if (validVehicles.length === 0) {
-          onNotice('Backup file must include at least one valid vehicle.');
-          return;
-        }
-        const cleanBackup: AppState = {
-          ...parsed,
-          target:
-            Number.isFinite(Number(parsed.target)) && Number(parsed.target) >= 0
-              ? Math.round(Number(parsed.target))
-              : 30000,
-          veh: validVehicles,
-          mt: Array.isArray(parsed.mt)
-            ? parsed.mt.filter((row) => row && typeof row === 'object')
-            : [],
-          dr:
-            parsed.dr && typeof parsed.dr === 'object' && !Array.isArray(parsed.dr)
-              ? parsed.dr
-              : {},
-        };
-        applyHistoricalImports(cleanBackup);
-        onImportState(cleanBackup);
-        setTargetInput(String(cleanBackup.target));
-        onNotice('Backup restored successfully.');
-      } catch {
-        onNotice('Could not read backup file.');
-      }
-    };
-    reader.readAsText(file);
-    e.target.value = '';
   };
 
   const allMtVehicles = useMemo(() => {
@@ -1201,8 +1165,12 @@ export function AdminView({
                   type="button"
                   onClick={() =>
                     onConfirm(
-                      `Delete ALL income records for ${incYm}? This cannot be undone.`,
-                      () => onClearIncomeMonth(incYm)
+                      `Delete ALL income records for ${incYm}? A safety backup snapshot will be saved automatically first.`,
+                      () => {
+                        Promise.resolve(onPreResetBackup?.(`Clear Month ${incYm}`)).finally(() =>
+                          onClearIncomeMonth(incYm)
+                        );
+                      }
                     )
                   }
                   className="text-red-600 dark:text-red-400 hover:underline font-medium"
@@ -1437,8 +1405,12 @@ export function AdminView({
                       type="button"
                       onClick={() =>
                         onConfirm(
-                          `Delete driver / ledger "${activeLedgerDriver}" and all its due entries?`,
-                          () => onDeleteDriver(activeLedgerDriver)
+                          `Delete driver / ledger "${activeLedgerDriver}" and all its due entries? A safety snapshot will be saved automatically first.`,
+                          () => {
+                            Promise.resolve(
+                              onPreResetBackup?.(`Delete Driver Ledger ${activeLedgerDriver}`)
+                            ).finally(() => onDeleteDriver(activeLedgerDriver));
+                          }
                         )
                       }
                       className="px-2.5 py-1.5 text-xs font-medium rounded-lg border border-red-300 dark:border-red-800 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
@@ -1756,37 +1728,28 @@ export function AdminView({
         </div>
       </section>
 
-      {/* Data Backup & Restore */}
-      <section className="glass-panel rounded-2xl p-5 flex flex-wrap items-center justify-between gap-4">
-        <div>
-          <h2 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
-            Data Backup &amp; Restore
-          </h2>
-          <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
-            Export or restore all vehicle accounts, maintenance records, and driver ledgers as JSON.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-2.5">
-          <button
-            type="button"
-            onClick={handleExportJson}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-          >
-            <Download className="h-3.5 w-3.5" />
-            <span>Export JSON</span>
-          </button>
-          <label className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 px-3.5 py-2 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer">
-            <Upload className="h-3.5 w-3.5" />
-            <span>Import JSON</span>
-            <input
-              type="file"
-              accept="application/json"
-              onChange={handleImportJson}
-              className="sr-only"
-            />
-          </label>
-        </div>
-      </section>
+      {/* Automated & Safe Backup System */}
+      <BackupManagerPanel
+        state={state}
+        snapshots={backupSnapshots}
+        latestBackupAt={backupLatestAt}
+        latestUpdatedAt={backupLatestUpdatedAt}
+        latestSource={backupLatestSource}
+        latestTrigger={backupLatestTrigger}
+        autoBackup2Am={autoBackup2Am}
+        missedScheduledRun={backupMissedRun}
+        next2AmLabel={next2AmLabel}
+        isAdmin
+        busy={backupBusy}
+        onToggleAutoBackup2Am={onToggleAutoBackup2Am}
+        onCreateSnapshot={onCreateBackupSnapshot}
+        onRestoreState={(nextState, label) => {
+          setTargetInput(String(nextState.target));
+          onRestoreBackupState(nextState, label);
+        }}
+        onDeleteSnapshot={onDeleteBackupSnapshot}
+        onNotice={onNotice}
+      />
 
       {/* MODALS */}
 
@@ -2053,9 +2016,14 @@ export function AdminView({
               <button
                 type="button"
                 onClick={() => {
-                  onDeleteVehicleWithOption(deleteVehTarget, true);
+                  const targetVeh = deleteVehTarget;
                   setDeleteVehTarget(null);
-                  onNotice(`Deleted vehicle ${deleteVehTarget} and wiped all its records.`);
+                  Promise.resolve(
+                    onPreResetBackup?.(`Delete Vehicle ${targetVeh}`)
+                  ).finally(() => {
+                    onDeleteVehicleWithOption(targetVeh, true);
+                    onNotice(`Deleted vehicle ${targetVeh} and wiped all its records (safety backup saved).`);
+                  });
                 }}
                 className="w-full px-4 py-2.5 text-sm font-medium rounded-lg bg-red-600 text-white hover:bg-red-700"
               >

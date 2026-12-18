@@ -111,3 +111,94 @@ export interface AppState {
   imp?: number;
   set: AppSettings;
 }
+
+export type BackupTrigger = 'manual' | 'auto_2am' | 'catchup' | 'pre_restore' | 'pre_reset';
+
+export type BackupSource = 'cloud' | 'local';
+
+export interface BackupSummaryCounts {
+  vehicles: number;
+  incomeMonths: number;
+  maintenance: number;
+  dueEntries: number;
+  docs: number;
+  totalIncome: number;
+}
+
+export interface FleetBackupSnapshot {
+  id: string;
+  version: number;
+  label: string;
+  trigger: BackupTrigger;
+  source: BackupSource;
+  scheduleSlot: string;
+  createdAtMs: number;
+  createdBy: string;
+  createdByName: string;
+  summary: BackupSummaryCounts;
+  data: AppState;
+}
+
+export interface FleetBackupMeta {
+  autoBackup2Am: boolean;
+  lastBackupAt: number | null;
+  lastBackupTrigger: BackupTrigger | null;
+  lastBackupSlot: string;
+  lastBackupBy: string;
+  fleetUpdatedAt: number | null;
+}
+
+export interface PendingIncomeSubmission {
+  id: string;
+  fleetId: string;
+  ym: string;
+  day: number;
+  vehicle: string;
+  amount: number;
+  source: 'Quick Entry' | 'Income';
+  submittedBy: string;
+  submittedByName: string;
+  submittedRole: 'manager' | 'owner';
+  submittedOffline: boolean;
+  status: 'pending' | 'approved' | 'rejected';
+  createdAtMs: number;
+  reviewedBy?: string;
+}
+
+export type OfflineOutboxItem =
+  | {
+      id: string;
+      kind: 'income';
+      ym: string;
+      day: number;
+      vehicle: string;
+      amount: number | null;
+      source: 'Quick Entry' | 'Income';
+      submittedBy: string;
+      submittedByName: string;
+      submittedRole: 'manager' | 'owner';
+      createdAtMs: number;
+    }
+  | {
+      id: string;
+      kind: 'due';
+      driver: string;
+      entry: DueEntry;
+      isAdminAtCreation: boolean;
+      createdAtMs: number;
+    }
+  | {
+      id: string;
+      kind: 'maintenance';
+      entry: MaintenanceEntry;
+      createdAtMs: number;
+    }
+  | {
+      id: string;
+      kind: 'doc';
+      vehicleKey: string;
+      record: VehicleDocRecord;
+      createdAtMs: number;
+    };
+
+

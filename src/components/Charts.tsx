@@ -11,9 +11,15 @@ interface DonutChartProps {
   segments: ChartSegment[];
   totalLabel?: string;
   size?: number;
+  privacyMode?: boolean;
 }
 
-export function DonutChart({ segments, totalLabel = 'Total', size = 176 }: DonutChartProps) {
+export function DonutChart({
+  segments,
+  totalLabel = 'Total',
+  size = 176,
+  privacyMode = false,
+}: DonutChartProps) {
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
   const total = segments.reduce((sum, s) => sum + s.value, 0);
   const strokeWidth = 24;
@@ -76,7 +82,11 @@ export function DonutChart({ segments, totalLabel = 'Total', size = 176 }: Donut
                   onClick={() => toggleSelect(seg.label)}
                   role="button"
                   tabIndex={0}
-                  aria-label={`${seg.label}: Rs ${formatCurrency(seg.value)} (${(pct * 100).toFixed(1)}%)`}
+                  aria-label={
+                    privacyMode
+                      ? `${seg.label}: Masked in Privacy Mode`
+                      : `${seg.label}: Rs ${formatCurrency(seg.value)} (${(pct * 100).toFixed(1)}%)`
+                  }
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
                       e.preventDefault();
@@ -99,10 +109,12 @@ export function DonutChart({ segments, totalLabel = 'Total', size = 176 }: Donut
                 <span className="truncate max-w-[90px]">{activeSeg.label}</span>
               </span>
               <span className="mt-0.5 font-mono text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                {total > 0 ? ((activeSeg.value / total) * 100).toFixed(1) : '0.0'}%
+                {privacyMode
+                  ? '**.*%'
+                  : `${total > 0 ? ((activeSeg.value / total) * 100).toFixed(1) : '0.0'}%`}
               </span>
               <span className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                Rs {formatCurrency(activeSeg.value)}
+                {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(activeSeg.value)}`}
               </span>
             </>
           ) : (
@@ -111,7 +123,7 @@ export function DonutChart({ segments, totalLabel = 'Total', size = 176 }: Donut
                 {totalLabel}
               </span>
               <span className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                Rs {formatCurrency(total)}
+                {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(total)}`}
               </span>
             </>
           )}
@@ -141,7 +153,9 @@ export function DonutChart({ segments, totalLabel = 'Total', size = 176 }: Donut
           <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
             <span>Contribution</span>
             <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              Rs {formatCurrency(activeSeg.value)} ({total > 0 ? ((activeSeg.value / total) * 100).toFixed(1) : '0.0'}%)
+              {privacyMode
+                ? 'Rs ***** (**.*%)'
+                : `Rs ${formatCurrency(activeSeg.value)} (${total > 0 ? ((activeSeg.value / total) * 100).toFixed(1) : '0.0'}%)`}
             </span>
           </div>
         </div>
@@ -174,7 +188,7 @@ export function DonutChart({ segments, totalLabel = 'Total', size = 176 }: Donut
                 <span className="truncate font-medium">{seg.label}</span>
               </div>
               <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400 shrink-0">
-                Rs {formatCurrency(seg.value)} · {pct}%
+                {privacyMode ? 'Rs ***** · **%' : `Rs ${formatCurrency(seg.value)} · ${pct}%`}
               </span>
             </button>
           );
@@ -187,12 +201,14 @@ export function DonutChart({ segments, totalLabel = 'Total', size = 176 }: Donut
 interface HorizontalBarChartProps {
   items: { label: string; value: number; color?: string }[];
   maxValue?: number;
+  privacyMode?: boolean;
   formatValue?: (val: number) => string;
 }
 
 export function HorizontalBarChart({
   items,
   maxValue,
+  privacyMode = false,
   formatValue = (val) => `Rs ${formatCurrency(val)}`,
 }: HorizontalBarChartProps) {
   const max = Math.max(1, maxValue ?? 0, ...items.map((i) => i.value));
@@ -216,7 +232,7 @@ export function HorizontalBarChart({
               />
             </div>
             <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400 text-right min-w-[68px]">
-              {formatValue(item.value)}
+              {privacyMode ? 'Rs *****' : formatValue(item.value)}
             </span>
           </div>
         );

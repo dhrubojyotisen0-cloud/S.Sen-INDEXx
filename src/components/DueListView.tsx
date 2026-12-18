@@ -28,6 +28,7 @@ interface DueListViewProps {
   activeDriver: string;
   isAdmin: boolean;
   canAddEntry?: boolean;
+  privacyMode?: boolean;
   onSelectDriver: (driver: string) => void;
   onAddEntry: (driver: string, entry: DueEntry) => void;
   onUpdateEntry: (id: string, driver: string, entry: DueEntry) => void;
@@ -64,6 +65,7 @@ export function DueListView({
   activeDriver,
   isAdmin,
   canAddEntry = false,
+  privacyMode = false,
   onSelectDriver,
   onAddEntry,
   onUpdateEntry,
@@ -76,13 +78,16 @@ export function DueListView({
   onConfirm,
   onNotice,
 }: DueListViewProps) {
-  const allowAdd = isAdmin || canAddEntry;
+  const allowAdd = (isAdmin || canAddEntry) && !privacyMode;
   const todayStr = getLocalDateStr();
   const drivers = Object.keys(state.dr);
   const currentDriver = drivers.includes(activeDriver) ? activeDriver : drivers[0] || '';
   const entries = state.dr[currentDriver] || [];
   const visibleEntries = useMemo(
-    () => (isAdmin ? entries : entries.filter((r) => r.ok)),
+    () =>
+      isAdmin
+        ? entries
+        : entries.filter((r) => r.ok || (typeof r.id === 'string' && r.id.startsWith('off_'))),
     [entries, isAdmin]
   );
 
@@ -281,10 +286,14 @@ export function DueListView({
     setEntryAmount('');
     setEntryRemarks('');
     setNewOpen(false);
+    const entryMsgAmt = privacyMode ? 'Rs *****' : `Rs ${formatCurrency(amount)}`;
+    const isOfflineNow = typeof navigator !== 'undefined' && !navigator.onLine;
     onNotice(
-      isAdmin
-        ? `Saved ${entryType === 'du' ? 'Due' : 'Recovery'} of Rs ${formatCurrency(amount)} for ${targetDriver}.`
-        : `Submitted ${entryType === 'du' ? 'Due' : 'Recovery'} of Rs ${formatCurrency(amount)} for ${targetDriver}. It will show in Due List once approved by Admin.`
+      isOfflineNow
+        ? `Entry OK: ${entryType === 'du' ? 'Due' : 'Recovery'} of ${entryMsgAmt} for ${targetDriver} saved on phone & will sync when online.`
+        : isAdmin
+        ? `Saved ${entryType === 'du' ? 'Due' : 'Recovery'} of ${entryMsgAmt} for ${targetDriver}.`
+        : `Entry OK: Submitted ${entryType === 'du' ? 'Due' : 'Recovery'} of ${entryMsgAmt} for ${targetDriver} (Pending Admin approval).`
     );
   };
 
@@ -770,18 +779,18 @@ export function DueListView({
                     <td
                       onClick={() => openEditRowModal(row)}
                       className={`py-2.5 px-4 text-right font-mono tabular-nums text-red-600 dark:text-red-400 whitespace-nowrap ${
-                        isAdmin && row.id ? 'cursor-pointer hover:underline' : ''
+                        isAdmin && row.id && !privacyMode ? 'cursor-pointer hover:underline' : ''
                       }`}
                     >
-                      {row.du > 0 ? `Rs ${formatCurrency(row.du)}` : ''}
+                      {row.du > 0 ? (privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.du)}`) : ''}
                     </td>
                     <td
                       onClick={() => openEditRowModal(row)}
                       className={`py-2.5 px-4 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400 whitespace-nowrap ${
-                        isAdmin && row.id ? 'cursor-pointer hover:underline' : ''
+                        isAdmin && row.id && !privacyMode ? 'cursor-pointer hover:underline' : ''
                       }`}
                     >
-                      {row.re > 0 ? `Rs ${formatCurrency(row.re)}` : ''}
+                      {row.re > 0 ? (privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.re)}`) : ''}
                     </td>
                     <td className="py-2.5 px-4 text-slate-700 dark:text-slate-300">
                       {row.r || '—'}
@@ -794,6 +803,15 @@ export function DueListView({
                           className="inline-flex items-center justify-center text-emerald-600 dark:text-emerald-400"
                         >
                           <CheckCircle2 className="h-4 w-4" />
+                        </span>
+                      ) : typeof row.id === 'string' && row.id.startsWith('off_') ? (
+                        <span
+                          title="Held Offline — Syncs automatically when online"
+                          aria-label="Held Offline"
+                          className="inline-flex items-center justify-center gap-1 text-sky-600 dark:text-sky-400 font-medium"
+                        >
+                          <Clock className="h-3.5 w-3.5" />
+                          <span>Held</span>
                         </span>
                       ) : (
                         <span
@@ -862,14 +880,16 @@ export function DueListView({
             </span>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
               <span className="text-red-600 dark:text-red-400">
-                Due: Rs {formatCurrency(totalDue)}
+                {privacyMode ? 'Due: Rs *****' : `Due: Rs ${formatCurrency(totalDue)}`}
               </span>
               <span className="text-emerald-600 dark:text-emerald-400">
-                Rec: Rs {formatCurrency(totalRecovery)}
+                {privacyMode ? 'Rec: Rs *****' : `Rec: Rs ${formatCurrency(totalRecovery)}`}
               </span>
               <span className="rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-slate-900 dark:text-white">
                 Balance:{' '}
-                {totalDue - totalRecovery < 0
+                {privacyMode
+                  ? 'Rs *****'
+                  : totalDue - totalRecovery < 0
                   ? `-Rs ${formatCurrency(Math.abs(totalDue - totalRecovery))}`
                   : `Rs ${formatCurrency(totalDue - totalRecovery)}`}
               </span>

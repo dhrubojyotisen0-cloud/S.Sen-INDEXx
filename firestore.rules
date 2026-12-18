@@ -71,7 +71,9 @@ service cloud.firestore {
           'fleetId', 'ownerUid', 'target', 'veh', 'drList', 'qf', 'seeded', 'createdAt', 'updatedAt', 'updatedBy'
         ]) &&
         data.keys().hasOnly([
-          'fleetId', 'ownerUid', 'target', 'targetHistory', 'veh', 'drList', 'qf', 'seeded', 'createdAt', 'updatedAt', 'updatedBy'
+          'fleetId', 'ownerUid', 'target', 'targetHistory', 'veh', 'drList', 'qf', 'seeded',
+          'autoBackup2Am', 'lastBackupAt', 'lastBackupTrigger', 'lastBackupSlot', 'lastBackupBy',
+          'createdAt', 'updatedAt', 'updatedBy'
         ]) &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
         data.ownerUid is string && data.ownerUid.size() >= 1 && data.ownerUid.size() <= 128 &&
@@ -93,6 +95,11 @@ service cloud.firestore {
         data.qf.a is list && data.qf.a.size() <= 30 &&
         (data.qf.a.size() == 0 || data.qf.a[0] is number) &&
         data.seeded is bool &&
+        (!('autoBackup2Am' in data) || data.autoBackup2Am is bool) &&
+        (!('lastBackupAt' in data) || (data.lastBackupAt is number && data.lastBackupAt >= 0)) &&
+        (!('lastBackupTrigger' in data) || data.lastBackupTrigger in ['manual', 'auto_2am', 'catchup', 'pre_restore', 'pre_reset']) &&
+        (!('lastBackupSlot' in data) || (data.lastBackupSlot is string && data.lastBackupSlot.size() <= 16)) &&
+        (!('lastBackupBy' in data) || (data.lastBackupBy is string && data.lastBackupBy.size() <= 80)) &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid;
@@ -222,6 +229,67 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidFleetBackup(data, fleetId, backupId) {
+      return data.keys().hasAll([
+          'id', 'fleetId', 'version', 'label', 'trigger', 'scheduleSlot',
+          'createdAtMs', 'createdAt', 'createdBy', 'createdByName',
+          'summary', 'target', 'veh', 'qf', 'inc', 'mt', 'dr', 'docs'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fleetId', 'version', 'label', 'trigger', 'scheduleSlot',
+          'createdAtMs', 'createdAt', 'createdBy', 'createdByName',
+          'summary', 'target', 'targetHistory', 'veh', 'qf', 'inc', 'mt', 'dr', 'docs'
+        ]) &&
+        data.id is string && data.id == backupId && data.id.size() <= 128 &&
+        data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
+        data.version is number && data.version >= 1 && data.version <= 100 &&
+        data.label is string && data.label.size() >= 1 && data.label.size() <= 120 &&
+        data.trigger in ['manual', 'auto_2am', 'catchup', 'pre_restore', 'pre_reset'] &&
+        data.scheduleSlot is string && data.scheduleSlot.size() <= 16 &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        data.createdBy is string && data.createdBy == request.auth.uid && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
+        data.createdByName is string && data.createdByName.size() >= 1 && data.createdByName.size() <= 80 &&
+        data.summary is map && data.summary.size() <= 20 &&
+        data.target is number && data.target >= 0 && data.target <= 100000000 &&
+        (!('targetHistory' in data) || (data.targetHistory is map && data.targetHistory.size() <= 120)) &&
+        data.veh is list && data.veh.size() <= 50 &&
+        data.qf is map && data.qf.keys().hasAll(['v', 'a']) && data.qf.keys().hasOnly(['v', 'a']) &&
+        data.inc is map && data.inc.size() <= 120 &&
+        data.mt is list && data.mt.size() <= 1000 &&
+        data.dr is map && data.dr.size() <= 50 &&
+        data.docs is map && data.docs.size() <= 200;
+    }
+
+    function isValidPendingIncome(data, fleetId, submissionId) {
+      return data.keys().hasAll([
+          'id', 'fleetId', 'ym', 'day', 'vehicle', 'amount', 'source',
+          'submittedBy', 'submittedByName', 'submittedRole', 'submittedOffline',
+          'status', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fleetId', 'ym', 'day', 'vehicle', 'amount', 'source',
+          'submittedBy', 'submittedByName', 'submittedRole', 'submittedOffline',
+          'status', 'createdAtMs', 'createdAt', 'reviewedBy', 'reviewedAt'
+        ]) &&
+        data.id is string && data.id == submissionId && data.id.size() <= 128 &&
+        data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
+        isValidYm(data.ym) &&
+        data.day is number && data.day >= 1 && data.day <= 31 &&
+        data.vehicle is string && data.vehicle.size() >= 1 && data.vehicle.size() <= 32 &&
+        data.amount is number && data.amount > 0 && data.amount <= 10000000 &&
+        data.source in ['Quick Entry', 'Income'] &&
+        data.submittedBy is string && data.submittedBy.size() >= 1 && data.submittedBy.size() <= 128 &&
+        data.submittedByName is string && data.submittedByName.size() >= 1 && data.submittedByName.size() <= 80 &&
+        data.submittedRole in ['manager', 'owner'] &&
+        data.submittedOffline is bool &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+        (!('reviewedAt' in data) || data.reviewedAt is timestamp);
+    }
+
     // 4. Connection Probe & Admins Collection
     match /test/{docId} {
       allow get: if isVerifiedUser() && docId == 'connection';
@@ -251,7 +319,9 @@ service cloud.firestore {
         incoming().createdAt == existing().createdAt &&
         incoming().updatedAt == request.time &&
         incoming().diff(existing()).affectedKeys().hasOnly([
-          'target', 'targetHistory', 'veh', 'drList', 'qf', 'seeded', 'updatedAt', 'updatedBy'
+          'target', 'targetHistory', 'veh', 'drList', 'qf', 'seeded',
+          'autoBackup2Am', 'lastBackupAt', 'lastBackupTrigger', 'lastBackupSlot', 'lastBackupBy',
+          'updatedAt', 'updatedBy'
         ]);
       allow delete: if false;
 
@@ -409,6 +479,48 @@ service cloud.firestore {
           isManagerOrAdmin(fleetId);
         allow update: if false;
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(notifId) && isAdmin();
+      }
+
+      match /backups/{backupId} {
+        allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(backupId) && isAdmin();
+        allow list: if isVerifiedUser() && isAdmin() && existing().fleetId == fleetId;
+        allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(backupId) &&
+          isValidFleetBackup(incoming(), fleetId, backupId) &&
+          incoming().createdBy == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
+          isAdmin();
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(backupId) && isAdmin();
+      }
+
+      match /pendingIncome/{submissionId} {
+        allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(submissionId) && (
+          isAdmin() || (isFleetMember(fleetId) && existing().submittedBy == request.auth.uid)
+        );
+        allow list: if isVerifiedUser() && (
+          (isAdmin() && existing().fleetId == fleetId) ||
+          (isFleetMember(fleetId) && existing().fleetId == fleetId && existing().submittedBy == request.auth.uid)
+        );
+        allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(submissionId) &&
+          isValidPendingIncome(incoming(), fleetId, submissionId) &&
+          incoming().submittedBy == request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
+          isManagerOrAdmin(fleetId);
+        allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(submissionId) &&
+          isValidPendingIncome(incoming(), fleetId, submissionId) &&
+          isAdmin() &&
+          incoming().id == existing().id &&
+          incoming().fleetId == existing().fleetId &&
+          incoming().submittedBy == existing().submittedBy &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().status in ['approved', 'rejected'] &&
+          incoming().reviewedBy == request.auth.uid &&
+          incoming().reviewedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt']);
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(submissionId) && isAdmin();
       }
     }
   }

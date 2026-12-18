@@ -12,8 +12,15 @@ import {
   BellOff,
   Volume2,
   VolumeX,
+  Eye,
+  EyeOff,
+  Cloud,
+  HardDrive,
+  Clock,
+  DatabaseBackup,
 } from 'lucide-react';
-import type { AppSettings, PageView, UserRole } from '../types/fleet';
+import type { AppSettings, BackupSource, PageView, UserRole } from '../types/fleet';
+import { formatIstDateTime } from '../services/backupManager';
 import { PWAInstallButton } from './PWAInstallButton';
 
 interface SettingsModalProps {
@@ -23,6 +30,19 @@ interface SettingsModalProps {
   userRole: UserRole;
   userName?: string | null;
   userEmail?: string | null;
+  privacyMode: boolean;
+  onTogglePrivacyMode: () => void;
+  onOpenBackupManager: () => void;
+  backupSummary: {
+    latestBackupAt: number | null;
+    latestUpdatedAt: number | null;
+    latestSource: BackupSource | 'none';
+    autoBackup2Am: boolean;
+    missedScheduledRun: boolean;
+  };
+  onToggleAutoBackup2Am: () => void;
+  onQuickBackupNow: () => void;
+  backupBusy?: boolean;
   notifEnabled: boolean;
   onToggleNotifEnabled: () => void;
   tapSoundEnabled: boolean;
@@ -56,6 +76,13 @@ export function SettingsModal({
   userRole,
   userName,
   userEmail,
+  privacyMode,
+  onTogglePrivacyMode,
+  onOpenBackupManager,
+  backupSummary,
+  onToggleAutoBackup2Am,
+  onQuickBackupNow,
+  backupBusy = false,
   notifEnabled,
   onToggleNotifEnabled,
   tapSoundEnabled,
@@ -66,7 +93,8 @@ export function SettingsModal({
   onLogout,
   onNavigate,
 }: SettingsModalProps) {
-  const isAdmin = userRole === 'owner';
+  const realIsAdmin = userRole === 'owner';
+  const effectiveIsAdmin = realIsAdmin && !privacyMode;
   const badge = ROLE_LABELS[userRole];
 
   return (
@@ -86,10 +114,140 @@ export function SettingsModal({
               )}
             </div>
             <span className={`shrink-0 text-[11px] font-semibold px-2 py-0.5 rounded-md ${badge.cls}`}>
-              {badge.text}
+              {privacyMode ? 'Public View' : badge.text}
             </span>
           </div>
         )}
+
+        {/* Privacy Toggle */}
+        <div className="space-y-2">
+          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400">
+            Privacy
+          </span>
+          <button
+            type="button"
+            role="switch"
+            aria-checked={privacyMode}
+            onClick={onTogglePrivacyMode}
+            className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              {privacyMode ? (
+                <EyeOff className="h-4 w-4 text-amber-500" />
+              ) : (
+                <Eye className="h-4 w-4 text-emerald-500" />
+              )}
+              <span>Privacy Mode (Hide Figures)</span>
+            </span>
+            <span className="inline-flex items-center gap-2">
+              <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                {privacyMode ? 'On' : 'Off'}
+              </span>
+              <span
+                aria-hidden="true"
+                className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors ${
+                  privacyMode ? 'bg-amber-500' : 'bg-slate-300 dark:bg-slate-700'
+                }`}
+              >
+                <span
+                  className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
+                    privacyMode ? 'translate-x-4.5' : 'translate-x-0.5'
+                  }`}
+                />
+              </span>
+            </span>
+          </button>
+        </div>
+
+        {/* Backup & Data Safety */}
+        <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/60 p-3.5 space-y-2.5">
+          <div className="flex items-center justify-between gap-2">
+            <span className="text-xs font-semibold text-slate-800 dark:text-slate-100 flex items-center gap-1.5">
+              <DatabaseBackup className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400" />
+              <span>Backup &amp; Safety</span>
+            </span>
+            <span
+              className={`inline-flex items-center gap-1 rounded px-1.5 py-0.5 text-[10px] font-semibold ${
+                backupSummary.latestSource === 'cloud'
+                  ? 'bg-emerald-500/15 text-emerald-700 dark:text-emerald-300'
+                  : backupSummary.latestSource === 'local'
+                  ? 'bg-amber-500/15 text-amber-700 dark:text-amber-300'
+                  : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
+              }`}
+            >
+              {backupSummary.latestSource === 'cloud' ? (
+                <Cloud className="h-2.5 w-2.5" />
+              ) : backupSummary.latestSource === 'local' ? (
+                <HardDrive className="h-2.5 w-2.5" />
+              ) : (
+                <Clock className="h-2.5 w-2.5" />
+              )}
+              {backupSummary.latestSource === 'cloud'
+                ? 'Cloud-synced'
+                : backupSummary.latestSource === 'local'
+                ? 'Local-only'
+                : 'No backup yet'}
+            </span>
+          </div>
+
+          <div className="space-y-0.5 text-[11px] text-slate-600 dark:text-slate-300">
+            <p className="flex items-center justify-between gap-2">
+              <span className="text-slate-500 dark:text-slate-400">Last backup:</span>
+              <span className="font-mono font-semibold truncate">
+                {formatIstDateTime(backupSummary.latestBackupAt)}
+              </span>
+            </p>
+            <p className="flex items-center justify-between gap-2">
+              <span className="text-slate-500 dark:text-slate-400">Last updated:</span>
+              <span className="font-mono truncate">
+                {formatIstDateTime(backupSummary.latestUpdatedAt)}
+              </span>
+            </p>
+          </div>
+
+          <button
+            type="button"
+            role="switch"
+            aria-checked={backupSummary.autoBackup2Am}
+            onClick={onToggleAutoBackup2Am}
+            className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-white/80 dark:bg-slate-900 px-3 py-2 text-xs font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <span>Daily Auto-Backup at 2:00 AM</span>
+            <span
+              aria-hidden="true"
+              className={`relative inline-flex h-4.5 w-8 shrink-0 items-center rounded-full transition-colors ${
+                backupSummary.autoBackup2Am ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+              }`}
+            >
+              <span
+                className={`inline-block h-3.5 w-3.5 transform rounded-full bg-white shadow-sm transition-transform ${
+                  backupSummary.autoBackup2Am ? 'translate-x-4' : 'translate-x-0.5'
+                }`}
+              />
+            </span>
+          </button>
+
+          <div className="grid grid-cols-2 gap-2">
+            <button
+              type="button"
+              disabled={backupBusy}
+              onClick={onQuickBackupNow}
+              className="rounded-lg glass-btn-accent px-2.5 py-1.5 text-xs font-semibold text-[#0c1206] disabled:opacity-60 cursor-pointer"
+            >
+              {backupBusy ? 'Saving…' : 'Backup Now'}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                onClose();
+                onOpenBackupManager();
+              }}
+              className="rounded-lg border border-slate-300 dark:border-slate-700 px-2.5 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+            >
+              Export / Restore
+            </button>
+          </div>
+        </div>
 
         <div>
           <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
@@ -258,7 +416,7 @@ export function SettingsModal({
           <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
             Account &amp; Administration
           </span>
-          {isAdmin ? (
+          {effectiveIsAdmin ? (
             <>
               <button
                 type="button"
@@ -283,7 +441,7 @@ export function SettingsModal({
                 <span>Open Admin Panel</span>
               </button>
             </>
-          ) : (
+          ) : !privacyMode ? (
             <button
               type="button"
               onClick={() => {
@@ -295,6 +453,10 @@ export function SettingsModal({
               <LogIn className="h-4 w-4" />
               <span>Owner Switch / Login</span>
             </button>
+          ) : (
+            <p className="rounded-lg border border-amber-400/35 bg-amber-500/10 px-3 py-2 text-xs text-amber-800 dark:text-amber-200">
+              Admin actions are hidden while Privacy Mode is active.
+            </p>
           )}
           <button
             type="button"

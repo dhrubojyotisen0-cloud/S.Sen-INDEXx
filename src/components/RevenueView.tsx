@@ -9,6 +9,7 @@ import { OdometerNumber } from './OdometerNumber';
 interface RevenueViewProps {
   state: AppState;
   year: number;
+  privacyMode?: boolean;
   onChangeYear: (year: number) => void;
   onOpenMonth: (ym: string, event?: SyntheticEvent) => void;
 }
@@ -31,6 +32,7 @@ const MONTH_PALETTE = [
 export function RevenueView({
   state,
   year,
+  privacyMode = false,
   onChangeYear,
   onOpenMonth,
 }: RevenueViewProps) {
@@ -168,7 +170,7 @@ export function RevenueView({
             </span>
             <span className="mt-1.5 inline-flex items-baseline gap-1.5 font-mono text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-white leading-none">
               <span className="text-lg sm:text-xl font-semibold text-lime-200/90">Rs</span>
-              <OdometerNumber key={`rev-year-total-${year}`} value={yearTotal} />
+              {privacyMode ? '*****' : <OdometerNumber key={`rev-year-total-${year}`} value={yearTotal} />}
             </span>
           </div>
           <div className="sm:border-l sm:border-lime-300/20 sm:pl-8">
@@ -177,7 +179,7 @@ export function RevenueView({
             </span>
             <span className="mt-1.5 inline-flex items-baseline gap-1.5 font-mono text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-lime-200 leading-none">
               <span className="text-lg sm:text-xl font-semibold text-lime-300/85">Rs</span>
-              <OdometerNumber key={`rev-target-${year}`} value={inspectedTarget} />
+              {privacyMode ? '*****' : <OdometerNumber key={`rev-target-${year}`} value={inspectedTarget} />}
             </span>
           </div>
         </div>
@@ -217,14 +219,16 @@ export function RevenueView({
                         {MONTHS[idx]}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {amt > 0 ? `Rs ${formatCurrency(amt)}` : '—'}
+                        {amt > 0 ? (privacyMode ? 'Rs *****' : `Rs ${formatCurrency(amt)}`) : '—'}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                        {targetPct}%
+                        {privacyMode ? '**.*%' : `${targetPct}%`}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                         {growth === null || amt === 0 ? (
                           <span className="text-slate-400">—</span>
+                        ) : privacyMode ? (
+                          <span className="text-slate-400">***%</span>
                         ) : (
                           <span
                             className={`inline-flex items-center justify-end gap-1 font-medium ${
@@ -260,7 +264,7 @@ export function RevenueView({
                 Monthly Graph
               </h3>
               <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                Target: Rs {formatCurrency(inspectedTarget)}
+                {privacyMode ? 'Target: Rs *****' : `Target: Rs ${formatCurrency(inspectedTarget)}`}
               </span>
             </div>
 
@@ -270,7 +274,9 @@ export function RevenueView({
                   {MONTHS[inspectedMonthIdx]} {year}
                 </span>
                 <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                  Rs {formatCurrency(inspectedAmount)} ({inspectedPct}%)
+                  {privacyMode
+                    ? 'Rs ***** (**.*%)'
+                    : `Rs ${formatCurrency(inspectedAmount)} (${inspectedPct}%)`}
                 </span>
               </div>
             ) : (
@@ -297,7 +303,7 @@ export function RevenueView({
                       key={MONTHS[idx]}
                       type="button"
                       onClick={() => setSelectedMonthIdx(idx)}
-                      title={`${MONTHS[idx]}: Rs ${formatCurrency(val)}`}
+                      title={privacyMode ? MONTHS[idx] : `${MONTHS[idx]}: Rs ${formatCurrency(val)}`}
                       className="group flex flex-col items-center justify-end h-full focus:outline-none"
                     >
                       <div className="w-full flex-1 flex items-end">
@@ -358,6 +364,7 @@ export function RevenueView({
               Monthly Share (%)
             </h3>
             <DonutChart
+              privacyMode={privacyMode}
               totalLabel={`${year} Total`}
               segments={monthlyTotals
                 .map((val, idx) => ({
@@ -410,16 +417,16 @@ export function RevenueView({
                     )}
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                    Rs {formatCurrency(row.total)}
+                    {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.total)}`}
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                    {row.sharePct}%
+                    {privacyMode ? '**.*%' : `${row.sharePct}%`}
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
                     {row.days}
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-medium">
-                    Rs {formatCurrency(row.avg)}
+                    {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.avg)}`}
                   </td>
                 </tr>
               ))}

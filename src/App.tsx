@@ -1,4 +1,13 @@
-import { useEffect, useLayoutEffect, useMemo, useRef, useState, type SyntheticEvent } from 'react';
+import {
+  useEffect,
+  useLayoutEffect,
+  useMemo,
+  useRef,
+  useState,
+  type MouseEvent as ReactMouseEvent,
+  type RefObject,
+  type SyntheticEvent,
+} from 'react';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -10,23 +19,28 @@ import {
   Zap,
   Menu,
   X,
-  SlidersHorizontal,
   UserCheck,
   User,
   Users,
   ShieldCheck,
   Bell,
   MapPin,
+  EyeOff,
 } from 'lucide-react';
 import type {
   ActivityCategory,
   AppSettings,
   AppState,
+  BackupTrigger,
   DueEntry,
+  FleetBackupMeta,
+  FleetBackupSnapshot,
   FleetMemberRecord,
   FleetNotificationRecord,
   MaintenanceEntry,
+  OfflineOutboxItem,
   PageView,
+  PendingIncomeSubmission,
   QuickEntryConfig,
   UserRole,
   Vehicle,
@@ -50,7 +64,11 @@ import {
   addMaintenanceCloud,
   approveAllDueForDriverCloud,
   approveDueEntryCloud,
+  approvePendingIncomeCloud,
+  checkIncomeCellHasExistingEntryCloud,
   clearIncomeMonthCloud,
+  createCloudBackupSnapshot,
+  deleteCloudBackupSnapshot,
   deleteDriverCloud,
   deleteDueEntryCloud,
   deleteMaintenanceCloud,
@@ -58,25 +76,57 @@ import {
   deleteVehicleDocCloud,
   ensureWorkspaceAndJoin,
   exchangeVehicleCloud,
-  importBackupToCloud,
+  makeSafeDocId,
   onboardVehicleCloud,
   publishFleetNotificationCloud,
   recordMemberActivityCloud,
   registerDuePersonCloud,
+  rejectPendingIncomeCloud,
   renameDriverCloud,
+  restoreBackupToCloud,
   saveDayIncomeEntriesCloud,
   saveIncomeCellCloud,
   saveVehicleDocCloud,
   saveVehicleTrackingCloud,
+  submitPendingIncomeCloud,
+  subscribeCloudBackups,
   subscribeCurrentMemberRole,
   subscribeFleetMembersCloud,
   subscribeFleetNotificationsCloud,
   subscribeFleetWorkspace,
+  subscribePendingIncomeCloud,
+  updateAutoBackupConfigCloud,
   updateDueEntryCloud,
   updateFleetConfigCloud,
   updateFleetMemberRoleCloud,
   updateMaintenanceCloud,
 } from './services/fleetFirestore';
+import {
+  buildBackupSnapshot,
+  computeBackupHealthStatus,
+  deleteLocalSnapshot,
+  getNext2AmIstInfo,
+  loadLocalAutoBackup2Am,
+  loadLocalSnapshots,
+  mergeCloudAndLocalSnapshots,
+  saveLocalAutoBackup2Am,
+  saveLocalSnapshot,
+  touchLocalUpdatedAt,
+} from './services/backupManager';
+import {
+  appendOfflineOutboxItem,
+  clearCachedUserProfile,
+  clearFullWorkspaceCache,
+  isLikelyNetworkOfflineError,
+  loadCachedUserProfile,
+  loadFullWorkspaceCache,
+  loadOfflineOutbox,
+  removeOfflineOutboxItem,
+  saveCachedUserProfile,
+  saveFullWorkspaceCache,
+  type CachedUserProfile,
+} from './services/offlineOutbox';
+import { useOnlineStatus } from './hooks/useOnlineStatus';
 import { DashboardView } from './components/DashboardView';
 import { QuickEntryView } from './components/QuickEntryView';
 import { IncomeView } from './components/IncomeView';
@@ -89,7 +139,8 @@ import { UsersView } from './components/UsersView';
 import { AdminView } from './components/AdminView';
 import { LoginModal } from './components/LoginModal';
 import { SettingsModal } from './components/SettingsModal';
-import { ConfirmDialog, NoticeDialog } from './components/Modal';
+import { BackupManagerPanel } from './components/BackupManagerPanel';
+import { ConfirmDialog, Modal, NoticeDialog } from './components/Modal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ModuleLogo, type ModuleLogoVariant } from './components/ModuleLogo';
@@ -115,7 +166,10 @@ import {
   applyPaceThemeVarsToDom,
   computeTargetPaceMetrics,
 } from './utils/targetPaceColor';
-import { runPageNavigationTransition } from './utils/pageTransition';
+import {
+  runPageNavigationTransition,
+  type PageTransitionOrigin,
+} from './utils/pageTransition';
 import { useRubberBandScroll } from './utils/useRubberBandScroll';
 import {
   loadUiTapSoundEnabled,
@@ -139,6 +193,7 @@ import {
 } from './services/deviceNotifications';
 
 const SETTINGS_STORAGE_KEY = 'va_ui_settings';
+const PRIVACY_MODE_STORAGE_KEY = 'va_privacy_mode_v1';
 const WS_CACHE_PREFIX = 'va_ws_cache_v1_';
 const LEGACY_ACTIVE_PAGE_KEY = 'va_active_page_v1';
 const ACTIVE_SESSION_PAGE_KEY = 'va_session_page_v1';
@@ -305,13 +360,45 @@ export default function App() {
   const [fiscalYear, setFiscalYear] = useState<number>(() => loadInitialFiscalYear());
   const [activeDriver, setActiveDriver] = useState<string>(() => loadInitialDriver());
 
+  const isOnline = useOnlineStatus();
+  const [cachedProfile, setCachedProfile] = useState<CachedUserProfile | null>(() =>
+    loadCachedUserProfile()
+  );
+  const [privacyMode, setPrivacyMode] = useState<boolean>(() => {
+    try {
+      return localStorage.getItem(PRIVACY_MODE_STORAGE_KEY) === '1';
+    } catch {
+      return false;
+    }
+  });
+  const [backupModalOpen, setBackupModalOpen] = useState(false);
+
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
+  const [pendingNavPage, setPendingNavPage] = useState<PageView | null>(null);
   const [loginOpen, setLoginOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [bootDone, setBootDone] = useState(false);
   const [cachedDisplayName, setCachedDisplayName] = useState<string>(() => loadLastUserName());
   const [tapSoundEnabled, setTapSoundEnabled] = useState<boolean>(() => loadUiTapSoundEnabled());
   const [notifications, setNotifications] = useState<FleetNotificationRecord[]>([]);
+  const [pendingIncome, setPendingIncome] = useState<PendingIncomeSubmission[]>([]);
+  const [offlineOutbox, setOfflineOutbox] = useState<OfflineOutboxItem[]>([]);
+  const [syncingOutbox, setSyncingOutbox] = useState(false);
+
+  const [cloudBackups, setCloudBackups] = useState<FleetBackupSnapshot[]>([]);
+  const [localSnapshots, setLocalSnapshots] = useState<FleetBackupSnapshot[]>(() =>
+    loadLocalSnapshots()
+  );
+  const [backupMeta, setBackupMeta] = useState<FleetBackupMeta>(() => ({
+    autoBackup2Am: loadLocalAutoBackup2Am(),
+    lastBackupAt: null,
+    lastBackupTrigger: null,
+    lastBackupSlot: '',
+    lastBackupBy: '',
+    fleetUpdatedAt: null,
+  }));
+  const [backupBusy, setBackupBusy] = useState(false);
+
   const [notifPrefs, setNotifPrefs] = useState<DeviceNotificationPrefs>(() =>
     loadDeviceNotificationPrefs()
   );
@@ -341,18 +428,47 @@ export default function App() {
   const notifHydratedRef = useRef(false);
   const seenStreamIdsRef = useRef<Set<string>>(new Set());
   const autoPromptAttemptedRef = useRef(false);
+  const flushingOutboxRef = useRef(false);
+  const autoBackupInFlightSlotRef = useRef<string | null>(null);
   const mainRubberRef = useRef<HTMLElement | null>(null);
   useRubberBandScroll(mainRubberRef);
+  const desktopNavRef = useRef<HTMLElement | null>(null);
+  const mobileNavListRef = useRef<HTMLElement | null>(null);
+  const navSlideTimerRef = useRef<number | null>(null);
   const sessionStartRef = useRef<number>(Date.now());
 
   if (syncError) {
     throw syncError;
   }
 
-  const userRole: UserRole = isVerifiedAdminUser(user) ? 'owner' : memberRole;
-  const isAdmin = userRole === 'owner';
-  const canQuickEntry = userRole === 'manager' || isAdmin;
-  const canEditDocs = userRole === 'manager' || isAdmin;
+  const offlineBypassSession = !user && !isOnline && Boolean(cachedProfile);
+  const effectiveUid = user?.uid || (offlineBypassSession ? cachedProfile?.uid || null : null);
+  const effectiveEmailVerified = user ? Boolean(user.emailVerified) : offlineBypassSession;
+
+  const realRole: UserRole = user
+    ? isVerifiedAdminUser(user)
+      ? 'owner'
+      : memberRole
+    : offlineBypassSession
+    ? cachedProfile?.role || 'viewer'
+    : 'viewer';
+  const userRole = realRole;
+  const realIsAdmin = realRole === 'owner';
+  const isAdmin = realIsAdmin && !privacyMode;
+  const canQuickEntry = realRole === 'manager' || realIsAdmin;
+  const canEditDocs = realRole === 'manager' || isAdmin;
+
+  const togglePrivacyMode = () => {
+    setPrivacyMode((prev) => {
+      const next = !prev;
+      try {
+        localStorage.setItem(PRIVACY_MODE_STORAGE_KEY, next ? '1' : '0');
+      } catch {
+        // Ignore storage write errors
+      }
+      return next;
+    });
+  };
 
   const [paceDayKey, setPaceDayKey] = useState<string>(() => getLocalYm() + '-' + new Date().getDate());
 
@@ -420,15 +536,44 @@ export default function App() {
         setMemberRole('viewer');
         setMembers([]);
         setNotifications([]);
+        setPendingIncome([]);
+        setCloudBackups([]);
         notifHydratedRef.current = false;
         seenStreamIdsRef.current.clear();
         autoPromptAttemptedRef.current = false;
-        setCloudReady(false);
-        setBootDone(false);
+        if (navigator.onLine) {
+          setCloudReady(false);
+          setBootDone(false);
+        }
       }
     });
     return unsub;
   }, []);
+
+  // Persist lightweight signed-in profile so device can launch cleanly even completely offline
+  useEffect(() => {
+    if (!user) return;
+    const profile: CachedUserProfile = {
+      uid: user.uid,
+      email: user.email || '',
+      displayName:
+        user.displayName?.trim() ||
+        (user.email ? user.email.split('@')[0] : 'APNA AUTO'),
+      role: isVerifiedAdminUser(user) ? 'owner' : memberRole,
+      cachedAtMs: Date.now(),
+    };
+    setCachedProfile(profile);
+    saveCachedUserProfile(profile);
+  }, [user, memberRole]);
+
+  // Load device offline outbox for the active/cached user
+  useEffect(() => {
+    if (!effectiveUid) {
+      setOfflineOutbox([]);
+      return;
+    }
+    setOfflineOutbox(loadOfflineOutbox(effectiveUid));
+  }, [effectiveUid]);
 
   // Initialize browser/Android hardware back-button history stack
   useEffect(() => {
@@ -483,14 +628,44 @@ export default function App() {
     }
   }, [activeDriver]);
 
-  // Redirect away from admin-only views only after Firebase Auth resolves
+  // Redirect away from admin-only views if user loses access or turns on Privacy Mode
   useEffect(() => {
     if (!authReady) return;
-    if ((!user || (cloudReady && !isAdmin)) && (page === 'admin' || page === 'users')) {
+    if ((!effectiveUid || (cloudReady && !isAdmin)) && (page === 'admin' || page === 'users')) {
       replacePageHistory('home');
       setPage('home');
     }
-  }, [authReady, user, cloudReady, isAdmin, page]);
+  }, [authReady, effectiveUid, cloudReady, isAdmin, page]);
+
+  // Warm-load full workspace cache when offline so every ledger works without internet
+  useEffect(() => {
+    if (!effectiveUid) return;
+    const shouldUseFullCache = !isOnline || !user;
+    if (!shouldUseFullCache && cloudReady) return;
+    const fullCache = loadFullWorkspaceCache(effectiveUid);
+    if (fullCache) {
+      setTarget(fullCache.target);
+      setTargetHistory(fullCache.targetHistory || {});
+      setVeh(fullCache.veh);
+      setDrList(Object.keys(fullCache.dr || {}));
+      setInc(fullCache.inc || {});
+      setMt(fullCache.mt || []);
+      setDueMap(fullCache.dr || {});
+      setDocs(fullCache.docs || {});
+      if (fullCache.qf) setQf(fullCache.qf);
+      setCloudReady(true);
+    } else if (!isOnline) {
+      const cfg = loadWorkspaceCache(effectiveUid);
+      if (cfg) {
+        setTarget(cfg.target);
+        setTargetHistory(cfg.targetHistory || {});
+        setVeh(cfg.veh);
+        setDrList(cfg.drList);
+        setQf(cfg.qf);
+      }
+      setCloudReady(true);
+    }
+  }, [effectiveUid, isOnline, user, cloudReady]);
 
   // Bootstrap membership and attach live Firestore listeners once signed in
   const uid = user?.uid || null;
@@ -504,9 +679,21 @@ export default function App() {
       return;
     }
 
-    // Instant warm boot from cached workspace config + IndexedDB persistence
+    // Instant warm boot from full/config cache
+    const fullCache = loadFullWorkspaceCache(uid);
     const cachedConfig = loadWorkspaceCache(uid);
-    if (cachedConfig) {
+    if (fullCache) {
+      setTarget(fullCache.target);
+      setTargetHistory(fullCache.targetHistory || {});
+      setVeh(fullCache.veh);
+      setDrList(Object.keys(fullCache.dr || {}));
+      setInc(fullCache.inc || {});
+      setMt(fullCache.mt || []);
+      setDueMap(fullCache.dr || {});
+      setDocs(fullCache.docs || {});
+      if (fullCache.qf) setQf(fullCache.qf);
+      setCloudReady(true);
+    } else if (cachedConfig) {
       setTarget(cachedConfig.target);
       setTargetHistory(cachedConfig.targetHistory || {});
       setVeh(cachedConfig.veh);
@@ -519,10 +706,17 @@ export default function App() {
     let unsubSync: (() => void) | null = null;
     let unsubRole: (() => void) | null = null;
     let unsubNotifs: (() => void) | null = null;
+    let unsubPendingIncome: (() => void) | null = null;
+
+    const safeAsyncError = (err: Error) => {
+      if (isLikelyNetworkOfflineError(err)) return;
+      setSyncError(err);
+    };
 
     const connect = async () => {
       try {
-        const canSubscribeImmediately = Boolean(cachedConfig) || isVerifiedAdminUser(activeUser);
+        const canSubscribeImmediately =
+          Boolean(fullCache || cachedConfig) || isVerifiedAdminUser(activeUser);
 
         if (joinedUidRef.current !== uid) {
           if (canSubscribeImmediately) {
@@ -539,7 +733,7 @@ export default function App() {
           uid,
           activeUser.email,
           (nextRole) => setMemberRole(nextRole),
-          (err) => setSyncError(err)
+          safeAsyncError
         );
 
         unsubSync = subscribeFleetWorkspace({
@@ -549,6 +743,8 @@ export default function App() {
             setVeh(cfg.veh);
             setDrList(cfg.drList);
             setQf(cfg.qf);
+            setBackupMeta(cfg.backupMeta);
+            saveLocalAutoBackup2Am(cfg.backupMeta.autoBackup2Am);
             saveWorkspaceCache(uid, cfg);
             setCloudReady(true);
           },
@@ -556,15 +752,21 @@ export default function App() {
           onMaintenance: (nextMt) => setMt(nextMt),
           onDueEntries: (nextDue) => setDueMap(nextDue),
           onVehicleDocs: (nextDocs) => setDocs(nextDocs),
-          onAsyncError: (err) => setSyncError(err),
+          onAsyncError: safeAsyncError,
         });
 
         unsubNotifs = subscribeFleetNotificationsCloud(
           (items) => setNotifications(items),
-          (err) => setSyncError(err)
+          safeAsyncError
+        );
+
+        unsubPendingIncome = subscribePendingIncomeCloud(
+          { isAdmin: isVerifiedAdminUser(activeUser) || realIsAdmin, uid },
+          (items) => setPendingIncome(items),
+          safeAsyncError
         );
       } catch (err) {
-        if (!cancelled) {
+        if (!cancelled && !isLikelyNetworkOfflineError(err)) {
           setSyncError(err instanceof Error ? err : new Error(String(err)));
         }
       }
@@ -577,23 +779,29 @@ export default function App() {
       if (unsubRole) unsubRole();
       if (unsubSync) unsubSync();
       if (unsubNotifs) unsubNotifs();
+      if (unsubPendingIncome) unsubPendingIncome();
     };
-  }, [authReady, uid, emailVerified]);
+  }, [authReady, uid, emailVerified, realIsAdmin]);
 
-  // Subscribe to full workspace members directory ONLY for Owners/Admins
+  // Subscribe to workspace members & cloud backup snapshots ONLY for actual Owners
   useEffect(() => {
-    if (!authReady || !uid || !emailVerified || !cloudReady || !isAdmin) {
+    if (!authReady || !uid || !emailVerified || !cloudReady || !realIsAdmin) {
       setMembers([]);
+      setCloudBackups([]);
       return;
     }
-    const unsubMembers = subscribeFleetMembersCloud(
-      (list) => setMembers(list),
-      (err) => setSyncError(err)
-    );
-    return () => unsubMembers();
-  }, [authReady, uid, emailVerified, cloudReady, isAdmin]);
+    const safeErr = (err: Error) => {
+      if (!isLikelyNetworkOfflineError(err)) setSyncError(err);
+    };
+    const unsubMembers = subscribeFleetMembersCloud((list) => setMembers(list), safeErr);
+    const unsubBackups = subscribeCloudBackups((snaps) => setCloudBackups(snaps), safeErr);
+    return () => {
+      unsubMembers();
+      unsubBackups();
+    };
+  }, [authReady, uid, emailVerified, cloudReady, realIsAdmin]);
 
-  // Build combined AppState view for all existing UI components
+  // Base synced workspace (official cloud state without unapproved offline drafts)
   const workspaceCore = useMemo(() => {
     const mergedDr: Record<string, DueEntry[]> = {};
     const allDriverNames = Array.from(new Set([...drList, ...Object.keys(dueMap)]));
@@ -614,12 +822,82 @@ export default function App() {
     };
   }, [target, targetHistory, veh, inc, mt, drList, dueMap, docs, qf, seedDefaults.set]);
 
+  // Persist full workspace snapshot for offline-first zero-blocker startup
+  useEffect(() => {
+    if (!effectiveUid || !cloudReady) return;
+    if (!isOnline && !user) return;
+    saveFullWorkspaceCache(effectiveUid, { ...workspaceCore, set: uiSettings });
+  }, [effectiveUid, cloudReady, workspaceCore, uiSettings, isOnline, user]);
+
+  // Merge non-income offline outbox items so entries remain visible immediately on this phone
+  // (Income entries held offline stay in offlineOutbox -> shown in Quick Entry / Income Held strip
+  // and require Owner approval before changing Dashboard totals)
+  const offlineIncomeItems = useMemo(
+    () =>
+      offlineOutbox.filter(
+        (item): item is Extract<OfflineOutboxItem, { kind: 'income' }> => item.kind === 'income'
+      ),
+    [offlineOutbox]
+  );
+
+  const displayWorkspace = useMemo(() => {
+    if (offlineOutbox.length === 0) return workspaceCore;
+
+    const mergedDr: Record<string, DueEntry[]> = {};
+    Object.entries(workspaceCore.dr).forEach(([k, list]) => {
+      mergedDr[k] = [...list];
+    });
+    const mergedMt = [...workspaceCore.mt];
+    const mergedDocs = { ...workspaceCore.docs };
+
+    for (const item of offlineOutbox) {
+      if (item.kind === 'due') {
+        if (!mergedDr[item.driver]) mergedDr[item.driver] = [];
+        mergedDr[item.driver].push({
+          ...item.entry,
+          id: `off_${item.id}`,
+          ok: false,
+        });
+      } else if (item.kind === 'maintenance') {
+        mergedMt.push({
+          ...item.entry,
+          id: `off_${item.id}`,
+        });
+      } else if (item.kind === 'doc') {
+        mergedDocs[item.vehicleKey] = item.record;
+      }
+    }
+
+    return {
+      ...workspaceCore,
+      dr: mergedDr,
+      mt: mergedMt,
+      docs: mergedDocs,
+    };
+  }, [workspaceCore, offlineOutbox]);
+
   const state: AppState = useMemo(
     () => ({
-      ...workspaceCore,
+      ...displayWorkspace,
       set: uiSettings,
     }),
-    [workspaceCore, uiSettings]
+    [displayWorkspace, uiSettings]
+  );
+
+  const autoBackup2Am = user && isOnline ? backupMeta.autoBackup2Am : loadLocalAutoBackup2Am();
+  const backupSnapshots = useMemo(
+    () => mergeCloudAndLocalSnapshots(cloudBackups, localSnapshots),
+    [cloudBackups, localSnapshots]
+  );
+  const backupHealth = useMemo(
+    () =>
+      computeBackupHealthStatus({
+        cloudSnaps: cloudBackups,
+        localSnaps: localSnapshots,
+        cloudMeta: backupMeta,
+        autoBackup2Am,
+      }),
+    [cloudBackups, localSnapshots, backupMeta, autoBackup2Am]
   );
 
   const todayStatus = useMemo(
@@ -822,7 +1100,10 @@ export default function App() {
         } catch {
           // Ignore storage removal errors
         }
+        clearFullWorkspaceCache(uid);
       }
+      clearCachedUserProfile();
+      setCachedProfile(null);
       await signOut(auth);
       try {
         localStorage.removeItem(LEGACY_ACTIVE_PAGE_KEY);
@@ -837,8 +1118,14 @@ export default function App() {
     }
   };
 
-  const runCloudWrite = (fn: () => Promise<void>) => {
+  const runCloudWrite = (fn: () => Promise<void>, offlineFallback?: () => void) => {
     fn().catch((err) => {
+      if (isLikelyNetworkOfflineError(err)) {
+        if (offlineFallback) {
+          offlineFallback();
+        }
+        return;
+      }
       if (err instanceof Error) {
         try {
           const parsed = JSON.parse(err.message);
@@ -861,7 +1148,7 @@ export default function App() {
     category: ActivityCategory = 'visit',
     detail?: string
   ) => {
-    if (!uid || !emailVerified) return;
+    if (!uid || !emailVerified || !isOnline) return;
     const nowMs = Date.now();
     if (
       category === 'visit' &&
@@ -876,14 +1163,307 @@ export default function App() {
     void recordMemberActivityCloud(uid, action, category, detail);
   };
 
+  const pushIncomeNotification = (
+    vehicle: string,
+    amount: number,
+    dateStr: string,
+    sourceLabel: string
+  ) => {
+    if (!isOnline) return;
+    const activeUser = userRef.current;
+    const actorName =
+      activeUser?.displayName?.trim() ||
+      (activeUser?.email ? activeUser.email.split('@')[0] : cachedProfile?.displayName || 'Member');
+    const fp = `${vehicle}|${Math.round(amount)}|${dateStr}`;
+    selfNotifRef.current.set(fp, Date.now());
+    void publishFleetNotificationCloud({
+      title: `${vehicle} · Rs ${formatCurrency(amount)}`,
+      body: `${actorName} entered Income for ${formatEntryDateShort(dateStr)} (${sourceLabel})`,
+      actorName,
+      vehicle,
+      amount,
+      dateStr,
+    });
+  };
+
+  const accountDisplayName = user
+    ? user.displayName?.trim() || (user.email ? user.email.split('@')[0] : 'User')
+    : cachedProfile?.displayName || cachedDisplayName;
+
+  // Auto-flush held offline entries seamlessly as soon as internet reconnects
+  useEffect(() => {
+    if (!isOnline || !uid || !emailVerified || !cloudReady) return;
+    const pendingItems = loadOfflineOutbox(uid);
+    if (pendingItems.length === 0 || flushingOutboxRef.current) return;
+
+    let cancelled = false;
+    flushingOutboxRef.current = true;
+    setSyncingOutbox(true);
+
+    const flush = async () => {
+      let syncedCount = 0;
+      let heldForApprovalCount = 0;
+      try {
+        for (const item of pendingItems) {
+          if (cancelled || !navigator.onLine) break;
+          if (item.kind === 'income') {
+            const dateStr = `${item.ym}-${String(item.day).padStart(2, '0')}`;
+            if (item.amount === null || item.amount <= 0) {
+              if (realIsAdmin) {
+                await saveIncomeCellCloud(
+                  item.ym,
+                  item.day,
+                  item.vehicle,
+                  null,
+                  workspaceCore.inc[item.ym]
+                );
+                syncedCount += 1;
+              }
+            } else {
+              const hasExisting = await checkIncomeCellHasExistingEntryCloud(
+                item.ym,
+                item.day,
+                item.vehicle
+              );
+              if (realIsAdmin && !hasExisting) {
+                await saveIncomeCellCloud(
+                  item.ym,
+                  item.day,
+                  item.vehicle,
+                  item.amount,
+                  workspaceCore.inc[item.ym]
+                );
+                pushIncomeNotification(item.vehicle, item.amount, dateStr, item.source);
+                syncedCount += 1;
+              } else {
+                // Manager submission OR offline Owner collision routes safely to Approval Queue
+                await submitPendingIncomeCloud({
+                  id: item.id,
+                  ym: item.ym,
+                  day: item.day,
+                  vehicle: item.vehicle,
+                  amount: item.amount,
+                  source: item.source,
+                  submittedByName: item.submittedByName,
+                  submittedRole: item.submittedRole,
+                  submittedOffline: true,
+                  createdAtMs: item.createdAtMs,
+                });
+                heldForApprovalCount += 1;
+              }
+            }
+          } else if (item.kind === 'due') {
+            await addDueEntryCloud(
+              item.driver,
+              item.entry,
+              item.isAdminAtCreation && realIsAdmin
+            );
+            syncedCount += 1;
+          } else if (item.kind === 'maintenance') {
+            await addMaintenanceCloud(item.entry);
+            syncedCount += 1;
+          } else if (item.kind === 'doc') {
+            await saveVehicleDocCloud(item.vehicleKey, item.record);
+            syncedCount += 1;
+          }
+
+          setOfflineOutbox(removeOfflineOutboxItem(uid, item.id));
+        }
+
+        if (!cancelled && (syncedCount > 0 || heldForApprovalCount > 0)) {
+          const total = syncedCount + heldForApprovalCount;
+          setLiveToast({
+            id: `sync_${Date.now()}`,
+            title: `Offline Sync Complete (${total})`,
+            body:
+              heldForApprovalCount > 0
+                ? `${syncedCount} synced directly · ${heldForApprovalCount} awaiting Owner approval.`
+                : `${syncedCount} offline ${syncedCount === 1 ? 'entry' : 'entries'} synced to cloud.`,
+            page: heldForApprovalCount > 0 ? 'home' : 'inc',
+          });
+        }
+      } catch (err) {
+        if (!isLikelyNetworkOfflineError(err) && !cancelled) {
+          setNoticeMsg(
+            err instanceof Error ? err.message : 'Unable to sync one offline entry.'
+          );
+        }
+      } finally {
+        flushingOutboxRef.current = false;
+        if (!cancelled) {
+          setSyncingOutbox(false);
+        }
+      }
+    };
+
+    void flush();
+
+    return () => {
+      cancelled = true;
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [isOnline, uid, emailVerified, cloudReady, offlineOutbox.length, realIsAdmin]);
+
+  // Backup snapshot helper (Cloud + Local or Local-only fallback)
+  const createBackupSnapshot = async (
+    trigger: BackupTrigger = 'manual',
+    scheduleSlot = '',
+    customLabel?: string,
+    stateOverride?: AppState
+  ) => {
+    setBackupBusy(true);
+    try {
+      const targetState: AppState = stateOverride || {
+        ...workspaceCore,
+        set: uiSettings,
+      };
+      const canCloud = Boolean(isOnline && uid && emailVerified && realIsAdmin);
+      const snap = buildBackupSnapshot({
+        state: targetState,
+        trigger,
+        source: canCloud ? 'cloud' : 'local',
+        label: customLabel,
+        scheduleSlot,
+        createdBy: effectiveUid || 'local',
+        createdByName: accountDisplayName || 'Admin',
+      });
+
+      if (canCloud) {
+        try {
+          await createCloudBackupSnapshot(snap);
+          setLocalSnapshots(saveLocalSnapshot({ ...snap, source: 'cloud' }));
+          return { source: 'cloud' as const, snapshot: snap };
+        } catch (err) {
+          if (!isLikelyNetworkOfflineError(err)) {
+            setNoticeMsg(
+              err instanceof Error ? err.message : 'Cloud backup unavailable; saved Local-only.'
+            );
+          }
+        }
+      }
+
+      const localSnap: FleetBackupSnapshot = { ...snap, source: 'local' };
+      setLocalSnapshots(saveLocalSnapshot(localSnap));
+      return { source: 'local' as const, snapshot: localSnap };
+    } finally {
+      setBackupBusy(false);
+    }
+  };
+
+  // Missed 2:00 AM IST catch-up backup check + live 2:00 AM scheduler while app is open
+  useEffect(() => {
+    if (!cloudReady || !bootDone || !autoBackup2Am || !effectiveUid) return;
+    if (user && !realIsAdmin) return;
+
+    if (backupHealth.missedScheduledRun && !backupBusy) {
+      const slot = backupHealth.latest2AmSlotKey;
+      if (autoBackupInFlightSlotRef.current !== slot) {
+        autoBackupInFlightSlotRef.current = slot;
+        void createBackupSnapshot('catchup', slot).finally(() => {
+          autoBackupInFlightSlotRef.current = null;
+        });
+      }
+    }
+
+    const next2Am = getNext2AmIstInfo();
+    const timerDelay = Math.min(next2Am.delayMs, 2_147_000_000);
+    const timer = window.setTimeout(() => {
+      const latestSlot = getNext2AmIstInfo(new Date(Date.now() - 60_000));
+      void createBackupSnapshot('auto_2am', String(latestSlot.nextAtMs));
+    }, timerDelay);
+
+    return () => window.clearTimeout(timer);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    cloudReady,
+    bootDone,
+    autoBackup2Am,
+    backupHealth.missedScheduledRun,
+    backupHealth.latest2AmSlotKey,
+    effectiveUid,
+    realIsAdmin,
+  ]);
+
+  const handleToggleAutoBackup2Am = () => {
+    const next = !autoBackup2Am;
+    saveLocalAutoBackup2Am(next);
+    setBackupMeta((prev) => ({ ...prev, autoBackup2Am: next }));
+    if (isOnline && uid && emailVerified && realIsAdmin) {
+      runCloudWrite(() => updateAutoBackupConfigCloud(next));
+    }
+    setNoticeMsg(
+      next
+        ? 'Daily Auto-Backup at 2:00 AM IST enabled (runs automatic catch-up on app open if missed).'
+        : 'Daily Auto-Backup at 2:00 AM IST paused.'
+    );
+  };
+
+  const handleRestoreBackupState = (nextState: AppState, label: string) => {
+    const runRestore = async () => {
+      await createBackupSnapshot(
+        'pre_restore',
+        '',
+        'Pre-Restore Safety Snapshot'
+      );
+      setBackupBusy(true);
+      try {
+        setTarget(nextState.target);
+        setTargetHistory(nextState.targetHistory || {});
+        setVeh(nextState.veh);
+        setDrList(Object.keys(nextState.dr || {}));
+        setInc(nextState.inc || {});
+        setMt(nextState.mt || []);
+        setDueMap(nextState.dr || {});
+        setDocs(nextState.docs || {});
+        if (nextState.qf) setQf(nextState.qf);
+        if (effectiveUid) {
+          saveFullWorkspaceCache(effectiveUid, { ...nextState, set: uiSettings });
+        }
+        touchLocalUpdatedAt();
+
+        if (isOnline && uid && emailVerified && realIsAdmin) {
+          await restoreBackupToCloud(nextState);
+          logActivity(`Restored backup: ${label}`, 'admin');
+        }
+        setNoticeMsg(
+          `Restored ${label}. A Pre-Restore Safety Snapshot was saved automatically first.`
+        );
+      } catch (err) {
+        if (!isLikelyNetworkOfflineError(err)) {
+          setNoticeMsg(err instanceof Error ? err.message : 'Restore failed.');
+        } else {
+          setNoticeMsg(
+            `Restored ${label} locally. Reconnect to sync changes to cloud.`
+          );
+        }
+      } finally {
+        setBackupBusy(false);
+      }
+    };
+
+    void runRestore();
+  };
+
+  const handleDeleteBackupSnapshot = (snap: FleetBackupSnapshot) => {
+    setLocalSnapshots(deleteLocalSnapshot(snap.id));
+    if (snap.source === 'cloud' && isOnline && uid && emailVerified && realIsAdmin) {
+      runCloudWrite(() => deleteCloudBackupSnapshot(snap.id));
+    }
+    setNoticeMsg(`Deleted snapshot "${snap.label}".`);
+  };
+
   const navigate = (
     nextPage: PageView,
-    options?: { ym?: string; event?: SyntheticEvent }
+    options?: { ym?: string; event?: SyntheticEvent; origin?: PageTransitionOrigin }
   ) => {
     if ((nextPage === 'admin' || nextPage === 'users') && !isAdmin) {
       if (options?.ym) setYm(options.ym);
       setMobileNavOpen(false);
-      setLoginOpen(true);
+      if (!realIsAdmin) {
+        setLoginOpen(true);
+      } else {
+        setNoticeMsg('Turn off Privacy Mode to open Admin or User Management.');
+      }
       return;
     }
 
@@ -908,8 +1488,10 @@ export default function App() {
 
     runPageNavigationTransition({
       event: options?.event,
+      origin: options?.origin,
       commitState: () => {
         setMobileNavOpen(false);
+        setPendingNavPage(null);
         if (options?.ym) setYm(options.ym);
         if (nextPage !== pageRef.current) {
           pushPageHistory(nextPage);
@@ -919,26 +1501,97 @@ export default function App() {
     });
   };
 
-  const pushIncomeNotification = (
-    vehicle: string,
-    amount: number,
-    dateStr: string,
-    sourceLabel: string
+  const highlightedNavPage = pendingNavPage ?? page;
+
+  useLayoutEffect(() => {
+    const syncNavPill = (navEl: HTMLElement | null) => {
+      if (!navEl) return;
+      const activeBtn = navEl.querySelector<HTMLElement>(
+        `[data-nav-id="${highlightedNavPage}"]`
+      );
+      if (!activeBtn) {
+        navEl.style.setProperty('--nav-pill-o', '0');
+        return;
+      }
+      navEl.style.setProperty('--nav-pill-y', `${activeBtn.offsetTop}px`);
+      navEl.style.setProperty('--nav-pill-h', `${activeBtn.offsetHeight}px`);
+      navEl.style.setProperty('--nav-pill-o', '1');
+    };
+    syncNavPill(desktopNavRef.current);
+    syncNavPill(mobileNavListRef.current);
+  }, [highlightedNavPage, isAdmin, mobileNavOpen, bootDone]);
+
+  useEffect(() => {
+    return () => {
+      if (navSlideTimerRef.current !== null) {
+        window.clearTimeout(navSlideTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSidebarNavClick = (
+    nextPage: PageView,
+    event: ReactMouseEvent<HTMLButtonElement>
   ) => {
-    const activeUser = userRef.current;
-    const actorName =
-      activeUser?.displayName?.trim() ||
-      (activeUser?.email ? activeUser.email.split('@')[0] : 'Member');
-    const fp = `${vehicle}|${Math.round(amount)}|${dateStr}`;
-    selfNotifRef.current.set(fp, Date.now());
-    void publishFleetNotificationCloud({
-      title: `${vehicle} · Rs ${formatCurrency(amount)}`,
-      body: `${actorName} entered Income for ${formatEntryDateShort(dateStr)} (${sourceLabel})`,
-      actorName,
-      vehicle,
-      amount,
-      dateStr,
-    });
+    if (navSlideTimerRef.current !== null) {
+      window.clearTimeout(navSlideTimerRef.current);
+      navSlideTimerRef.current = null;
+    }
+
+    if ((nextPage === 'admin' || nextPage === 'users') && !isAdmin) {
+      setPendingNavPage(null);
+      setMobileNavOpen(false);
+      if (!realIsAdmin) {
+        setLoginOpen(true);
+      } else {
+        setNoticeMsg('Turn off Privacy Mode to open Admin or User Management.');
+      }
+      return;
+    }
+
+    if (nextPage === pageRef.current) {
+      setPendingNavPage(null);
+      setMobileNavOpen(false);
+      return;
+    }
+
+    const rect = event.currentTarget.getBoundingClientRect();
+    const capturedOrigin: PageTransitionOrigin = {
+      x: event.clientX > 0 ? event.clientX : rect.left + rect.width / 2,
+      y: event.clientY > 0 ? event.clientY : rect.top + rect.height / 2,
+      startRadius: Math.min(48, Math.max(18, Math.min(rect.width, rect.height) * 0.42)),
+    };
+
+    setPendingNavPage(nextPage);
+    navSlideTimerRef.current = window.setTimeout(() => {
+      navSlideTimerRef.current = null;
+      navigate(nextPage, { origin: capturedOrigin });
+    }, 235);
+  };
+
+  const queueOfflineIncome = (params: {
+    ym: string;
+    day: number;
+    vehicle: string;
+    amount: number | null;
+    source: 'Quick Entry' | 'Income';
+  }) => {
+    if (!effectiveUid) return;
+    const item: OfflineOutboxItem = {
+      id: makeSafeDocId('offinc'),
+      kind: 'income',
+      ym: params.ym,
+      day: params.day,
+      vehicle: params.vehicle,
+      amount: params.amount,
+      source: params.source,
+      submittedBy: effectiveUid,
+      submittedByName: accountDisplayName,
+      submittedRole: realIsAdmin ? 'owner' : 'manager',
+      createdAtMs: Date.now(),
+    };
+    setOfflineOutbox(appendOfflineOutboxItem(effectiveUid, item));
+    touchLocalUpdatedAt();
   };
 
   const handleQuickSubmit = (dateStr: string, vehicle: string, amount: number): boolean => {
@@ -948,20 +1601,75 @@ export default function App() {
     }
     const targetYm = dateStr.slice(0, 7);
     const dayNum = Number(dateStr.slice(8, 10));
-    const key = ikey(dayNum, vehicle);
-    const existing = state.inc[targetYm]?.[key];
-    if (existing != null && !isAdmin) {
-      return false;
+
+    // Offline path: hold cleanly on user's phone, Entry OK! Auto-syncs when online.
+    if (!isOnline || !uid || !emailVerified) {
+      queueOfflineIncome({
+        ym: targetYm,
+        day: dayNum,
+        vehicle,
+        amount,
+        source: 'Quick Entry',
+      });
+      setYm(targetYm);
+      return true;
     }
-    runCloudWrite(async () => {
-      await saveIncomeCellCloud(targetYm, dayNum, vehicle, amount, state.inc[targetYm]);
-      pushIncomeNotification(vehicle, amount, dateStr, 'Quick Entry');
-      logActivity(
-        `Quick Entry: ${vehicle} · Rs ${amount}`,
-        'entry',
-        `Entry date: ${dateStr} · Submitted via Quick Entry`
+
+    // Online Manager path: route into Pending Income approval queue so Dashboard waits for Owner
+    if (!realIsAdmin) {
+      runCloudWrite(
+        async () => {
+          await submitPendingIncomeCloud({
+            ym: targetYm,
+            day: dayNum,
+            vehicle,
+            amount,
+            source: 'Quick Entry',
+            submittedByName: accountDisplayName,
+            submittedRole: 'manager',
+            submittedOffline: false,
+          });
+          touchLocalUpdatedAt();
+          logActivity(
+            `Submitted Pending Quick Entry: ${vehicle} · Rs ${amount}`,
+            'entry',
+            `Entry date: ${dateStr} · Awaiting Owner approval`
+          );
+        },
+        () =>
+          queueOfflineIncome({
+            ym: targetYm,
+            day: dayNum,
+            vehicle,
+            amount,
+            source: 'Quick Entry',
+          })
       );
-    });
+      setYm(targetYm);
+      return true;
+    }
+
+    // Online Owner path: direct approved entry
+    runCloudWrite(
+      async () => {
+        await saveIncomeCellCloud(targetYm, dayNum, vehicle, amount, workspaceCore.inc[targetYm]);
+        touchLocalUpdatedAt();
+        pushIncomeNotification(vehicle, amount, dateStr, 'Quick Entry');
+        logActivity(
+          `Quick Entry: ${vehicle} · Rs ${amount}`,
+          'entry',
+          `Entry date: ${dateStr} · Submitted via Quick Entry`
+        );
+      },
+      () =>
+        queueOfflineIncome({
+          ym: targetYm,
+          day: dayNum,
+          vehicle,
+          amount,
+          source: 'Quick Entry',
+        })
+    );
     setYm(targetYm);
     return true;
   };
@@ -973,19 +1681,88 @@ export default function App() {
     amount: number | null
   ) => {
     const dateStr = `${targetYm}-${String(day).padStart(2, '0')}`;
-    runCloudWrite(async () => {
-      await saveIncomeCellCloud(targetYm, day, vehicle, amount, state.inc[targetYm]);
+
+    if (!isOnline || !uid || !emailVerified) {
       if (amount !== null && amount > 0) {
-        pushIncomeNotification(vehicle, amount, dateStr, 'Income');
+        queueOfflineIncome({
+          ym: targetYm,
+          day,
+          vehicle,
+          amount,
+          source: 'Income',
+        });
+        setNoticeMsg('Entry OK · Held on this phone and will sync automatically when online.');
+      } else if (realIsAdmin) {
+        queueOfflineIncome({
+          ym: targetYm,
+          day,
+          vehicle,
+          amount: null,
+          source: 'Income',
+        });
+        setNoticeMsg('Saved offline · Cell clear queued for next reconnect.');
       }
-      logActivity(
-        amount === null
-          ? `Cleared Income: ${vehicle}`
-          : `Updated Income: ${vehicle} · Rs ${amount}`,
-        'entry',
-        `Date: ${dateStr}`
+      return;
+    }
+
+    if (!realIsAdmin) {
+      if (amount === null || amount <= 0) return;
+      runCloudWrite(
+        async () => {
+          await submitPendingIncomeCloud({
+            ym: targetYm,
+            day,
+            vehicle,
+            amount,
+            source: 'Income',
+            submittedByName: accountDisplayName,
+            submittedRole: 'manager',
+            submittedOffline: false,
+          });
+          touchLocalUpdatedAt();
+          setNoticeMsg('Entry OK · Sent to Owner for approval before showing on Dashboard.');
+          logActivity(
+            `Submitted Pending Income: ${vehicle} · Rs ${amount}`,
+            'entry',
+            `Date: ${dateStr}`
+          );
+        },
+        () =>
+          queueOfflineIncome({
+            ym: targetYm,
+            day,
+            vehicle,
+            amount,
+            source: 'Income',
+          })
       );
-    });
+      return;
+    }
+
+    runCloudWrite(
+      async () => {
+        await saveIncomeCellCloud(targetYm, day, vehicle, amount, workspaceCore.inc[targetYm]);
+        touchLocalUpdatedAt();
+        if (amount !== null && amount > 0) {
+          pushIncomeNotification(vehicle, amount, dateStr, 'Income');
+        }
+        logActivity(
+          amount === null
+            ? `Cleared Income: ${vehicle}`
+            : `Updated Income: ${vehicle} · Rs ${amount}`,
+          'entry',
+          `Date: ${dateStr}`
+        );
+      },
+      () =>
+        queueOfflineIncome({
+          ym: targetYm,
+          day,
+          vehicle,
+          amount,
+          source: 'Income',
+        })
+    );
   };
 
   const handleSetDayEntries = (
@@ -998,60 +1775,176 @@ export default function App() {
     const changeSummary = Object.entries(updates)
       .map(([v, amt]) => `${v}: ${amt === null ? 'Cleared' : `Rs ${amt}`}`)
       .join(', ');
-    runCloudWrite(async () => {
-      await saveDayIncomeEntriesCloud(targetYm, day, updates);
-      if (changedIncome.length === 1) {
-        pushIncomeNotification(
-          changedIncome[0].vehicle,
-          changedIncome[0].amount,
-          dateStr,
-          'Income'
+
+    if (!isOnline || !uid || !emailVerified) {
+      let queuedCount = 0;
+      Object.entries(updates).forEach(([v, amt]) => {
+        if ((amt !== null && amt > 0) || realIsAdmin) {
+          queueOfflineIncome({
+            ym: targetYm,
+            day,
+            vehicle: v,
+            amount: amt,
+            source: 'Income',
+          });
+          queuedCount += 1;
+        }
+      });
+      if (queuedCount > 0) {
+        setNoticeMsg('Entry OK · Saved offline on this phone. Syncs automatically when online.');
+      }
+      return;
+    }
+
+    if (!realIsAdmin) {
+      const positiveEntries = Object.entries(updates).filter(
+        ([, amt]) => amt !== null && amt > 0
+      );
+      if (positiveEntries.length === 0) return;
+      runCloudWrite(async () => {
+        for (const [v, amt] of positiveEntries) {
+          await submitPendingIncomeCloud({
+            ym: targetYm,
+            day,
+            vehicle: v,
+            amount: Number(amt),
+            source: 'Income',
+            submittedByName: accountDisplayName,
+            submittedRole: 'manager',
+            submittedOffline: false,
+          });
+        }
+        touchLocalUpdatedAt();
+        setNoticeMsg('Entry OK · Sent to Owner for approval.');
+      });
+      return;
+    }
+
+    runCloudWrite(
+      async () => {
+        await saveDayIncomeEntriesCloud(targetYm, day, updates);
+        touchLocalUpdatedAt();
+        if (changedIncome.length === 1) {
+          pushIncomeNotification(
+            changedIncome[0].vehicle,
+            changedIncome[0].amount,
+            dateStr,
+            'Income'
+          );
+        } else if (changedIncome.length > 1) {
+          const totalAmt = changedIncome.reduce((s, item) => s + item.amount, 0);
+          const activeUser = userRef.current;
+          const actorName =
+            activeUser?.displayName?.trim() ||
+            (activeUser?.email ? activeUser.email.split('@')[0] : 'Member');
+          const listStr = changedIncome
+            .map((item) => `${item.vehicle} Rs ${formatCurrency(item.amount)}`)
+            .join(', ');
+          selfNotifRef.current.set(`|${Math.round(totalAmt)}|${dateStr}`, Date.now());
+          void publishFleetNotificationCloud({
+            title: `Day Income · Rs ${formatCurrency(totalAmt)}`,
+            body: `${actorName} (${formatEntryDateShort(dateStr)}): ${listStr}`,
+            actorName,
+            amount: totalAmt,
+            dateStr,
+          });
+        }
+        logActivity(
+          `Updated day Income (${dateStr})`,
+          'entry',
+          changeSummary || undefined
         );
-      } else if (changedIncome.length > 1) {
-        const totalAmt = changedIncome.reduce((s, item) => s + item.amount, 0);
-        const activeUser = userRef.current;
-        const actorName =
-          activeUser?.displayName?.trim() ||
-          (activeUser?.email ? activeUser.email.split('@')[0] : 'Member');
-        const listStr = changedIncome
-          .map((item) => `${item.vehicle} Rs ${formatCurrency(item.amount)}`)
-          .join(', ');
-        selfNotifRef.current.set(`|${Math.round(totalAmt)}|${dateStr}`, Date.now());
-        void publishFleetNotificationCloud({
-          title: `Day Income · Rs ${formatCurrency(totalAmt)}`,
-          body: `${actorName} (${formatEntryDateShort(dateStr)}): ${listStr}`,
-          actorName,
-          amount: totalAmt,
-          dateStr,
+      },
+      () => {
+        Object.entries(updates).forEach(([v, amt]) => {
+          if (amt !== null && amt > 0) {
+            queueOfflineIncome({
+              ym: targetYm,
+              day,
+              vehicle: v,
+              amount: amt,
+              source: 'Income',
+            });
+          }
         });
       }
+    );
+  };
+
+  const handleApprovePendingIncome = (sub: PendingIncomeSubmission) => {
+    const competingIds = pendingIncome
+      .filter(
+        (p) =>
+          p.id !== sub.id &&
+          p.ym === sub.ym &&
+          p.day === sub.day &&
+          p.vehicle === sub.vehicle
+      )
+      .map((p) => p.id);
+    const dateStr = `${sub.ym}-${String(sub.day).padStart(2, '0')}`;
+    runCloudWrite(async () => {
+      await approvePendingIncomeCloud(sub, competingIds);
+      touchLocalUpdatedAt();
+      pushIncomeNotification(sub.vehicle, sub.amount, dateStr, `${sub.source} Approved`);
       logActivity(
-        `Updated day Income (${dateStr})`,
-        'entry',
-        changeSummary || undefined
+        `Approved pending Income: ${sub.vehicle} · Rs ${sub.amount}`,
+        'admin',
+        `Date: ${dateStr} · Submitted by ${sub.submittedByName}`
       );
+      setNoticeMsg(`Approved Rs ${formatCurrency(sub.amount)} for ${sub.vehicle}.`);
+    });
+  };
+
+  const handleRejectPendingIncome = (id: string) => {
+    runCloudWrite(async () => {
+      await rejectPendingIncomeCloud(id);
+      logActivity('Dismissed pending Income entry', 'admin');
+      setNoticeMsg('Pending Income entry removed.');
     });
   };
 
   const handleAddMaintenance = (entry: MaintenanceEntry) => {
-    runCloudWrite(async () => {
-      await addMaintenanceCloud(entry);
-      logActivity(
-        `Added Maintenance: ${entry.v} · Rs ${entry.k || 0}`,
-        'entry',
-        `Date: ${entry.d}${entry.b ? ` · ${entry.b}` : ''}`
-      );
-    });
+    const queueLocal = () => {
+      if (!effectiveUid) return;
+      const item: OfflineOutboxItem = {
+        id: makeSafeDocId('offmt'),
+        kind: 'maintenance',
+        entry,
+        createdAtMs: Date.now(),
+      };
+      setOfflineOutbox(appendOfflineOutboxItem(effectiveUid, item));
+      touchLocalUpdatedAt();
+      setNoticeMsg('Entry OK · Maintenance held offline and will sync automatically when online.');
+    };
+
+    if (!isOnline || !uid || !emailVerified) {
+      queueLocal();
+      return;
+    }
+
+    runCloudWrite(
+      async () => {
+        await addMaintenanceCloud(entry);
+        touchLocalUpdatedAt();
+        logActivity(
+          `Added Maintenance: ${entry.v} · Rs ${entry.k || 0}`,
+          'entry',
+          `Date: ${entry.d}${entry.b ? ` · ${entry.b}` : ''}`
+        );
+      },
+      queueLocal
+    );
   };
 
   const handleUpdateMaintenance = (index: number, entry: MaintenanceEntry) => {
     const id = state.mt[index]?.id;
-    if (!id) {
-      setNoticeMsg('Unable to locate maintenance record ID.');
+    if (!id || id.startsWith('off_')) {
+      setNoticeMsg('This offline maintenance entry will be editable once synced online.');
       return;
     }
     runCloudWrite(async () => {
       await updateMaintenanceCloud(id, entry);
+      touchLocalUpdatedAt();
       logActivity(`Updated Maintenance: ${entry.v}`, 'entry', `Date: ${entry.d}`);
     });
   };
@@ -1060,32 +1953,62 @@ export default function App() {
     const row = state.mt[index];
     const id = row?.id;
     if (!id) return;
+    if (id.startsWith('off_') && effectiveUid) {
+      setOfflineOutbox(removeOfflineOutboxItem(effectiveUid, id.slice(4)));
+      return;
+    }
     runCloudWrite(async () => {
       await deleteMaintenanceCloud(id);
+      touchLocalUpdatedAt();
       logActivity(`Deleted Maintenance: ${row.v}`, 'entry', `Date: ${row.d}`);
     });
   };
 
   const handleAddDueEntry = (driver: string, entry: DueEntry) => {
-    runCloudWrite(async () => {
-      await addDueEntryCloud(driver, entry, isAdmin);
-      const parts = [
-        entry.du > 0 ? `Due Rs ${entry.du}` : '',
-        entry.re > 0 ? `Rec Rs ${entry.re}` : '',
-      ].filter(Boolean);
-      logActivity(
-        `Added Due entry: ${driver}${parts.length > 0 ? ` · ${parts.join(', ')}` : ''}`,
-        'entry',
-        `Date: ${entry.d}${entry.r ? ` · ${entry.r}` : ''}`
-      );
-    });
+    const queueLocal = () => {
+      if (!effectiveUid) return;
+      const item: OfflineOutboxItem = {
+        id: makeSafeDocId('offdue'),
+        kind: 'due',
+        driver,
+        entry,
+        isAdminAtCreation: realIsAdmin,
+        createdAtMs: Date.now(),
+      };
+      setOfflineOutbox(appendOfflineOutboxItem(effectiveUid, item));
+      touchLocalUpdatedAt();
+      setNoticeMsg('Entry OK · Due entry held offline and will sync automatically when online.');
+    };
+
+    if (!isOnline || !uid || !emailVerified) {
+      queueLocal();
+      return;
+    }
+
+    runCloudWrite(
+      async () => {
+        await addDueEntryCloud(driver, entry, realIsAdmin);
+        touchLocalUpdatedAt();
+        const parts = [
+          entry.du > 0 ? `Due Rs ${entry.du}` : '',
+          entry.re > 0 ? `Rec Rs ${entry.re}` : '',
+        ].filter(Boolean);
+        logActivity(
+          `Added Due entry: ${driver}${parts.length > 0 ? ` · ${parts.join(', ')}` : ''}`,
+          'entry',
+          `Date: ${entry.d}${entry.r ? ` · ${entry.r}` : ''}`
+        );
+      },
+      queueLocal
+    );
   };
 
   const handleApproveDueEntry = (driver: string, index: number) => {
     const id = state.dr[driver]?.[index]?.id;
-    if (!id) return;
+    if (!id || id.startsWith('off_')) return;
     runCloudWrite(async () => {
       await approveDueEntryCloud(id);
+      touchLocalUpdatedAt();
       logActivity(`Approved Due entry: ${driver}`, 'entry');
     });
   };
@@ -1093,8 +2016,13 @@ export default function App() {
   const handleDeleteDueEntry = (driver: string, index: number) => {
     const id = state.dr[driver]?.[index]?.id;
     if (!id) return;
+    if (id.startsWith('off_') && effectiveUid) {
+      setOfflineOutbox(removeOfflineOutboxItem(effectiveUid, id.slice(4)));
+      return;
+    }
     runCloudWrite(async () => {
       await deleteDueEntryCloud(id);
+      touchLocalUpdatedAt();
       logActivity(`Deleted Due entry: ${driver}`, 'entry');
     });
   };
@@ -1104,6 +2032,25 @@ export default function App() {
     record: VehicleDocRecord,
     actionKind: 'scan' | 'edit' = 'scan'
   ) => {
+    const queueLocal = () => {
+      if (!effectiveUid) return;
+      const item: OfflineOutboxItem = {
+        id: makeSafeDocId('offdoc'),
+        kind: 'doc',
+        vehicleKey,
+        record,
+        createdAtMs: Date.now(),
+      };
+      setOfflineOutbox(appendOfflineOutboxItem(effectiveUid, item));
+      touchLocalUpdatedAt();
+      setNoticeMsg('Saved offline on this device. Will sync automatically when online.');
+    };
+
+    if (!isOnline || !uid || !emailVerified) {
+      queueLocal();
+      return;
+    }
+
     const metaParts = [
       record.rcStatus ? `RC: ${record.rcStatus}` : '',
       record.vehicleClass ? `Class: ${record.vehicleClass}` : '',
@@ -1115,29 +2062,30 @@ export default function App() {
       .map((item) => `${item.docType}: ${item.validUpto}`)
       .join(', ');
     const fullDetail = [...metaParts, docSummary].filter(Boolean).join(' · ');
-    runCloudWrite(async () => {
-      await saveVehicleDocCloud(vehicleKey, record);
-      logActivity(
-        `${actionKind === 'edit' ? 'Edited' : 'Scanned'} mParivahan: ${record.vehicle || vehicleKey}`,
-        'doc',
-        fullDetail || undefined
-      );
-    });
+    runCloudWrite(
+      async () => {
+        await saveVehicleDocCloud(vehicleKey, record);
+        touchLocalUpdatedAt();
+        logActivity(
+          `${actionKind === 'edit' ? 'Edited' : 'Scanned'} mParivahan: ${record.vehicle || vehicleKey}`,
+          'doc',
+          fullDetail || undefined
+        );
+      },
+      queueLocal
+    );
   };
 
   const handleDeleteDocRecord = (vehicleKey: string) => {
     runCloudWrite(async () => {
       await deleteVehicleDocCloud(vehicleKey);
+      touchLocalUpdatedAt();
       logActivity(`Deleted mParivahan: ${vehicleKey}`, 'doc');
     });
   };
 
-  const accountDisplayName = user
-    ? user.displayName?.trim() || (user.email ? user.email.split('@')[0] : 'User')
-    : cachedDisplayName;
-
-  // Google Sign-In Gate (only once auth resolves with no active session)
-  if (authReady && !user) {
+  // Google Sign-In Gate (only once auth resolves with no active or offline-cached session)
+  if (authReady && !effectiveUid) {
     return (
       <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
         <div className="glass-panel max-w-md w-full rounded-2xl p-6 sm:p-7 space-y-5 text-center">
@@ -1152,7 +2100,7 @@ export default function App() {
             </p>
           </div>
           <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            Sign in with Google to sync entries live across all devices.
+            Sign in with Google once to enable live sync and full offline access on this phone.
           </p>
 
           {authMsg && (
@@ -1182,17 +2130,17 @@ export default function App() {
 
           <PWAInstallButton variant="full" />
         </div>
-        <OfflineIndicator />
+        <OfflineIndicator pendingSyncCount={offlineOutbox.length} syncing={syncingOutbox} />
       </div>
     );
   }
 
   // Creative Scramble-Name -> 100% -> Green Checkmark Portal Loader
-  if (!authReady || !user || !cloudReady || !bootDone) {
+  if ((!authReady && !offlineBypassSession) || !effectiveUid || !cloudReady || !bootDone) {
     return (
       <AppBootLoader
         userName={accountDisplayName}
-        ready={Boolean(authReady && user && cloudReady)}
+        ready={Boolean((authReady || offlineBypassSession) && effectiveUid && cloudReady)}
         onReveal={(origin) => {
           runPageNavigationTransition({
             origin,
@@ -1232,16 +2180,27 @@ export default function App() {
     0
   );
 
-  const renderSidebarLinks = (staggerOpen = false) => (
-    <nav className="flex-1 px-3 py-4 space-y-1 overflow-y-auto overscroll-contain">
+  const renderSidebarLinks = (
+    navRef: RefObject<HTMLElement | null>,
+    staggerOpen = false
+  ) => (
+    <nav
+      ref={navRef}
+      className="relative flex-1 px-3 py-4 space-y-1 overflow-y-auto overscroll-contain"
+    >
+      <span
+        aria-hidden="true"
+        className="nav-sliding-pill glass-btn-accent pointer-events-none absolute left-3 right-3 top-0 z-0 rounded-lg"
+      />
       {navItems.map((item, idx) => {
         const Icon = item.icon;
-        const active = page === item.id;
+        const active = highlightedNavPage === item.id;
         return (
           <button
             key={item.id}
+            data-nav-id={item.id}
             type="button"
-            onClick={(e) => navigate(item.id, { event: e })}
+            onClick={(e) => handleSidebarNavClick(item.id, e)}
             style={
               staggerOpen
                 ? {
@@ -1249,17 +2208,17 @@ export default function App() {
                   }
                 : undefined
             }
-            className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold whitespace-nowrap ${
+            className={`relative z-10 flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2.5 text-sm font-semibold whitespace-nowrap ${
               staggerOpen
                 ? `transition-[transform,opacity,background-color,color] duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     mobileNavOpen
                       ? 'translate-x-0 opacity-100'
                       : '-translate-x-3 opacity-0'
                   }`
-                : 'transition-colors duration-150'
+                : 'transition-colors duration-200'
             } ${
               active
-                ? 'glass-btn-accent text-[#0c1206]'
+                ? 'text-[#0c1206]'
                 : 'text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/5 hover:text-slate-900 dark:hover:text-slate-100'
             }`}
           >
@@ -1313,7 +2272,7 @@ export default function App() {
             </div>
           </button>
         </div>
-        {renderSidebarLinks()}
+        {renderSidebarLinks(desktopNavRef)}
         <div className="p-4 border-t border-slate-200/70 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
           {userRole === 'owner'
             ? 'Owner session active'
@@ -1331,7 +2290,14 @@ export default function App() {
           mobileNavOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
         onClick={(e) => {
-          if (e.target === e.currentTarget) setMobileNavOpen(false);
+          if (e.target === e.currentTarget) {
+            if (navSlideTimerRef.current !== null) {
+              window.clearTimeout(navSlideTimerRef.current);
+              navSlideTimerRef.current = null;
+            }
+            setPendingNavPage(null);
+            setMobileNavOpen(false);
+          }
         }}
       >
         <aside
@@ -1354,14 +2320,21 @@ export default function App() {
             </div>
             <button
               type="button"
-              onClick={() => setMobileNavOpen(false)}
+              onClick={() => {
+                if (navSlideTimerRef.current !== null) {
+                  window.clearTimeout(navSlideTimerRef.current);
+                  navSlideTimerRef.current = null;
+                }
+                setPendingNavPage(null);
+                setMobileNavOpen(false);
+              }}
               aria-label="Close navigation"
               className="flex h-9 w-9 items-center justify-center rounded-lg border border-slate-200 dark:border-slate-700 text-slate-600 dark:text-slate-300"
             >
               <X className="h-4 w-4" />
             </button>
           </div>
-          {renderSidebarLinks(true)}
+          {renderSidebarLinks(mobileNavListRef, true)}
         </aside>
       </div>
 
@@ -1378,12 +2351,6 @@ export default function App() {
             >
               <Menu className="h-4 w-4" />
             </button>
-            <h1
-              key={page}
-              className="header-title-enter font-display text-sm sm:text-base font-semibold text-slate-900 dark:text-slate-100 truncate"
-            >
-              {PAGE_TITLES[page]}
-            </h1>
           </div>
 
           <div className="flex items-center gap-2.5 shrink-0">
@@ -1391,22 +2358,18 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              aria-label="Display settings"
-              className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 px-3 py-1.5 text-xs font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0"
-            >
-              <SlidersHorizontal className="h-3.5 w-3.5" />
-              <span className="hidden sm:inline">Settings</span>
-            </button>
-            <button
-              type="button"
-              onClick={() => setSettingsOpen(true)}
-              title={isAdmin ? 'Admin Settings' : user.email || accountDisplayName}
+              title={isAdmin ? 'Admin Settings' : user?.email || accountDisplayName}
               className="pace-profile-chip inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all hover:brightness-110 whitespace-nowrap shrink-0 cursor-pointer"
             >
               {isAdmin ? (
                 <>
                   <UserCheck className="pace-profile-chip-icon h-3.5 w-3.5 shrink-0" />
                   <span>Admin</span>
+                </>
+              ) : privacyMode ? (
+                <>
+                  <EyeOff className="pace-profile-chip-icon h-3.5 w-3.5 shrink-0" />
+                  <span>Public</span>
                 </>
               ) : (
                 <>
@@ -1433,6 +2396,12 @@ export default function App() {
               isAdmin={isAdmin}
               canQuickEntry={canQuickEntry}
               pace={paceMetrics}
+              privacyMode={privacyMode}
+              onTogglePrivacyMode={togglePrivacyMode}
+              pendingIncome={realIsAdmin ? pendingIncome : []}
+              offlinePendingCount={offlineOutbox.length}
+              onApprovePendingIncome={handleApprovePendingIncome}
+              onRejectPendingIncome={handleRejectPendingIncome}
               onNavigate={navigate}
             />
           )}
@@ -1442,6 +2411,10 @@ export default function App() {
               state={state}
               isAdmin={isAdmin}
               canQuickEntry={canQuickEntry}
+              isOnline={isOnline}
+              privacyMode={privacyMode}
+              pendingSubmissions={pendingIncome}
+              offlineIncomeItems={offlineIncomeItems}
               onSubmitEntry={handleQuickSubmit}
               onNotice={setNoticeMsg}
             />
@@ -1452,6 +2425,11 @@ export default function App() {
               state={state}
               ym={ym}
               isAdmin={isAdmin}
+              privacyMode={privacyMode}
+              pendingSubmissions={pendingIncome}
+              offlineIncomeItems={offlineIncomeItems}
+              onApprovePendingIncome={realIsAdmin ? handleApprovePendingIncome : undefined}
+              onRejectPendingIncome={realIsAdmin ? handleRejectPendingIncome : undefined}
               onChangeYm={(nextYm) => {
                 setYm(nextYm);
                 logActivity(`Viewed Income (${nextYm})`, 'visit');
@@ -1466,6 +2444,7 @@ export default function App() {
             <RevenueView
               state={state}
               year={fiscalYear}
+              privacyMode={privacyMode}
               onChangeYear={(nextYear) => {
                 setFiscalYear(nextYear);
                 logActivity(`Viewed Revenue (${nextYear})`, 'visit');
@@ -1495,6 +2474,7 @@ export default function App() {
               activeDriver={activeDriver}
               isAdmin={isAdmin}
               canAddEntry={canQuickEntry}
+              privacyMode={privacyMode}
               onSelectDriver={(driver) => {
                 setActiveDriver(driver);
                 logActivity(`Viewed Due List: ${driver}`, 'visit');
@@ -1503,6 +2483,7 @@ export default function App() {
               onUpdateEntry={(id, driver, entry) =>
                 runCloudWrite(async () => {
                   await updateDueEntryCloud(id, driver, entry);
+                  touchLocalUpdatedAt();
                   logActivity(
                     `Updated Due entry: ${driver}`,
                     'entry',
@@ -1514,6 +2495,7 @@ export default function App() {
               onApproveAllForDriver={(driver) =>
                 runCloudWrite(async () => {
                   await approveAllDueForDriverCloud(state.dr[driver] || []);
+                  touchLocalUpdatedAt();
                   logActivity(`Approved all Due entries: ${driver}`, 'entry');
                 })
               }
@@ -1524,18 +2506,21 @@ export default function App() {
                     ...input,
                     currentState: state,
                   });
+                  touchLocalUpdatedAt();
                   logActivity(`Registered Due person: ${input.name}`, 'entry');
                 })
               }
               onRenamePerson={(oldName, newName) =>
                 runCloudWrite(async () => {
                   await renameDriverCloud(oldName, newName, state);
+                  touchLocalUpdatedAt();
                   logActivity(`Renamed Due person: ${oldName} → ${newName}`, 'entry');
                 })
               }
               onDeletePerson={(name) =>
                 runCloudWrite(async () => {
                   await deleteDriverCloud(name, state);
+                  touchLocalUpdatedAt();
                   logActivity(`Deleted Due person: ${name}`, 'entry');
                 })
               }
@@ -1564,7 +2549,7 @@ export default function App() {
 
           {page === 'tracking' && <LiveTrackingView state={state} />}
 
-          {page === 'users' && isAdmin && (
+          {page === 'users' && isAdmin && user && (
             <UsersView
               members={members}
               currentUserUid={user.uid}
@@ -1587,159 +2572,181 @@ export default function App() {
           )}
 
           {page === 'admin' && isAdmin && (
-              <AdminView
-                state={state}
-                onUpdateTarget={(nextTarget, effectiveYm) => {
-                  const cleanYm = /^\d{4}-\d{2}$/.test(effectiveYm)
-                    ? effectiveYm
-                    : getLocalYm();
-                  const nextHistory = { ...targetHistory };
-                  const hasEarlierMilestone = Object.keys(nextHistory).some((k) => k < cleanYm);
-                  if (!hasEarlierMilestone && !nextHistory['2000-01'] && cleanYm > '2000-01') {
-                    nextHistory['2000-01'] = target;
+            <AdminView
+              state={state}
+              backupSnapshots={backupSnapshots}
+              backupLatestAt={backupHealth.latestBackupAt}
+              backupLatestUpdatedAt={backupHealth.latestUpdatedAt}
+              backupLatestSource={backupHealth.latestSource}
+              backupLatestTrigger={backupHealth.latestTrigger}
+              autoBackup2Am={autoBackup2Am}
+              backupMissedRun={backupHealth.missedScheduledRun}
+              next2AmLabel={backupHealth.next2AmLabel}
+              backupBusy={backupBusy}
+              onToggleAutoBackup2Am={handleToggleAutoBackup2Am}
+              onCreateBackupSnapshot={() => {
+                void createBackupSnapshot('manual').then((res) => {
+                  setNoticeMsg(
+                    `Backup snapshot saved (${res.source === 'cloud' ? 'Cloud-synced' : 'Local-only'}).`
+                  );
+                });
+              }}
+              onRestoreBackupState={handleRestoreBackupState}
+              onDeleteBackupSnapshot={handleDeleteBackupSnapshot}
+              onPreResetBackup={async (reason) => {
+                await createBackupSnapshot('pre_reset', '', reason);
+              }}
+              onUpdateTarget={(nextTarget, effectiveYm) => {
+                const cleanYm = /^\d{4}-\d{2}$/.test(effectiveYm)
+                  ? effectiveYm
+                  : getLocalYm();
+                const nextHistory = { ...targetHistory };
+                const hasEarlierMilestone = Object.keys(nextHistory).some((k) => k < cleanYm);
+                if (!hasEarlierMilestone && !nextHistory['2000-01'] && cleanYm > '2000-01') {
+                  nextHistory['2000-01'] = target;
+                }
+                nextHistory[cleanYm] = nextTarget;
+                const currentYmNow = getLocalYm();
+                const resolvedCurrentTarget = getTargetForMonth(
+                  currentYmNow,
+                  nextTarget,
+                  nextHistory
+                );
+                runCloudWrite(async () => {
+                  await updateFleetConfigCloud({
+                    target: resolvedCurrentTarget,
+                    targetHistory: nextHistory,
+                  });
+                  touchLocalUpdatedAt();
+                  logActivity(
+                    `Updated Monthly Target: Rs ${nextTarget} from ${cleanYm}`,
+                    'admin',
+                    `Historical months before ${cleanYm} preserved`
+                  );
+                });
+              }}
+              onDeleteTargetMilestone={(ymKey) => {
+                const nextHistory = { ...targetHistory };
+                delete nextHistory[ymKey];
+                const remainingKeys = Object.keys(nextHistory).sort();
+                const currentYmNow = getLocalYm();
+                const fallback = remainingKeys.length > 0 ? nextHistory[remainingKeys[0]] : target;
+                const resolvedCurrentTarget = getTargetForMonth(
+                  currentYmNow,
+                  fallback,
+                  nextHistory
+                );
+                runCloudWrite(async () => {
+                  await updateFleetConfigCloud({
+                    target: resolvedCurrentTarget,
+                    targetHistory: nextHistory,
+                  });
+                  touchLocalUpdatedAt();
+                  logActivity(`Removed Monthly Target milestone (${ymKey})`, 'admin');
+                });
+              }}
+              onOnboardVehicle={(input) =>
+                runCloudWrite(() =>
+                  onboardVehicleCloud({
+                    ...input,
+                    currentState: state,
+                  })
+                )
+              }
+              onExchangeVehicle={(
+                oldName,
+                newName,
+                newDailyAmount,
+                linkedGmail,
+                trackingUrl
+              ) =>
+                runCloudWrite(() =>
+                  exchangeVehicleCloud(
+                    oldName,
+                    newName,
+                    newDailyAmount,
+                    state,
+                    linkedGmail,
+                    trackingUrl
+                  )
+                )
+              }
+              onSaveVehicleTracking={(vehicleName, linkedGmail, trackingUrl) =>
+                runCloudWrite(async () => {
+                  await saveVehicleTrackingCloud(
+                    vehicleName,
+                    linkedGmail,
+                    trackingUrl
+                  );
+                  touchLocalUpdatedAt();
+                  logActivity(
+                    `Updated Live Tracking: ${vehicleName}`,
+                    'admin',
+                    linkedGmail || (trackingUrl ? 'Tracking URL updated' : 'Cleared')
+                  );
+                })
+              }
+              onToggleVehicleActive={(index) =>
+                runCloudWrite(() => {
+                  const next = [...state.veh];
+                  if (next[index]) {
+                    const currentlyActive = next[index].active !== false;
+                    next[index] = { ...next[index], active: !currentlyActive };
                   }
-                  nextHistory[cleanYm] = nextTarget;
-                  const currentYmNow = getLocalYm();
-                  const resolvedCurrentTarget = getTargetForMonth(
-                    currentYmNow,
-                    nextTarget,
-                    nextHistory
-                  );
-                  runCloudWrite(async () => {
-                    await updateFleetConfigCloud({
-                      target: resolvedCurrentTarget,
-                      targetHistory: nextHistory,
-                    });
-                    logActivity(
-                      `Updated Monthly Target: Rs ${nextTarget} from ${cleanYm}`,
-                      'admin',
-                      `Historical months before ${cleanYm} preserved`
-                    );
-                  });
-                }}
-                onDeleteTargetMilestone={(ymKey) => {
-                  const nextHistory = { ...targetHistory };
-                  delete nextHistory[ymKey];
-                  const remainingKeys = Object.keys(nextHistory).sort();
-                  const currentYmNow = getLocalYm();
-                  const fallback = remainingKeys.length > 0 ? nextHistory[remainingKeys[0]] : target;
-                  const resolvedCurrentTarget = getTargetForMonth(
-                    currentYmNow,
-                    fallback,
-                    nextHistory
-                  );
-                  runCloudWrite(async () => {
-                    await updateFleetConfigCloud({
-                      target: resolvedCurrentTarget,
-                      targetHistory: nextHistory,
-                    });
-                    logActivity(`Removed Monthly Target milestone (${ymKey})`, 'admin');
-                  });
-                }}
-                onOnboardVehicle={(input) =>
-                  runCloudWrite(() =>
-                    onboardVehicleCloud({
-                      ...input,
-                      currentState: state,
-                    })
-                  )
-                }
-                onExchangeVehicle={(
-                  oldName,
-                  newName,
-                  newDailyAmount,
-                  linkedGmail,
-                  trackingUrl
-                ) =>
-                  runCloudWrite(() =>
-                    exchangeVehicleCloud(
-                      oldName,
-                      newName,
-                      newDailyAmount,
-                      state,
-                      linkedGmail,
-                      trackingUrl
-                    )
-                  )
-                }
-                onSaveVehicleTracking={(vehicleName, linkedGmail, trackingUrl) =>
-                  runCloudWrite(async () => {
-                    await saveVehicleTrackingCloud(
-                      vehicleName,
-                      linkedGmail,
-                      trackingUrl
-                    );
-                    logActivity(
-                      `Updated Live Tracking: ${vehicleName}`,
-                      'admin',
-                      linkedGmail || (trackingUrl ? 'Tracking URL updated' : 'Cleared')
-                    );
+                  return updateFleetConfigCloud({ veh: next });
+                })
+              }
+              onDeleteVehicleWithOption={(vehName, deleteHistory) =>
+                runCloudWrite(() =>
+                  deleteVehicleCloud(vehName, deleteHistory, state)
+                )
+              }
+              onSetIncomeCell={(targetYm, day, vehicle, amount) =>
+                handleSetIncomeEntry(targetYm, day, vehicle, amount)
+              }
+              onClearIncomeMonth={(targetYm) =>
+                runCloudWrite(() => clearIncomeMonthCloud(targetYm))
+              }
+              onAddMaintenance={handleAddMaintenance}
+              onUpdateMaintenanceById={(id, entry) =>
+                runCloudWrite(() => updateMaintenanceCloud(id, entry))
+              }
+              onDeleteMaintenanceById={(id) =>
+                runCloudWrite(() => deleteMaintenanceCloud(id))
+              }
+              onAddDueEntryAdmin={(driver, entry) =>
+                runCloudWrite(() => addDueEntryCloud(driver, entry, true))
+              }
+              onUpdateDueEntryById={(id, driver, entry) =>
+                runCloudWrite(() => updateDueEntryCloud(id, driver, entry))
+              }
+              onApproveDueEntryById={(id) =>
+                runCloudWrite(() => approveDueEntryCloud(id))
+              }
+              onDeleteDueEntryById={(id) =>
+                runCloudWrite(() => deleteDueEntryCloud(id))
+              }
+              onAddDriver={(input: DuePersonRegistrationInput) =>
+                runCloudWrite(() =>
+                  registerDuePersonCloud({
+                    ...input,
+                    currentState: state,
                   })
-                }
-                onToggleVehicleActive={(index) =>
-                  runCloudWrite(() => {
-                    const next = [...state.veh];
-                    if (next[index]) {
-                      const currentlyActive = next[index].active !== false;
-                      next[index] = { ...next[index], active: !currentlyActive };
-                    }
-                    return updateFleetConfigCloud({ veh: next });
-                  })
-                }
-                onDeleteVehicleWithOption={(vehName, deleteHistory) =>
-                  runCloudWrite(() =>
-                    deleteVehicleCloud(vehName, deleteHistory, state)
-                  )
-                }
-                onSetIncomeCell={(targetYm, day, vehicle, amount) =>
-                  handleSetIncomeEntry(targetYm, day, vehicle, amount)
-                }
-                onClearIncomeMonth={(targetYm) =>
-                  runCloudWrite(() => clearIncomeMonthCloud(targetYm))
-                }
-                onAddMaintenance={handleAddMaintenance}
-                onUpdateMaintenanceById={(id, entry) =>
-                  runCloudWrite(() => updateMaintenanceCloud(id, entry))
-                }
-                onDeleteMaintenanceById={(id) =>
-                  runCloudWrite(() => deleteMaintenanceCloud(id))
-                }
-                onAddDueEntryAdmin={(driver, entry) =>
-                  runCloudWrite(() => addDueEntryCloud(driver, entry, true))
-                }
-                onUpdateDueEntryById={(id, driver, entry) =>
-                  runCloudWrite(() => updateDueEntryCloud(id, driver, entry))
-                }
-                onApproveDueEntryById={(id) =>
-                  runCloudWrite(() => approveDueEntryCloud(id))
-                }
-                onDeleteDueEntryById={(id) =>
-                  runCloudWrite(() => deleteDueEntryCloud(id))
-                }
-                onAddDriver={(input: DuePersonRegistrationInput) =>
-                  runCloudWrite(() =>
-                    registerDuePersonCloud({
-                      ...input,
-                      currentState: state,
-                    })
-                  )
-                }
-                onRenameDriver={(oldDriver, newDriver) =>
-                  runCloudWrite(() => renameDriverCloud(oldDriver, newDriver, state))
-                }
-                onDeleteDriver={(driverName) =>
-                  runCloudWrite(() => deleteDriverCloud(driverName, state))
-                }
-                onDeleteDocRecord={handleDeleteDocRecord}
-                onUpdateQuickEntry={(nextQf: QuickEntryConfig) =>
-                  runCloudWrite(() => updateFleetConfigCloud({ qf: nextQf }))
-                }
-                onImportState={(nextState) => {
-                  runCloudWrite(() => importBackupToCloud(nextState));
-                }}
-                onConfirm={(message, action) => setConfirmState({ message, action })}
-                onNotice={setNoticeMsg}
-              />
+                )
+              }
+              onRenameDriver={(oldDriver, newDriver) =>
+                runCloudWrite(() => renameDriverCloud(oldDriver, newDriver, state))
+              }
+              onDeleteDriver={(driverName) =>
+                runCloudWrite(() => deleteDriverCloud(driverName, state))
+              }
+              onDeleteDocRecord={handleDeleteDocRecord}
+              onUpdateQuickEntry={(nextQf: QuickEntryConfig) =>
+                runCloudWrite(() => updateFleetConfigCloud({ qf: nextQf }))
+              }
+              onConfirm={(message, action) => setConfirmState({ message, action })}
+              onNotice={setNoticeMsg}
+            />
           )}
           </div>
         </main>
@@ -1759,8 +2766,27 @@ export default function App() {
         onClose={() => setSettingsOpen(false)}
         settings={uiSettings}
         userRole={userRole}
-        userName={user.displayName}
-        userEmail={user.email}
+        userName={user?.displayName || cachedProfile?.displayName}
+        userEmail={user?.email || cachedProfile?.email}
+        privacyMode={privacyMode}
+        onTogglePrivacyMode={togglePrivacyMode}
+        onOpenBackupManager={() => setBackupModalOpen(true)}
+        backupSummary={{
+          latestBackupAt: backupHealth.latestBackupAt,
+          latestUpdatedAt: backupHealth.latestUpdatedAt,
+          latestSource: backupHealth.latestSource,
+          autoBackup2Am,
+          missedScheduledRun: backupHealth.missedScheduledRun,
+        }}
+        onToggleAutoBackup2Am={handleToggleAutoBackup2Am}
+        onQuickBackupNow={() => {
+          void createBackupSnapshot('manual').then((res) => {
+            setNoticeMsg(
+              `Backup snapshot saved (${res.source === 'cloud' ? 'Cloud-synced' : 'Local-only'}).`
+            );
+          });
+        }}
+        backupBusy={backupBusy}
         notifEnabled={notifPrefs.enabled}
         onToggleNotifEnabled={handleToggleNotifEnabled}
         tapSoundEnabled={tapSoundEnabled}
@@ -1792,6 +2818,38 @@ export default function App() {
         onNavigate={navigate}
       />
 
+      <Modal
+        open={backupModalOpen}
+        onClose={() => setBackupModalOpen(false)}
+        title="Backup, Export & Safe Restore"
+        maxWidthClass="max-w-3xl"
+      >
+        <BackupManagerPanel
+          state={state}
+          snapshots={backupSnapshots}
+          latestBackupAt={backupHealth.latestBackupAt}
+          latestUpdatedAt={backupHealth.latestUpdatedAt}
+          latestSource={backupHealth.latestSource}
+          latestTrigger={backupHealth.latestTrigger}
+          autoBackup2Am={autoBackup2Am}
+          missedScheduledRun={backupHealth.missedScheduledRun}
+          next2AmLabel={backupHealth.next2AmLabel}
+          isAdmin={isAdmin}
+          busy={backupBusy}
+          onToggleAutoBackup2Am={handleToggleAutoBackup2Am}
+          onCreateSnapshot={() => {
+            void createBackupSnapshot('manual').then((res) => {
+              setNoticeMsg(
+                `Backup snapshot saved (${res.source === 'cloud' ? 'Cloud-synced' : 'Local-only'}).`
+              );
+            });
+          }}
+          onRestoreState={handleRestoreBackupState}
+          onDeleteSnapshot={handleDeleteBackupSnapshot}
+          onNotice={setNoticeMsg}
+        />
+      </Modal>
+
       {liveToast && (
         <div className="fixed bottom-4 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] modal-panel-in">
           <div className="glass-panel rounded-xl p-3.5 shadow-xl flex items-start gap-3">
@@ -1801,9 +2859,9 @@ export default function App() {
             <button
               type="button"
               onClick={(e) => {
-                const target = liveToast;
+                const targetToast = liveToast;
                 setLiveToast(null);
-                navigate(target.page, { ym: target.ym, event: e });
+                navigate(targetToast.page, { ym: targetToast.ym, event: e });
               }}
               className="flex-1 text-left min-w-0 cursor-pointer"
             >
@@ -1838,7 +2896,7 @@ export default function App() {
         onCancel={() => setConfirmState(null)}
       />
 
-      <OfflineIndicator />
+      <OfflineIndicator pendingSyncCount={offlineOutbox.length} syncing={syncingOutbox} />
     </div>
   );
 }

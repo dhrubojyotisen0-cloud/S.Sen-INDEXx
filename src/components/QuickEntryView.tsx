@@ -1,12 +1,20 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Lock, Zap } from 'lucide-react';
-import type { AppState } from '../types/fleet';
+import { CheckCircle2, Lock, Zap, Clock, WifiOff } from 'lucide-react';
+import type {
+  AppState,
+  OfflineOutboxItem,
+  PendingIncomeSubmission,
+} from '../types/fleet';
 import { formatCurrency, ikey } from '../data/seed';
 
 interface QuickEntryViewProps {
   state: AppState;
   isAdmin: boolean;
   canQuickEntry: boolean;
+  isOnline?: boolean;
+  privacyMode?: boolean;
+  pendingSubmissions?: PendingIncomeSubmission[];
+  offlineIncomeItems?: Array<Extract<OfflineOutboxItem, { kind: 'income' }>>;
   onSubmitEntry: (dateStr: string, vehicle: string, amount: number) => boolean;
   onNotice: (msg: string) => void;
 }
@@ -15,6 +23,10 @@ export function QuickEntryView({
   state,
   isAdmin,
   canQuickEntry,
+  isOnline = true,
+  privacyMode = false,
+  pendingSubmissions = [],
+  offlineIncomeItems = [],
   onSubmitEntry,
   onNotice,
 }: QuickEntryViewProps) {
@@ -36,25 +48,53 @@ export function QuickEntryView({
     const targetYm = date.slice(0, 7);
     const dayNum = Number(date.slice(8, 10));
     const monthEntries = state.inc[targetYm] || {};
-    const rows: Array<{ vehicle: string; amount: number }> = [];
+    const rows: Array<{
+      id: string;
+      vehicle: string;
+      amount: number;
+      status: 'approved' | 'pending' | 'offline';
+    }> = [];
 
-    const seen = new Set<string>();
+    const seenApproved = new Set<string>();
     qf.v.forEach((v) => {
       const val = monthEntries[ikey(dayNum, v)];
       if (val != null) {
-        rows.push({ vehicle: v, amount: val });
-        seen.add(v);
+        rows.push({ id: `app-${v}`, vehicle: v, amount: val, status: 'approved' });
+        seenApproved.add(v);
       }
     });
     Object.entries(monthEntries).forEach(([k, val]) => {
       const [dPart, vPart] = k.split('|');
-      if (Number(dPart) === dayNum && vPart && !seen.has(vPart) && val != null) {
-        rows.push({ vehicle: vPart, amount: val });
-        seen.add(vPart);
+      if (Number(dPart) === dayNum && vPart && !seenApproved.has(vPart) && val != null) {
+        rows.push({ id: `app-${vPart}`, vehicle: vPart, amount: val, status: 'approved' });
+        seenApproved.add(vPart);
       }
     });
+
+    pendingSubmissions
+      .filter((p) => p.ym === targetYm && p.day === dayNum)
+      .forEach((p) => {
+        rows.push({
+          id: `pend-${p.id}`,
+          vehicle: p.vehicle,
+          amount: p.amount,
+          status: 'pending',
+        });
+      });
+
+    offlineIncomeItems
+      .filter((item) => item.ym === targetYm && item.day === dayNum && item.amount !== null)
+      .forEach((item) => {
+        rows.push({
+          id: `off-${item.id}`,
+          vehicle: item.vehicle,
+          amount: Number(item.amount),
+          status: 'offline',
+        });
+      });
+
     return rows;
-  }, [date, state.inc, qf.v]);
+  }, [date, state.inc, qf.v, pendingSubmissions, offlineIncomeItems]);
 
   const handleSubmit = (e: React.FormEvent) => {
     e.preventDefault();
@@ -83,12 +123,21 @@ export function QuickEntryView({
 
     const ok = onSubmitEntry(date, selectedVeh, amount);
     if (ok) {
-      setLastSavedText(`Saved: ${selectedVeh} · Rs ${formatCurrency(amount)} (${date})`);
+      const amtLabel = privacyMode ? 'Rs *****' : `Rs ${formatCurrency(amount)}`;
+      if (!isOnline) {
+        setLastSavedText(
+          `Entry OK: ${selectedVeh} · ${amtLabel} (${date}) — Held on phone & will sync when online`
+        );
+      } else if (!isAdmin) {
+        setLastSavedText(
+          `Entry OK: ${selectedVeh} · ${amtLabel} (${date}) — Pending Owner approval`
+        );
+      } else {
+        setLastSavedText(`Saved: ${selectedVeh} · ${amtLabel} (${date})`);
+      }
       setSelectedVeh('');
       setSelectedPreset(null);
       setCustomAmount('');
-    } else if (!isAdmin) {
-      onNotice('An entry already exists for this vehicle on this date. Only an Owner can change it.');
     }
   };
 
@@ -104,7 +153,9 @@ export function QuickEntryView({
               Quick Entry
             </h2>
             <p className="text-xs text-lime-100/75 truncate">
-              Fast single-tap daily income submission
+              {!isOnline
+                ? 'Offline ready · Entries stay saved & auto-sync when online'
+                : 'Fast single-tap daily income submission'}
             </p>
           </div>
         </div>
@@ -122,7 +173,7 @@ export function QuickEntryView({
       {lastSavedText && (
         <div className="glass-panel rounded-2xl border-emerald-500/40 bg-emerald-500/12 px-4 py-3 flex items-center gap-2.5 text-xs font-semibold text-emerald-800 dark:text-emerald-200">
           <CheckCircle2 className="h-4 w-4 text-emerald-600 dark:text-emerald-400 shrink-0" />
-          <span>{lastSavedText} — Ready for next entry</span>
+          <span>{lastSavedText}</span>
         </div>
       )}
 
@@ -234,15 +285,17 @@ export function QuickEntryView({
         </button>
       </form>
 
-      {/* Serial Summary of Saved Entries on Selected Date */}
+      {/* Serial Summary of Saved / Held / Pending Entries on Selected Date */}
       <div className="glass-panel rounded-2xl p-4 sm:p-5 space-y-3">
         <div className="flex items-center justify-between gap-2">
           <h3 className="text-xs font-bold uppercase tracking-wide text-slate-600 dark:text-slate-300">
             Entries on {date}
           </h3>
           <span className="font-mono text-xs font-semibold text-lime-700 dark:text-lime-300">
-            {selectedDateEntries.length} saved · Rs{' '}
-            {formatCurrency(selectedDateEntries.reduce((s, r) => s + r.amount, 0))}
+            {selectedDateEntries.length} saved ·{' '}
+            {privacyMode
+              ? 'Rs *****'
+              : `Rs ${formatCurrency(selectedDateEntries.reduce((s, r) => s + r.amount, 0))}`}
           </span>
         </div>
 
@@ -251,17 +304,37 @@ export function QuickEntryView({
             No entries recorded yet for {date}.
           </p>
         ) : (
-          <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
             {selectedDateEntries.map((row) => (
               <div
-                key={row.vehicle}
-                className="rounded-xl border border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-950/60 px-3 py-2 flex items-center justify-between gap-2"
+                key={row.id}
+                className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
+                  row.status === 'offline'
+                    ? 'border-sky-400/45 bg-sky-500/10'
+                    : row.status === 'pending'
+                    ? 'border-amber-400/45 bg-amber-500/10'
+                    : 'border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-950/60'
+                }`}
               >
-                <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
-                  {row.vehicle}
-                </span>
+                <div className="flex items-center gap-2 min-w-0">
+                  <span className="text-xs font-bold text-slate-800 dark:text-slate-100 truncate">
+                    {row.vehicle}
+                  </span>
+                  {row.status === 'offline' && (
+                    <span className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap">
+                      <WifiOff className="h-2.5 w-2.5" />
+                      Held Offline
+                    </span>
+                  )}
+                  {row.status === 'pending' && (
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                      <Clock className="h-2.5 w-2.5" />
+                      Pending Approval
+                    </span>
+                  )}
+                </div>
                 <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                  Rs {formatCurrency(row.amount)}
+                  {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.amount)}`}
                 </span>
               </div>
             ))}
