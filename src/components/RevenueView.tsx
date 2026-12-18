@@ -134,8 +134,16 @@ export function RevenueView({
         >
           <TrendingDown className="h-5 w-5 shrink-0 mt-0.5" />
           <div className="text-xs sm:text-sm">
-            <p className="font-bold">{revenuePace.headline}</p>
-            <p className="mt-0.5 opacity-90">{revenuePace.detail}</p>
+            <p className="font-bold">
+              {privacyMode
+                ? 'Slow Revenue Pace · Details hidden in Privacy Mode'
+                : revenuePace.headline}
+            </p>
+            <p className="mt-0.5 opacity-90">
+              {privacyMode
+                ? 'Disable Privacy Mode to view exact targets, earnings, and pace variance.'
+                : revenuePace.detail}
+            </p>
           </div>
         </div>
       )}

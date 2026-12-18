@@ -253,6 +253,20 @@ export function DashboardView({
       title: 'Live Tracking',
       stat: `${linkedTrackingCount} Vehicle${linkedTrackingCount === 1 ? '' : 's'} Linked`,
     },
+    ...(isAdmin
+      ? [
+          {
+            id: 'admin' as const,
+            title: 'Admin',
+            stat:
+              pendingIncome.length > 0
+                ? `${pendingIncome.length} pending approval${pendingIncome.length > 1 ? 's' : ''} · ${state.veh.filter((v) => v.n !== 'Other' && v.active !== false).length} active vehicles`
+                : `${state.veh.filter((v) => v.n !== 'Other' && v.active !== false).length} active vehicle${state.veh.filter((v) => v.n !== 'Other' && v.active !== false).length === 1 ? '' : 's'} · Fleet & Backups`,
+            statAlert: pendingIncome.length > 0 ? ('warn' as const) : undefined,
+            spanFull: true,
+          },
+        ]
+      : []),
   ];
 
   // Count how many pending submissions share the same (ym, day, vehicle)

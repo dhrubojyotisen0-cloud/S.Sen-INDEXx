@@ -76,6 +76,7 @@ import {
   deleteVehicleDocCloud,
   ensureWorkspaceAndJoin,
   exchangeVehicleCloud,
+  makeInvertedDocId,
   makeSafeDocId,
   onboardVehicleCloud,
   publishFleetNotificationCloud,
@@ -105,6 +106,7 @@ import {
   buildBackupSnapshot,
   computeBackupHealthStatus,
   deleteLocalSnapshot,
+  getLatest2AmIstSlot,
   getNext2AmIstInfo,
   loadLocalAutoBackup2Am,
   loadLocalSnapshots,
@@ -124,6 +126,7 @@ import {
   removeOfflineOutboxItem,
   saveCachedUserProfile,
   saveFullWorkspaceCache,
+  saveOfflineOutbox,
   type CachedUserProfile,
 } from './services/offlineOutbox';
 import { useOnlineStatus } from './hooks/useOnlineStatus';
@@ -1094,17 +1097,22 @@ export default function App() {
       if (uid && emailVerified) {
         await recordMemberActivityCloud(uid, 'Signed out of APNA AUTO', 'auth').catch(() => {});
       }
-      if (uid) {
+      const targetUid = uid || effectiveUid;
+      if (targetUid) {
         try {
-          localStorage.removeItem(`${WS_CACHE_PREFIX}${uid}`);
+          localStorage.removeItem(`${WS_CACHE_PREFIX}${targetUid}`);
         } catch {
           // Ignore storage removal errors
         }
-        clearFullWorkspaceCache(uid);
+        clearFullWorkspaceCache(targetUid);
+        saveOfflineOutbox(targetUid, []);
       }
+      setOfflineOutbox([]);
       clearCachedUserProfile();
       setCachedProfile(null);
-      await signOut(auth);
+      setCloudReady(false);
+      setBootDone(false);
+      await signOut(auth).catch(() => {});
       try {
         localStorage.removeItem(LEGACY_ACTIVE_PAGE_KEY);
         sessionStorage.removeItem(ACTIVE_SESSION_PAGE_KEY);
@@ -1368,8 +1376,8 @@ export default function App() {
     const next2Am = getNext2AmIstInfo();
     const timerDelay = Math.min(next2Am.delayMs, 2_147_000_000);
     const timer = window.setTimeout(() => {
-      const latestSlot = getNext2AmIstInfo(new Date(Date.now() - 60_000));
-      void createBackupSnapshot('auto_2am', String(latestSlot.nextAtMs));
+      const latestSlot = getLatest2AmIstSlot();
+      void createBackupSnapshot('auto_2am', latestSlot.slotKey);
     }, timerDelay);
 
     return () => window.clearTimeout(timer);
@@ -1577,8 +1585,9 @@ export default function App() {
     source: 'Quick Entry' | 'Income';
   }) => {
     if (!effectiveUid) return;
+    const nowMs = Date.now();
     const item: OfflineOutboxItem = {
-      id: makeSafeDocId('offinc'),
+      id: makeInvertedDocId('pinc_0', nowMs),
       kind: 'income',
       ym: params.ym,
       day: params.day,
@@ -1588,7 +1597,7 @@ export default function App() {
       submittedBy: effectiveUid,
       submittedByName: accountDisplayName,
       submittedRole: realIsAdmin ? 'owner' : 'manager',
-      createdAtMs: Date.now(),
+      createdAtMs: nowMs,
     };
     setOfflineOutbox(appendOfflineOutboxItem(effectiveUid, item));
     touchLocalUpdatedAt();
@@ -2170,7 +2179,12 @@ export default function App() {
     ...(isAdmin
       ? [
           { id: 'users' as const, label: 'Users', icon: Users },
-          { id: 'admin' as const, label: 'Admin Panel', icon: ShieldCheck },
+          {
+            id: 'admin' as const,
+            label: 'Admin Panel',
+            icon: ShieldCheck,
+            logoVariant: 'admin' as const,
+          },
         ]
       : []),
   ];
@@ -2460,6 +2474,7 @@ export default function App() {
             <MaintenanceView
               state={state}
               isAdmin={isAdmin}
+              privacyMode={privacyMode}
               onAddEntry={handleAddMaintenance}
               onUpdateEntry={handleUpdateMaintenance}
               onDeleteEntry={handleDeleteMaintenance}
@@ -2569,6 +2584,20 @@ export default function App() {
                 })
               }
             />
+          )}
+
+          {page === 'users' && isAdmin && !user && (
+            <div className="glass-panel rounded-2xl p-8 text-center space-y-2.5 max-w-md mx-auto">
+              <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-300">
+                <Users className="h-5 w-5" />
+              </div>
+              <h3 className="text-base font-bold text-slate-900 dark:text-slate-100">
+                User Management Requires Internet
+              </h3>
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
+                Connect to the internet to view fleet members or update User roles. All local income, maintenance, and due ledgers remain available offline.
+              </p>
+            </div>
           )}
 
           {page === 'admin' && isAdmin && (

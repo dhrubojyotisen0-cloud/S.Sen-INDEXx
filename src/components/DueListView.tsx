@@ -502,6 +502,10 @@ export function DueListView({
   const handleDownloadPdf = async (e: React.FormEvent) => {
     e.preventDefault();
     if (pdfBusy) return;
+    if (privacyMode) {
+      onNotice('Turn off Privacy Mode to download an unmasked Due List PDF.');
+      return;
+    }
 
     const targetDrivers =
       pdfScope === 'all' ? drivers : currentDriver ? [currentDriver] : [];
@@ -680,6 +684,10 @@ export function DueListView({
           <button
             type="button"
             onClick={() => {
+              if (privacyMode) {
+                onNotice('Turn off Privacy Mode to download an unmasked Due List PDF.');
+                return;
+              }
               const initialScope: 'current' | 'all' = currentDriver ? 'current' : 'all';
               const initialIncludePending = false;
               const nonEmptyMonth = availableMonths.find((m) =>

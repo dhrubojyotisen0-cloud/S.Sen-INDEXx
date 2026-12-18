@@ -8,6 +8,7 @@ import { Modal } from './Modal';
 interface MaintenanceViewProps {
   state: AppState;
   isAdmin: boolean;
+  privacyMode?: boolean;
   onAddEntry: (entry: MaintenanceEntry) => void;
   onUpdateEntry: (index: number, entry: MaintenanceEntry) => void;
   onDeleteEntry: (index: number) => void;
@@ -18,6 +19,7 @@ interface MaintenanceViewProps {
 export function MaintenanceView({
   state,
   isAdmin,
+  privacyMode = false,
   onAddEntry,
   onUpdateEntry,
   onDeleteEntry,
@@ -345,7 +347,7 @@ export function MaintenanceView({
                         {row.g || '—'}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                        Rs {formatCurrency(row.k)}
+                        {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.k)}`}
                       </td>
                       <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {row.y}

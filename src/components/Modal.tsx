@@ -22,11 +22,6 @@ export function Modal({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
-  if (open && !rendered) {
-    setRendered(true);
-    setClosing(false);
-  }
-
   useEffect(() => {
     if (open) {
       setRendered(true);

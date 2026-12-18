@@ -1,7 +1,7 @@
 import { useId } from 'react';
 import { lerpHex } from '../utils/targetPaceColor';
 
-export type ModuleLogoVariant = 'inc' | 'rev' | 'mt' | 'due' | 'docs' | 'tracking';
+export type ModuleLogoVariant = 'inc' | 'rev' | 'mt' | 'due' | 'docs' | 'tracking' | 'admin';
 export type ModuleLogoSize = 'xs' | 'md' | 'lg';
 
 interface ModuleLogoProps {
@@ -54,6 +54,12 @@ const TILE_STYLES: Record<
     boxClass:
       'bg-gradient-to-br from-sky-400/25 via-cyan-400/15 to-emerald-950/15 border border-sky-500/35 dark:border-sky-400/35 shadow-[0_6px_18px_-6px_rgba(14,165,233,0.42),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_8px_20px_-6px_rgba(56,189,248,0.28),inset_0_1px_0_rgba(186,230,253,0.22)]',
     miniClass: 'bg-sky-500/15 border border-sky-500/30',
+    activeMiniClass: 'bg-[#0b0e08]/88 border border-[#0b0e08]/25 shadow-xs',
+  },
+  admin: {
+    boxClass:
+      'bg-gradient-to-br from-emerald-400/28 via-lime-400/18 to-yellow-950/20 border border-lime-500/40 dark:border-lime-400/40 shadow-[0_6px_18px_-6px_rgba(16,185,129,0.45),inset_0_1px_0_rgba(255,255,255,0.45)] dark:shadow-[0_8px_20px_-6px_rgba(163,230,53,0.3),inset_0_1px_0_rgba(217,249,157,0.24)]',
+    miniClass: 'bg-lime-500/18 border border-lime-500/35',
     activeMiniClass: 'bg-[#0b0e08]/88 border border-[#0b0e08]/25 shadow-xs',
   },
 };
@@ -430,6 +436,60 @@ export function ModuleLogo({
             />
             <circle cx="18" cy="13.2" r="3.1" fill="#0f172a" stroke="#bef264" strokeWidth="1.2" />
             <circle cx="18" cy="13.2" r="1.15" fill="#bef264" />
+          </>
+        )}
+
+        {variant === 'admin' && (
+          <>
+            <defs>
+              <linearGradient id={`${uid}-adm-shield`} x1="6" y1="4" x2="30" y2="32" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#34d399" />
+                <stop offset="48%" stopColor="#16a34a" />
+                <stop offset="100%" stopColor="#064e3b" />
+              </linearGradient>
+              <linearGradient id={`${uid}-adm-rim`} x1="7" y1="4" x2="29" y2="32" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#fef08a" />
+                <stop offset="50%" stopColor="#a3e635" />
+                <stop offset="100%" stopColor="#facc15" />
+              </linearGradient>
+              <linearGradient id={`${uid}-adm-crown`} x1="11" y1="11" x2="25" y2="23" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#fef9c3" />
+                <stop offset="55%" stopColor="#facc15" />
+                <stop offset="100%" stopColor="#ca8a04" />
+              </linearGradient>
+            </defs>
+            {/* Outer Admin Sovereign Shield */}
+            <path
+              d="M18 4.2L29.6 8.5v8.2c0 6.9-4.9 12.6-11.6 14.9C11.3 29.3 6.4 23.6 6.4 16.7V8.5L18 4.2z"
+              fill={`url(#${uid}-adm-shield)`}
+              stroke={`url(#${uid}-adm-rim)`}
+              strokeWidth="1.4"
+              strokeLinejoin="round"
+            />
+            {/* Faceted Dark Inner Core */}
+            <path
+              d="M18 7.6L26.5 10.8v5.8c0 5-3.4 9.3-8.5 11.2-5.1-1.9-8.5-6.2-8.5-11.2v-5.8L18 7.6z"
+              fill="#07160d"
+              fillOpacity="0.68"
+              stroke="#bef264"
+              strokeOpacity="0.32"
+              strokeWidth="0.9"
+              strokeLinejoin="round"
+            />
+            {/* Golden Sovereign Crown Crest */}
+            <path
+              d="M11.8 20.6l-1.1-6.2 3.8 2.6L18 12.2l3.5 4.8 3.8-2.6-1.1 6.2H11.8z"
+              fill={`url(#${uid}-adm-crown)`}
+              stroke="#fef9c3"
+              strokeOpacity="0.7"
+              strokeWidth="0.85"
+              strokeLinejoin="round"
+            />
+            {/* Crown Base & Sparkle Star */}
+            <rect x="11.6" y="21.6" width="12.8" height="2.2" rx="1.1" fill="#fde047" />
+            <circle cx="18" cy="11.6" r="1.15" fill="#fef08a" />
+            <circle cx="10.4" cy="13.6" r="0.9" fill="#bef264" />
+            <circle cx="25.6" cy="13.6" r="0.9" fill="#bef264" />
           </>
         )}
       </svg>

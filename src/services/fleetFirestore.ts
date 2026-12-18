@@ -81,6 +81,12 @@ export function makeSafeDocId(prefix: string): string {
   return `${prefix}_${Date.now()}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
 }
 
+export function makeInvertedDocId(prefix: string, createdAtMs: number = Date.now()): string {
+  const invertedTs = String(Math.max(0, 9999999999999 - createdAtMs)).padStart(13, '0');
+  const rand = Math.random().toString(36).slice(2, 8);
+  return `${prefix}_${invertedTs}_${rand}`.replace(/[^a-zA-Z0-9_-]/g, '');
+}
+
 export function normalizeSafePlateId(raw: string): string {
   const clean = raw.replace(/[^a-zA-Z0-9_-]/g, '').toUpperCase().slice(0, 40);
   return clean || `VEH_${Date.now()}`;
@@ -1826,6 +1832,31 @@ export async function createCloudBackupSnapshot(
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
+
+  // Best-effort cleanup: keep newest 25 cloud snapshots so query limit is never crowded out
+  try {
+    const existingSnaps = await getDocs(
+      query(collection(db, 'fleets', FLEET_ID, 'backups'), where('fleetId', '==', FLEET_ID))
+    );
+    if (existingSnaps.size > 25) {
+      const sortedDocs = existingSnaps.docs
+        .map((d) => ({
+          id: d.id,
+          createdAtMs: Number(d.data().createdAtMs) || 0,
+        }))
+        .sort((a, b) => b.createdAtMs - a.createdAtMs);
+      const stale = sortedDocs.slice(25);
+      if (stale.length > 0) {
+        const pruneBatch = writeBatch(db);
+        stale.forEach((item) => {
+          pruneBatch.delete(doc(db, 'fleets', FLEET_ID, 'backups', item.id));
+        });
+        await pruneBatch.commit();
+      }
+    }
+  } catch {
+    // Non-fatal pruning failure
+  }
 }
 
 export function subscribeCloudBackups(
@@ -1834,7 +1865,7 @@ export function subscribeCloudBackups(
 ): Unsubscribe {
   const path = `fleets/${FLEET_ID}/backups`;
   return onSnapshot(
-    query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(25)),
+    query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(60)),
     (snap) => {
       const items: FleetBackupSnapshot[] = [];
       snap.forEach((docSnap) => {
@@ -2067,7 +2098,11 @@ export async function submitPendingIncomeCloud(params: {
   createdAtMs?: number;
 }): Promise<void> {
   const uid = requireUid();
-  const submissionId = (params.id || makeSafeDocId('pinc')).replace(/[^a-zA-Z0-9_-]/g, '').slice(0, 128);
+  const submissionId = (
+    params.id || makeInvertedDocId('pinc_0', params.createdAtMs ?? Date.now())
+  )
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 128);
   const path = `fleets/${FLEET_ID}/pendingIncome/${submissionId}`;
 
   try {
@@ -2099,12 +2134,12 @@ export function subscribePendingIncomeCloud(
 ): Unsubscribe {
   const path = `fleets/${FLEET_ID}/pendingIncome`;
   const q = params.isAdmin
-    ? query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(200))
+    ? query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(500))
     : query(
         collection(db, path),
         where('fleetId', '==', FLEET_ID),
         where('submittedBy', '==', params.uid),
-        limit(100)
+        limit(200)
       );
 
   return onSnapshot(

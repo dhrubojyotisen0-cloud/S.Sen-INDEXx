@@ -224,10 +224,11 @@ export function buildBackupSnapshot(params: {
   nowMs?: number;
 }): FleetBackupSnapshot {
   const nowMs = params.nowMs ?? Date.now();
+  const invertedTs = String(Math.max(0, 9999999999999 - nowMs)).padStart(13, '0');
   const rand = Math.random().toString(36).slice(2, 7);
   const compact = compactStateForSnapshot(params.state);
   return {
-    id: `bak_${nowMs}_${rand}`,
+    id: `bak_0_${invertedTs}_${rand}`,
     version: 1,
     label: (params.label || defaultLabelForTrigger(params.trigger)).slice(0, 120),
     trigger: params.trigger,
