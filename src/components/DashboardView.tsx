@@ -7,6 +7,7 @@ import { resolveVehicleTrackingLink } from '../utils/trackingUrl';
 import { computeTargetPaceMetrics, type TargetPaceMetrics } from '../utils/targetPaceColor';
 import { ModuleLogo, type ModuleLogoVariant } from './ModuleLogo';
 import { OdometerNumber } from './OdometerNumber';
+import { ApnaAutoLogo, ApnaAutoWordmark } from './ApnaAutoBrand';
 
 interface DashboardViewProps {
   state: AppState;
@@ -220,12 +221,11 @@ export function DashboardView({
       <div className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3.5 min-w-0">
-            <div className="pace-zap-box flex h-12 w-12 shrink-0 items-center justify-center rounded-xl shadow-inner">
-              <Zap className="h-6 w-6 fill-current/20" />
-            </div>
-            <div className="min-w-0 space-y-1">
-              <h2 className="text-lg sm:text-xl font-bold tracking-tight text-white leading-none">
-                APNA AUTO
+            <ApnaAutoLogo size="hero" paceMix={pace.mix} />
+            <div className="min-w-0 space-y-1.5">
+              <h2 className="leading-none">
+                <span className="sr-only">APNA AUTO</span>
+                <ApnaAutoWordmark onDark className="h-[18px] sm:h-[21px] w-auto" />
               </h2>
               <div className="glass-subtile inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-white/90">
                 <span

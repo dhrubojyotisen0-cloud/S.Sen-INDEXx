@@ -93,6 +93,7 @@ import { ConfirmDialog, NoticeDialog } from './components/Modal';
 import { PWAInstallButton } from './components/PWAInstallButton';
 import { OfflineIndicator } from './components/OfflineIndicator';
 import { ModuleLogo, type ModuleLogoVariant } from './components/ModuleLogo';
+import { ApnaAutoLogo, ApnaAutoWordmark } from './components/ApnaAutoBrand';
 import { AppBootLoader } from './components/AppBootLoader';
 import {
   computeMparivahanAlerts,
@@ -432,7 +433,12 @@ export default function App() {
   // Initialize browser/Android hardware back-button history stack
   useEffect(() => {
     return initAppHistory(pageRef.current, (nextPage) => {
-      setPage(nextPage);
+      runPageNavigationTransition({
+        commitState: () => {
+          setMobileNavOpen(false);
+          setPage(nextPage);
+        },
+      });
     });
   }, []);
 
@@ -892,7 +898,11 @@ export default function App() {
     if (!pageChanged) {
       if (options?.ym) setYm(options.ym);
       setMobileNavOpen(false);
-      window.scrollTo(0, 0);
+      try {
+        window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+      } catch {
+        window.scrollTo(0, 0);
+      }
       return;
     }
 
@@ -1131,14 +1141,11 @@ export default function App() {
     return (
       <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
         <div className="glass-panel max-w-md w-full rounded-2xl p-6 sm:p-7 space-y-5 text-center">
-          <img
-            src="/logo.png"
-            alt="APNA AUTO"
-            className="mx-auto h-20 w-20 rounded-2xl object-contain drop-shadow-md"
-          />
+          <ApnaAutoLogo size="xl" paceMix={paceMetrics.mix} className="mx-auto" />
           <div className="space-y-1.5">
-            <h1 className="font-display text-xl font-bold text-slate-950 dark:text-white">
-              APNA AUTO
+            <h1 className="flex justify-center">
+              <span className="sr-only">APNA AUTO</span>
+              <ApnaAutoWordmark className="h-5 sm:h-6 w-auto" />
             </h1>
             <p className="text-sm text-slate-600 dark:text-slate-300">
               Shared real-time fleet ledger, maintenance log, and mParivahan expiry tracker.
@@ -1296,15 +1303,10 @@ export default function App() {
             onClick={(e) => navigate('home', { event: e })}
             className="flex items-center gap-2.5 text-left min-w-0"
           >
-            <img
-              src="/logo.png"
-              alt="APNA AUTO"
-              className="h-8 w-8 rounded-lg object-contain shrink-0"
-            />
-            <div className="min-w-0 leading-tight">
-              <span className="block font-display text-sm font-bold tracking-tight text-slate-900 dark:text-slate-100 truncate">
-                APNA AUTO
-              </span>
+            <ApnaAutoLogo size="sm" paceMix={paceMetrics.mix} />
+            <div className="min-w-0 leading-tight space-y-0.5">
+              <span className="sr-only">APNA AUTO</span>
+              <ApnaAutoWordmark className="h-[13px] w-auto" />
               <span className="block text-[10px] font-semibold tracking-wide text-lime-700 dark:text-lime-300 truncate">
                 Fleet Manager
               </span>
@@ -1325,7 +1327,7 @@ export default function App() {
       <div
         aria-hidden={!mobileNavOpen}
         data-mobile-drawer="true"
-        className={`fixed inset-0 z-40 lg:hidden bg-slate-950/55 transition-opacity duration-[240ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+        className={`fixed inset-0 z-40 lg:hidden bg-slate-950/55 transition-opacity duration-[340ms] ease-[cubic-bezier(0.25,0.1,0.25,1)] ${
           mobileNavOpen ? 'opacity-100 pointer-events-auto' : 'opacity-0 pointer-events-none'
         }`}
         onClick={(e) => {
@@ -1335,21 +1337,16 @@ export default function App() {
         <aside
           className={`glass-panel relative w-[17.5rem] -ml-6 pl-6 h-full rounded-none border-y-0 border-l-0 flex flex-col will-change-transform ${
             mobileNavOpen
-              ? 'translate-x-0 transition-transform duration-[320ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
-              : '-translate-x-full transition-transform duration-[220ms] ease-[cubic-bezier(0.32,0.72,0,1)]'
+              ? 'translate-x-0 transition-transform duration-[400ms] ease-[cubic-bezier(0.25,0.1,0.25,1)]'
+              : '-translate-x-full transition-transform duration-[320ms] ease-[cubic-bezier(0.32,0.72,0,1)]'
           }`}
         >
           <div className="h-14 flex items-center justify-between px-4 border-b border-slate-200/70 dark:border-slate-800/80">
             <div className="flex items-center gap-2.5 min-w-0">
-              <img
-                src="/logo.png"
-                alt="APNA AUTO"
-                className="h-8 w-8 rounded-lg object-contain shrink-0"
-              />
-              <div className="min-w-0 leading-tight">
-                <span className="block font-display text-sm font-bold text-slate-900 dark:text-slate-100 truncate">
-                  APNA AUTO
-                </span>
+              <ApnaAutoLogo size="sm" paceMix={paceMetrics.mix} />
+              <div className="min-w-0 leading-tight space-y-0.5">
+                <span className="sr-only">APNA AUTO</span>
+                <ApnaAutoWordmark className="h-[13px] w-auto" />
                 <span className="block text-[10px] font-semibold text-lime-700 dark:text-lime-300 truncate">
                   Fleet Manager
                 </span>

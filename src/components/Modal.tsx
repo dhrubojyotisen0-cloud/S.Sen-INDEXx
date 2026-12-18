@@ -22,6 +22,11 @@ export function Modal({
   const onCloseRef = useRef(onClose);
   onCloseRef.current = onClose;
 
+  if (open && !rendered) {
+    setRendered(true);
+    setClosing(false);
+  }
+
   useEffect(() => {
     if (open) {
       setRendered(true);
@@ -33,7 +38,7 @@ export function Modal({
     const timer = window.setTimeout(() => {
       setRendered(false);
       setClosing(false);
-    }, 220);
+    }, 250);
     return () => window.clearTimeout(timer);
   }, [open, rendered]);
 
@@ -54,8 +59,8 @@ export function Modal({
 
   return (
     <div
-      className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/65 backdrop-blur-[3px] p-4 ${
-        closing ? 'modal-backdrop-out' : 'modal-backdrop-in'
+      className={`fixed inset-0 z-50 flex items-center justify-center bg-slate-950/72 p-4 will-change-[opacity] ${
+        closing ? 'modal-backdrop-out pointer-events-none' : 'modal-backdrop-in'
       }`}
       onClick={(e) => {
         if (e.target === e.currentTarget) onClose();
@@ -65,7 +70,7 @@ export function Modal({
       aria-label={title || 'Dialog'}
     >
       <div
-        className={`glass-panel w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-2xl p-5 text-slate-900 dark:text-slate-100 ${
+        className={`glass-panel w-full ${maxWidthClass} max-h-[90vh] overflow-y-auto rounded-2xl p-5 text-slate-900 dark:text-slate-100 will-change-[transform,opacity] ${
           closing ? 'modal-panel-out' : 'modal-panel-in'
         }`}
       >

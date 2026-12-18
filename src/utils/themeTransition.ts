@@ -76,8 +76,8 @@ function runRadialOverlayFallback(
       { clipPath: `circle(${endRadius}px at ${x}px ${y}px)` },
     ],
     {
-      duration: 380,
-      easing: 'ease-in-out',
+      duration: 520,
+      easing: 'cubic-bezier(0.32, 0.08, 0.24, 1)',
       fill: 'forwards',
     }
   );
@@ -143,6 +143,10 @@ export function runThemeWipeTransition(params: {
 
   const token = ++activeWipeToken;
   const root = document.documentElement;
+  root.style.setProperty('--vt-x', `${x}px`);
+  root.style.setProperty('--vt-y', `${y}px`);
+  root.style.setProperty('--vt-r0', '0px');
+  root.style.setProperty('--vt-r1', `${endRadius}px`);
   root.classList.add('theme-wipe-active');
 
   try {
@@ -150,28 +154,6 @@ export function runThemeWipeTransition(params: {
       applyThemeToDom(nextTheme);
       flushSync(commitState);
     });
-
-    transition.ready
-      .then(() => {
-        if (token !== activeWipeToken) return;
-        root.animate(
-          {
-            clipPath: [
-              `circle(0px at ${x}px ${y}px)`,
-              `circle(${endRadius}px at ${x}px ${y}px)`,
-            ],
-          },
-          {
-            duration: 560,
-            easing: 'ease-in-out',
-            fill: 'both',
-            pseudoElement: '::view-transition-new(root)',
-          }
-        );
-      })
-      .catch(() => {
-        // Fallback already reflected synchronously inside startViewTransition callback
-      });
 
     transition.finished
       .catch(() => {

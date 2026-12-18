@@ -18,6 +18,20 @@ function prefersReducedMotion(): boolean {
   return window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 }
 
+function scrollTopInstant(): void {
+  try {
+    window.scrollTo({ top: 0, left: 0, behavior: 'instant' as ScrollBehavior });
+  } catch {
+    window.scrollTo(0, 0);
+  }
+}
+
+function settleEnterAnimations(): void {
+  document
+    .querySelectorAll('.view-enter, .card-stagger-in, .header-title-enter, .tab-panel-enter')
+    .forEach((el) => el.classList.add('vt-settled'));
+}
+
 function resolveOriginCoords(
   event?: React.SyntheticEvent | MouseEvent | null,
   explicitOrigin?: PageTransitionOrigin | null
@@ -99,8 +113,8 @@ function runFallbackOverlayWipe(x: number, y: number, endRadius: number, isDark:
       { clipPath: `circle(${endRadius}px at ${x}px ${y}px)`, opacity: 0 },
     ],
     {
-      duration: 300,
-      easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
+      duration: 580,
+      easing: 'cubic-bezier(0.32, 0.08, 0.24, 1)',
       fill: 'forwards',
     }
   );
@@ -117,11 +131,11 @@ type DocWithViewTransition = Document & {
   };
 };
 
-let activeViewTransition: { skipTransition?: () => void } | null = null;
+let activeTransitionToken = 0;
 
 /**
  * Transitions smoothly between app views with a fast radial reveal blooming
- * from the exact clicked card/icon/button coordinates.
+ * cleanly from Frame 0 from the exact clicked card/icon/button coordinates.
  */
 export function runPageNavigationTransition({
   event,
@@ -135,7 +149,7 @@ export function runPageNavigationTransition({
 
   if (prefersReducedMotion()) {
     commitState();
-    window.scrollTo(0, 0);
+    scrollTopInstant();
     return;
   }
 
@@ -147,14 +161,11 @@ export function runPageNavigationTransition({
   const root = document.documentElement;
 
   if (typeof doc.startViewTransition === 'function') {
-    try {
-      if (activeViewTransition?.skipTransition) {
-        activeViewTransition.skipTransition();
-      }
-    } catch {
-      // Ignore skipTransition race errors
-    }
-
+    const token = ++activeTransitionToken;
+    root.style.setProperty('--vt-x', `${x}px`);
+    root.style.setProperty('--vt-y', `${y}px`);
+    root.style.setProperty('--vt-r0', `${startRadius}px`);
+    root.style.setProperty('--vt-r1', `${endRadius}px`);
     root.classList.add('page-wipe-active');
 
     let transition: ReturnType<NonNullable<DocWithViewTransition['startViewTransition']>>;
@@ -163,64 +174,29 @@ export function runPageNavigationTransition({
         flushSync(() => {
           commitState();
         });
-        window.scrollTo(0, 0);
+        settleEnterAnimations();
+        scrollTopInstant();
       });
-      activeViewTransition = transition;
     } catch {
-      root.classList.remove('page-wipe-active');
+      if (token === activeTransitionToken) {
+        root.classList.remove('page-wipe-active');
+      }
       commitState();
-      window.scrollTo(0, 0);
+      scrollTopInstant();
       return;
     }
-
-    transition.ready
-      .then(() => {
-        const newAnim = root.animate(
-          {
-            clipPath: [
-              `circle(${startRadius}px at ${x}px ${y}px)`,
-              `circle(${endRadius}px at ${x}px ${y}px)`,
-            ],
-          },
-          {
-            duration: 390,
-            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-            pseudoElement: '::view-transition-new(root)',
-            fill: 'both',
-          }
-        );
-
-        const oldAnim = root.animate(
-          {
-            opacity: [1, 0.86],
-            transform: ['scale(1)', 'scale(0.986)'],
-          },
-          {
-            duration: 390,
-            easing: 'cubic-bezier(0.22, 1, 0.36, 1)',
-            pseudoElement: '::view-transition-old(root)',
-            fill: 'both',
-          }
-        );
-
-        void Promise.allSettled([newAnim.finished, oldAnim.finished]);
-      })
-      .catch(() => {
-        // Fallback silently if transition is interrupted by rapid taps
-      });
 
     transition.finished
       .catch(() => {})
       .finally(() => {
-        if (activeViewTransition === transition) {
-          activeViewTransition = null;
+        if (token === activeTransitionToken) {
+          root.classList.remove('page-wipe-active');
         }
-        root.classList.remove('page-wipe-active');
       });
     return;
   }
 
   commitState();
-  window.scrollTo(0, 0);
+  scrollTopInstant();
   runFallbackOverlayWipe(x, y, endRadius, root.classList.contains('dark'));
 }

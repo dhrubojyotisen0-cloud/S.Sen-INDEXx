@@ -288,7 +288,7 @@
   }
 
   .tab-panel-enter {
-    animation: panelSlideUp 240ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: panelSlideUp 380ms cubic-bezier(0.25, 0.1, 0.25, 1) both;
   }
 
   @keyframes viewSlideUp {
@@ -307,7 +307,7 @@
   }
 
   .view-enter {
-    animation: viewSlideUp 260ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: viewSlideUp 420ms cubic-bezier(0.25, 0.1, 0.25, 1) both;
   }
 
   @keyframes cardStaggerIn {
@@ -326,7 +326,7 @@
   }
 
   .card-stagger-in {
-    animation: cardStaggerIn 280ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: cardStaggerIn 440ms cubic-bezier(0.25, 0.1, 0.25, 1) both;
   }
 
   @keyframes titleSlideIn {
@@ -345,7 +345,7 @@
   }
 
   .header-title-enter {
-    animation: titleSlideIn 220ms cubic-bezier(0.22, 1, 0.36, 1) both;
+    animation: titleSlideIn 380ms cubic-bezier(0.25, 0.1, 0.25, 1) both;
   }
 
   @keyframes modalBackdropIn {
@@ -385,7 +385,7 @@
   }
 
   .modal-backdrop-in {
-    animation: modalBackdropIn 320ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: modalBackdropIn 240ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .modal-backdrop-out {
@@ -393,7 +393,7 @@
   }
 
   .modal-panel-in {
-    animation: modalPanelIn 480ms cubic-bezier(0.16, 1, 0.3, 1) both;
+    animation: modalPanelIn 360ms cubic-bezier(0.16, 1, 0.3, 1) both;
   }
 
   .modal-panel-out {
@@ -455,7 +455,7 @@
   }
 
   .boot-ring-ripple {
-    animation: bootRingRipple 560ms cubic-bezier(0.22, 1, 0.36, 1) 60ms both;
+    animation: bootRingRipple 380ms cubic-bezier(0.22, 1, 0.36, 1) 30ms both;
   }
 
   .boot-bar-shimmer {
@@ -526,19 +526,27 @@
   }
 }
 
-/* Circular Dark Mode Wipe (View Transitions API) */
-html.theme-wipe-active::view-transition-old(root),
-html.theme-wipe-active::view-transition-new(root) {
-  animation: none;
-  mix-blend-mode: normal;
+/* Frame-0 Compositor Radial Wipe (View Transitions API) */
+@keyframes vtClipReveal {
+  0% {
+    clip-path: circle(var(--vt-r0, 0px) at var(--vt-x, 50%) var(--vt-y, 50%));
+  }
+  100% {
+    clip-path: circle(var(--vt-r1, 150vmax) at var(--vt-x, 50%) var(--vt-y, 50%));
+  }
 }
 
+/* Circular Dark Mode Wipe */
 html.theme-wipe-active::view-transition-old(root) {
+  animation: none;
+  mix-blend-mode: normal;
   z-index: 1;
 }
 
 html.theme-wipe-active::view-transition-new(root) {
+  mix-blend-mode: normal;
   z-index: 9999;
+  animation: vtClipReveal 650ms cubic-bezier(0.32, 0.08, 0.24, 1) both;
 }
 
 html.theme-wipe-active *,
@@ -548,20 +556,19 @@ html.theme-wipe-active *::after {
 }
 
 /* Creative Radial Portal Navigation Transition */
-html.page-wipe-active::view-transition-old(root),
-html.page-wipe-active::view-transition-new(root) {
+html.page-wipe-active::view-transition-old(root) {
   animation: none;
   mix-blend-mode: normal;
-}
-
-html.page-wipe-active::view-transition-old(root) {
   z-index: 1;
 }
 
 html.page-wipe-active::view-transition-new(root) {
+  mix-blend-mode: normal;
   z-index: 9999;
+  animation: vtClipReveal 600ms cubic-bezier(0.32, 0.08, 0.24, 1) both;
 }
 
+.vt-settled,
 html.page-wipe-active .view-enter,
 html.page-wipe-active .card-stagger-in,
 html.page-wipe-active .header-title-enter,
