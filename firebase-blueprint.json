@@ -205,6 +205,52 @@
         "reviewedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "fleetId", "ym", "day", "vehicle", "amount", "source", "submittedBy", "submittedByName", "submittedRole", "submittedOffline", "status", "createdAtMs", "createdAt"]
+    },
+    "PendingAdminChange": {
+      "title": "PendingAdminChange",
+      "description": "Manager-submitted Admin Panel change proposal awaiting Owner approval before applying to live fleet data.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "actionType": {
+          "type": "string",
+          "enum": [
+            "update_target",
+            "delete_target_milestone",
+            "onboard_vehicle",
+            "exchange_vehicle",
+            "save_vehicle_tracking",
+            "toggle_vehicle_active",
+            "delete_vehicle",
+            "set_income_cell",
+            "clear_income_month",
+            "add_maintenance",
+            "update_maintenance",
+            "delete_maintenance",
+            "add_due_entry",
+            "update_due_entry",
+            "approve_due_entry",
+            "delete_due_entry",
+            "add_driver",
+            "rename_driver",
+            "delete_driver",
+            "delete_doc_record",
+            "update_quick_entry"
+          ]
+        },
+        "summary": { "type": "string", "maxLength": 200 },
+        "payload": { "type": "object" },
+        "submittedBy": { "type": "string", "maxLength": 128 },
+        "submittedByName": { "type": "string", "maxLength": 80 },
+        "submittedRole": { "type": "string", "enum": ["manager", "owner"] },
+        "status": { "type": "string", "enum": ["pending", "approved", "rejected"] },
+        "createdAtMs": { "type": "number" },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "reviewedBy": { "type": "string", "maxLength": 128 },
+        "reviewedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fleetId", "actionType", "summary", "payload", "submittedBy", "submittedByName", "submittedRole", "status", "createdAtMs", "createdAt"]
     }
   },
   "firestore": {
@@ -247,6 +293,10 @@
     "/fleets/{fleetId}/pendingIncome/{submissionId}": {
       "schema": { "$ref": "#/entities/PendingIncomeSubmission" },
       "description": "Manager and offline-queued income entries awaiting Owner approval."
+    },
+    "/fleets/{fleetId}/pendingAdminChanges/{changeId}": {
+      "schema": { "$ref": "#/entities/PendingAdminChange" },
+      "description": "Manager-submitted Admin Panel changes awaiting explicit Owner approval before modifying live fleet records."
     }
   }
 }

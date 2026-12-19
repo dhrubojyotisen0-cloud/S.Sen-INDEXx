@@ -290,6 +290,41 @@ service cloud.firestore {
         (!('reviewedAt' in data) || data.reviewedAt is timestamp);
     }
 
+    function isValidPendingAdminChange(data, fleetId, changeId) {
+      return data.keys().hasAll([
+          'id', 'fleetId', 'actionType', 'summary', 'payload',
+          'submittedBy', 'submittedByName', 'submittedRole',
+          'status', 'createdAtMs', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fleetId', 'actionType', 'summary', 'payload',
+          'submittedBy', 'submittedByName', 'submittedRole',
+          'status', 'createdAtMs', 'createdAt', 'reviewedBy', 'reviewedAt'
+        ]) &&
+        data.id is string && data.id == changeId && data.id.size() <= 128 &&
+        data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
+        data.actionType in [
+          'update_target', 'delete_target_milestone',
+          'onboard_vehicle', 'exchange_vehicle', 'save_vehicle_tracking', 'toggle_vehicle_active', 'delete_vehicle',
+          'set_income_cell', 'clear_income_month',
+          'add_maintenance', 'update_maintenance', 'delete_maintenance',
+          'add_due_entry', 'update_due_entry', 'approve_due_entry', 'delete_due_entry',
+          'add_driver', 'rename_driver', 'delete_driver',
+          'delete_doc_record',
+          'update_quick_entry'
+        ] &&
+        data.summary is string && data.summary.size() >= 1 && data.summary.size() <= 200 &&
+        data.payload is map && data.payload.size() <= 20 &&
+        data.submittedBy is string && data.submittedBy.size() >= 1 && data.submittedBy.size() <= 128 &&
+        data.submittedByName is string && data.submittedByName.size() >= 1 && data.submittedByName.size() <= 80 &&
+        data.submittedRole in ['manager', 'owner'] &&
+        data.status in ['pending', 'approved', 'rejected'] &&
+        data.createdAtMs is number && data.createdAtMs >= 0 &&
+        data.createdAt is timestamp &&
+        (!('reviewedBy' in data) || (data.reviewedBy is string && data.reviewedBy.size() <= 128)) &&
+        (!('reviewedAt' in data) || data.reviewedAt is timestamp);
+    }
+
     // 4. Connection Probe & Admins Collection
     match /test/{docId} {
       allow get: if isVerifiedUser() && docId == 'connection';
@@ -521,6 +556,42 @@ service cloud.firestore {
           incoming().reviewedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt']);
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(submissionId) && isAdmin();
+      }
+
+      match /pendingAdminChanges/{changeId} {
+        allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(changeId) && (
+          isAdmin() || (isFleetMember(fleetId) && existing().submittedBy == request.auth.uid)
+        );
+        allow list: if isVerifiedUser() && (
+          (isAdmin() && existing().fleetId == fleetId) ||
+          (isFleetMember(fleetId) && existing().fleetId == fleetId && existing().submittedBy == request.auth.uid)
+        );
+        allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(changeId) &&
+          isValidPendingAdminChange(incoming(), fleetId, changeId) &&
+          incoming().submittedBy == request.auth.uid &&
+          incoming().status == 'pending' &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
+          isManagerOrAdmin(fleetId);
+        allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(changeId) &&
+          isValidPendingAdminChange(incoming(), fleetId, changeId) &&
+          isAdmin() &&
+          existing().status == 'pending' &&
+          incoming().id == existing().id &&
+          incoming().fleetId == existing().fleetId &&
+          incoming().actionType == existing().actionType &&
+          incoming().summary == existing().summary &&
+          incoming().payload == existing().payload &&
+          incoming().submittedBy == existing().submittedBy &&
+          incoming().submittedByName == existing().submittedByName &&
+          incoming().submittedRole == existing().submittedRole &&
+          incoming().createdAtMs == existing().createdAtMs &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().status in ['approved', 'rejected'] &&
+          incoming().reviewedBy == request.auth.uid &&
+          incoming().reviewedAt == request.time &&
+          incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt']);
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(changeId) && isAdmin();
       }
     }
   }

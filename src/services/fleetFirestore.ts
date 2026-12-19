@@ -36,6 +36,8 @@ import type {
   FleetNotificationRecord,
   MaintenanceEntry,
   MemberActivityRecord,
+  PendingAdminActionType,
+  PendingAdminChange,
   PendingIncomeSubmission,
   QuickEntryConfig,
   UserRole,
@@ -2254,5 +2256,123 @@ export async function rejectPendingIncomeCloud(submissionId: string): Promise<vo
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
 }
+
+// ---------- Manager Admin Panel Approval Queue ----------
+
+export async function submitPendingAdminChangeCloud(params: {
+  actionType: PendingAdminActionType;
+  summary: string;
+  payload: Record<string, unknown>;
+  submittedByName: string;
+  submittedRole: 'manager' | 'owner';
+}): Promise<string> {
+  const uid = requireUid();
+  const changeId = makeInvertedDocId('padm_0', Date.now())
+    .replace(/[^a-zA-Z0-9_-]/g, '')
+    .slice(0, 128);
+  const path = `fleets/${FLEET_ID}/pendingAdminChanges/${changeId}`;
+
+  // Strip undefined values & keep payload compact (<= 20 top-level keys)
+  const cleanPayload: Record<string, unknown> = {};
+  for (const [k, v] of Object.entries(params.payload || {}).slice(0, 20)) {
+    if (v !== undefined) {
+      cleanPayload[k] = v;
+    }
+  }
+
+  try {
+    await setDoc(doc(db, 'fleets', FLEET_ID, 'pendingAdminChanges', changeId), {
+      id: changeId,
+      fleetId: FLEET_ID,
+      actionType: params.actionType,
+      summary: String(params.summary || params.actionType).trim().slice(0, 200) || 'Admin Change Request',
+      payload: cleanPayload,
+      submittedBy: uid,
+      submittedByName: (params.submittedByName || 'Manager').trim().slice(0, 80) || 'Manager',
+      submittedRole: params.submittedRole,
+      status: 'pending',
+      createdAtMs: Date.now(),
+      createdAt: serverTimestamp(),
+    });
+    return changeId;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.CREATE, path);
+    return changeId;
+  }
+}
+
+export function subscribePendingAdminChangesCloud(
+  params: { isAdmin: boolean; uid: string },
+  onUpdate: (items: PendingAdminChange[]) => void,
+  onAsyncError: (err: Error) => void
+): Unsubscribe {
+  const path = `fleets/${FLEET_ID}/pendingAdminChanges`;
+  const q = params.isAdmin
+    ? query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(300))
+    : query(
+        collection(db, path),
+        where('fleetId', '==', FLEET_ID),
+        where('submittedBy', '==', params.uid),
+        limit(150)
+      );
+
+  return onSnapshot(
+    q,
+    (snap) => {
+      const list: PendingAdminChange[] = [];
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        if (d.status !== 'pending') return;
+        list.push({
+          id: docSnap.id,
+          fleetId: String(d.fleetId || FLEET_ID),
+          actionType: d.actionType as PendingAdminActionType,
+          summary: String(d.summary || 'Pending change'),
+          payload:
+            d.payload && typeof d.payload === 'object'
+              ? (d.payload as Record<string, unknown>)
+              : {},
+          submittedBy: String(d.submittedBy || ''),
+          submittedByName: String(d.submittedByName || 'Manager'),
+          submittedRole: d.submittedRole === 'owner' ? 'owner' : 'manager',
+          status: 'pending',
+          createdAtMs:
+            typeof d.createdAtMs === 'number'
+              ? d.createdAtMs
+              : d.createdAt && typeof d.createdAt.toMillis === 'function'
+              ? d.createdAt.toMillis()
+              : Date.now(),
+        });
+      });
+      list.sort((a, b) => b.createdAtMs - a.createdAtMs);
+      onUpdate(list);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onAsyncError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
+
+export async function resolvePendingAdminChangeCloud(
+  changeId: string,
+  decision: 'approved' | 'rejected'
+): Promise<void> {
+  const uid = requireUid();
+  const path = `fleets/${FLEET_ID}/pendingAdminChanges/${changeId}`;
+  try {
+    await updateDoc(doc(db, 'fleets', FLEET_ID, 'pendingAdminChanges', changeId), {
+      status: decision,
+      reviewedBy: uid,
+      reviewedAt: serverTimestamp(),
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
 
 

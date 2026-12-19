@@ -165,6 +165,43 @@ export interface PendingIncomeSubmission {
   reviewedBy?: string;
 }
 
+export type PendingAdminActionType =
+  | 'update_target'
+  | 'delete_target_milestone'
+  | 'onboard_vehicle'
+  | 'exchange_vehicle'
+  | 'save_vehicle_tracking'
+  | 'toggle_vehicle_active'
+  | 'delete_vehicle'
+  | 'set_income_cell'
+  | 'clear_income_month'
+  | 'add_maintenance'
+  | 'update_maintenance'
+  | 'delete_maintenance'
+  | 'add_due_entry'
+  | 'update_due_entry'
+  | 'approve_due_entry'
+  | 'delete_due_entry'
+  | 'add_driver'
+  | 'rename_driver'
+  | 'delete_driver'
+  | 'delete_doc_record'
+  | 'update_quick_entry';
+
+export interface PendingAdminChange {
+  id: string;
+  fleetId: string;
+  actionType: PendingAdminActionType;
+  summary: string;
+  payload: Record<string, unknown>;
+  submittedBy: string;
+  submittedByName: string;
+  submittedRole: 'manager' | 'owner';
+  status: 'pending' | 'approved' | 'rejected';
+  createdAtMs: number;
+  reviewedBy?: string;
+}
+
 export type OfflineOutboxItem =
   | {
       id: string;
