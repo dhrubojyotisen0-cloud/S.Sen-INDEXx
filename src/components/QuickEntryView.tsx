@@ -5,7 +5,7 @@ import type {
   OfflineOutboxItem,
   PendingIncomeSubmission,
 } from '../types/fleet';
-import { formatCurrency, ikey } from '../data/seed';
+import { formatCurrency, ikey, maskCurrency } from '../data/seed';
 
 interface QuickEntryViewProps {
   state: AppState;
@@ -123,7 +123,7 @@ export function QuickEntryView({
 
     const ok = onSubmitEntry(date, selectedVeh, amount);
     if (ok) {
-      const amtLabel = privacyMode ? 'Rs *****' : `Rs ${formatCurrency(amount)}`;
+      const amtLabel = privacyMode ? maskCurrency(amount) : `Rs ${formatCurrency(amount)}`;
       if (!isOnline) {
         setLastSavedText(
           `Entry OK: ${selectedVeh} · ${amtLabel} (${date}) — Held on phone & will sync when online`
@@ -294,7 +294,7 @@ export function QuickEntryView({
           <span className="font-mono text-xs font-semibold text-lime-700 dark:text-lime-300">
             {selectedDateEntries.length} saved ·{' '}
             {privacyMode
-              ? 'Rs *****'
+              ? maskCurrency(selectedDateEntries.reduce((s, r) => s + r.amount, 0))
               : `Rs ${formatCurrency(selectedDateEntries.reduce((s, r) => s + r.amount, 0))}`}
           </span>
         </div>
@@ -334,7 +334,7 @@ export function QuickEntryView({
                   )}
                 </div>
                 <span className="font-mono text-xs font-semibold text-emerald-700 dark:text-emerald-300 tabular-nums">
-                  {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.amount)}`}
+                  {privacyMode ? maskCurrency(row.amount) : `Rs ${formatCurrency(row.amount)}`}
                 </span>
               </div>
             ))}

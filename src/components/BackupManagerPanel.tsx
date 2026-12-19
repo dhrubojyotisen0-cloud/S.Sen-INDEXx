@@ -213,13 +213,15 @@ export function BackupManagerPanel({
               aria-checked={autoBackup2Am}
               aria-label="Daily Auto-Backup at 2:00 AM"
               onClick={onToggleAutoBackup2Am}
-              className={`relative inline-flex h-5 w-9 shrink-0 items-center rounded-full transition-colors cursor-pointer ${
-                autoBackup2Am ? 'bg-emerald-500' : 'bg-slate-300 dark:bg-slate-700'
+              className={`box-border relative inline-flex h-[22px] w-[42px] shrink-0 items-center rounded-full p-[3px] transition-colors duration-250 ease-out cursor-pointer ${
+                autoBackup2Am
+                  ? 'bg-emerald-500'
+                  : 'bg-slate-300 dark:bg-slate-700'
               }`}
             >
               <span
-                className={`inline-block h-4 w-4 transform rounded-full bg-white shadow-sm transition-transform ${
-                  autoBackup2Am ? 'translate-x-4.5' : 'translate-x-0.5'
+                className={`block h-[16px] w-[16px] rounded-full bg-white shadow-sm transition-transform duration-300 ease-[cubic-bezier(0.34,1.56,0.64,1)] will-change-transform ${
+                  autoBackup2Am ? 'translate-x-[20px]' : 'translate-x-0'
                 }`}
               />
             </button>

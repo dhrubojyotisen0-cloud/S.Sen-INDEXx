@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { formatCurrency } from '../data/seed';
+import { formatCurrency, maskCurrency } from '../data/seed';
 
 export interface ChartSegment {
   label: string;
@@ -42,7 +42,13 @@ export function DonutChart({
   return (
     <div className="flex flex-col items-center gap-4">
       <div className="relative flex items-center justify-center" style={{ width: size, height: size }}>
-        <svg width={size} height={size} viewBox={`0 0 ${size} ${size}`} className="-rotate-90">
+        <svg
+          width={size}
+          height={size}
+          viewBox={`0 0 ${size} ${size}`}
+          className="-rotate-90 select-none outline-none focus:outline-none"
+          style={{ outline: 'none', WebkitTapHighlightColor: 'transparent' }}
+        >
           <circle
             cx={cx}
             cy={cy}
@@ -73,18 +79,25 @@ export function DonutChart({
                   strokeWidth={isSelected ? strokeWidth + 5 : strokeWidth}
                   strokeDasharray={`${dashLength} ${circumference}`}
                   strokeDashoffset={dashOffset}
+                  className="outline-none focus:outline-none focus-visible:outline-none"
                   style={{
                     pointerEvents: 'visibleStroke',
                     cursor: 'pointer',
+                    outline: 'none',
+                    WebkitTapHighlightColor: 'transparent',
                     opacity: isDimmed ? 0.35 : 1,
                     transition: 'opacity 150ms ease, stroke-width 150ms ease',
                   }}
-                  onClick={() => toggleSelect(seg.label)}
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={(e) => {
+                    e.currentTarget.blur();
+                    toggleSelect(seg.label);
+                  }}
                   role="button"
                   tabIndex={0}
                   aria-label={
                     privacyMode
-                      ? `${seg.label}: Masked in Privacy Mode`
+                      ? `${seg.label}: ${maskCurrency(seg.value)} (${(pct * 100).toFixed(1)}%)`
                       : `${seg.label}: Rs ${formatCurrency(seg.value)} (${(pct * 100).toFixed(1)}%)`
                   }
                   onKeyDown={(e) => {
@@ -109,12 +122,10 @@ export function DonutChart({
                 <span className="truncate max-w-[90px]">{activeSeg.label}</span>
               </span>
               <span className="mt-0.5 font-mono text-base font-bold tabular-nums text-slate-900 dark:text-slate-100">
-                {privacyMode
-                  ? '**.*%'
-                  : `${total > 0 ? ((activeSeg.value / total) * 100).toFixed(1) : '0.0'}%`}
+                {`${total > 0 ? ((activeSeg.value / total) * 100).toFixed(1) : '0.0'}%`}
               </span>
               <span className="font-mono text-xs tabular-nums text-slate-600 dark:text-slate-300">
-                {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(activeSeg.value)}`}
+                {privacyMode ? maskCurrency(activeSeg.value) : `Rs ${formatCurrency(activeSeg.value)}`}
               </span>
             </>
           ) : (
@@ -123,7 +134,7 @@ export function DonutChart({
                 {totalLabel}
               </span>
               <span className="font-mono text-sm font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(total)}`}
+                {privacyMode ? maskCurrency(total) : `Rs ${formatCurrency(total)}`}
               </span>
             </>
           )}
@@ -154,7 +165,7 @@ export function DonutChart({
             <span>Contribution</span>
             <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
               {privacyMode
-                ? 'Rs ***** (**.*%)'
+                ? `${maskCurrency(activeSeg.value)} (${total > 0 ? ((activeSeg.value / total) * 100).toFixed(1) : '0.0'}%)`
                 : `Rs ${formatCurrency(activeSeg.value)} (${total > 0 ? ((activeSeg.value / total) * 100).toFixed(1) : '0.0'}%)`}
             </span>
           </div>
@@ -173,8 +184,13 @@ export function DonutChart({
             <button
               key={seg.label}
               type="button"
-              onClick={() => toggleSelect(seg.label)}
-              className={`w-full flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors text-left ${
+              onMouseDown={(e) => e.preventDefault()}
+              onClick={(e) => {
+                e.currentTarget.blur();
+                toggleSelect(seg.label);
+              }}
+              style={{ WebkitTapHighlightColor: 'transparent' }}
+              className={`w-full flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors text-left outline-none focus:outline-none focus-visible:outline-none ${
                 isSelected
                   ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-semibold'
                   : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-700 dark:text-slate-300'
@@ -188,7 +204,9 @@ export function DonutChart({
                 <span className="truncate font-medium">{seg.label}</span>
               </div>
               <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400 shrink-0">
-                {privacyMode ? 'Rs ***** · **%' : `Rs ${formatCurrency(seg.value)} · ${pct}%`}
+                {privacyMode
+                  ? `${maskCurrency(seg.value)} · ${pct}%`
+                  : `Rs ${formatCurrency(seg.value)} · ${pct}%`}
               </span>
             </button>
           );
@@ -232,7 +250,7 @@ export function HorizontalBarChart({
               />
             </div>
             <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400 text-right min-w-[68px]">
-              {privacyMode ? 'Rs *****' : formatValue(item.value)}
+              {privacyMode ? maskCurrency(item.value) : formatValue(item.value)}
             </span>
           </div>
         );

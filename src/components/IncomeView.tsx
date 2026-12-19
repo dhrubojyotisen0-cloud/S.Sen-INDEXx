@@ -15,6 +15,8 @@ import {
   getTargetForMonth,
   getYearOptions,
   ikey,
+  maskCurrency,
+  maskDigits,
 } from '../data/seed';
 import { DonutChart, HorizontalBarChart } from './Charts';
 import { Modal } from './Modal';
@@ -409,19 +411,19 @@ export function IncomeView({
           <div className="border-b sm:border-b-0 sm:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
             <span className="block text-xs text-slate-500 dark:text-slate-400">Total</span>
             <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(stats.total)}`}
+              {privacyMode ? maskCurrency(stats.total) : `Rs ${formatCurrency(stats.total)}`}
             </span>
           </div>
           <div className="border-b sm:border-b-0 lg:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
             <span className="block text-xs text-slate-500 dark:text-slate-400">Completed</span>
             <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-emerald-600 dark:text-emerald-400">
-              {privacyMode ? '**.*%' : `${stats.pct}%`}
+              {`${stats.pct}%`}
             </span>
           </div>
           <div className="border-b sm:border-b-0 sm:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
             <span className="block text-xs text-slate-500 dark:text-slate-400">Target</span>
             <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-              {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(stats.target)}`}
+              {privacyMode ? maskCurrency(stats.target) : `Rs ${formatCurrency(stats.target)}`}
             </span>
           </div>
           <div className="border-b sm:border-b-0 lg:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
@@ -433,16 +435,18 @@ export function IncomeView({
           <div className="border-b sm:border-b-0 sm:border-r border-slate-100 dark:border-slate-800 pb-3 sm:pb-0 sm:pr-4">
             <span className="block text-xs text-slate-500 dark:text-slate-400">Pending</span>
             <span className="mt-1 block font-mono text-xl font-semibold tabular-nums text-red-600 dark:text-red-400">
-              {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(stats.pending)}`}
+              {privacyMode ? maskCurrency(stats.pending) : `Rs ${formatCurrency(stats.pending)}`}
             </span>
           </div>
           <div>
             <span className="block text-xs text-slate-500 dark:text-slate-400">Avg / Day</span>
             <div className="mt-1 flex items-baseline gap-2">
               <span className="font-mono text-xl font-semibold tabular-nums text-slate-900 dark:text-slate-100">
-                {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(Math.round(stats.currDailyAvg))}`}
+                {privacyMode
+                  ? maskCurrency(Math.round(stats.currDailyAvg))
+                  : `Rs ${formatCurrency(Math.round(stats.currDailyAvg))}`}
               </span>
-              {!privacyMode && stats.avgChangePct !== null && (
+              {stats.avgChangePct !== null && (
                 <span
                   className={`inline-flex items-center gap-0.5 text-xs font-mono tabular-nums font-medium ${
                     stats.avgChangePct >= 0
@@ -544,7 +548,7 @@ export function IncomeView({
                               isAdmin && !privacyMode ? 'cursor-pointer hover:ring-1 hover:ring-inset hover:ring-lime-500' : ''
                             }`}
                           >
-                            {x > 0 ? (privacyMode ? '****' : x) : ''}
+                            {x > 0 ? (privacyMode ? maskDigits(x) : x) : ''}
                           </td>
                         );
                       })}
@@ -560,7 +564,7 @@ export function IncomeView({
                       key={v.n}
                       className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 border-l border-slate-200 dark:border-slate-700"
                     >
-                      {privacyMode ? '*****' : formatCurrency(stats.vehTotals[v.n])}
+                      {privacyMode ? maskDigits(stats.vehTotals[v.n]) : formatCurrency(stats.vehTotals[v.n])}
                     </td>
                   ))}
                 </tr>
@@ -583,7 +587,7 @@ export function IncomeView({
                     colSpan={vehicles.length}
                     className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100"
                   >
-                    {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(stats.total)}`}
+                    {privacyMode ? maskCurrency(stats.total) : `Rs ${formatCurrency(stats.total)}`}
                   </td>
                 </tr>
               </tfoot>
@@ -629,7 +633,7 @@ export function IncomeView({
             <p className="text-xs text-slate-500 dark:text-slate-400 mb-3.5">
               Fleet daily average:{' '}
               <span className="font-mono font-semibold text-slate-900 dark:text-slate-100">
-                {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(stats.avgActive)}`}
+                {privacyMode ? maskCurrency(stats.avgActive) : `Rs ${formatCurrency(stats.avgActive)}`}
               </span>
             </p>
             <div className="divide-y divide-slate-100 dark:divide-slate-800">
@@ -662,7 +666,9 @@ export function IncomeView({
                         {v.n}
                       </span>
                       <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                        {privacyMode ? 'Avg Rs *****' : `Avg Rs ${formatCurrency(Math.round(av))}`}
+                        {privacyMode
+                          ? `Avg ${maskCurrency(Math.round(av))}`
+                          : `Avg Rs ${formatCurrency(Math.round(av))}`}
                       </span>
                       <span className={ratingCls}>{rating}</span>
                     </div>

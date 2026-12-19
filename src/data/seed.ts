@@ -188,6 +188,17 @@ export const ikey = (d: number | string, v: string) => `${d}|${v}`;
 export const formatCurrency = (x: number | string | undefined) =>
   Number(x || 0).toLocaleString('en-IN');
 
+export const maskDigits = (x: number | string | undefined): string => {
+  const num = Math.abs(Math.round(Number(x || 0)));
+  return '*'.repeat(Math.max(1, String(num).length));
+};
+
+export const maskCurrency = (x: number | string | undefined): string => {
+  const raw = Number(x || 0);
+  const sign = raw < 0 ? '-' : '';
+  return `${sign}Rs ${maskDigits(raw)}`;
+};
+
 export const formatDateDisplay = (d: string) =>
   d ? d.split('-').reverse().join('/') : '';
 

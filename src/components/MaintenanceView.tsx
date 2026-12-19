@@ -1,7 +1,7 @@
 import React, { useMemo, useRef, useState } from 'react';
 import { Plus, Eye, AlertTriangle, CheckCircle2, ImagePlus, Trash2, RefreshCw } from 'lucide-react';
 import type { AppState, MaintenanceEntry } from '../types/fleet';
-import { formatCurrency, formatDateDisplay, getLocalDateStr } from '../data/seed';
+import { formatCurrency, formatDateDisplay, getLocalDateStr, maskCurrency } from '../data/seed';
 import { isSafeImageDataUrl } from '../utils/docStatus';
 import { Modal } from './Modal';
 
@@ -347,7 +347,7 @@ export function MaintenanceView({
                         {row.g || '—'}
                       </td>
                       <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                        {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.k)}`}
+                        {privacyMode ? maskCurrency(row.k) : `Rs ${formatCurrency(row.k)}`}
                       </td>
                       <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {row.y}

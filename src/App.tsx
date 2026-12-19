@@ -16,7 +16,6 @@ import {
 } from 'firebase/auth';
 import {
   LayoutDashboard,
-  Zap,
   Menu,
   X,
   UserCheck,
@@ -197,6 +196,33 @@ import {
 
 const SETTINGS_STORAGE_KEY = 'va_ui_settings';
 const PRIVACY_MODE_STORAGE_KEY = 'va_privacy_mode_v1';
+const LAST_ACCOUNT_ROLE_KEY = 'va_last_account_role_v1';
+const ACTIVE_ACCOUNT_SNAPSHOT_KEY = 'va_active_account_snapshot_v1';
+
+function isValidUserRole(val: unknown): val is UserRole {
+  return val === 'owner' || val === 'manager' || val === 'viewer';
+}
+
+function loadLastAccountRole(): UserRole | null {
+  try {
+    const raw = localStorage.getItem(LAST_ACCOUNT_ROLE_KEY);
+    return isValidUserRole(raw) ? raw : null;
+  } catch {
+    return null;
+  }
+}
+
+function saveLastAccountRole(role: UserRole | null): void {
+  try {
+    if (role) {
+      localStorage.setItem(LAST_ACCOUNT_ROLE_KEY, role);
+    } else {
+      localStorage.removeItem(LAST_ACCOUNT_ROLE_KEY);
+    }
+  } catch {
+    // Ignore storage errors
+  }
+}
 const WS_CACHE_PREFIX = 'va_ws_cache_v1_';
 const LEGACY_ACTIVE_PAGE_KEY = 'va_active_page_v1';
 const ACTIVE_SESSION_PAGE_KEY = 'va_session_page_v1';
@@ -374,6 +400,9 @@ export default function App() {
       return false;
     }
   });
+  const [lastAccountRole, setLastAccountRole] = useState<UserRole | null>(() =>
+    loadLastAccountRole()
+  );
   const [backupModalOpen, setBackupModalOpen] = useState(false);
 
   const [mobileNavOpen, setMobileNavOpen] = useState(false);
@@ -631,14 +660,38 @@ export default function App() {
     }
   }, [activeDriver]);
 
-  // Redirect away from admin-only views if user loses access or turns on Privacy Mode
+  // Redirect away from admin-only or quick-entry views if user lacks access or turns on Privacy Mode
   useEffect(() => {
     if (!authReady) return;
     if ((!effectiveUid || (cloudReady && !isAdmin)) && (page === 'admin' || page === 'users')) {
       replacePageHistory('home');
       setPage('home');
+    } else if (cloudReady && !canQuickEntry && page === 'quick') {
+      replacePageHistory('home');
+      setPage('home');
     }
-  }, [authReady, effectiveUid, cloudReady, isAdmin, page]);
+  }, [authReady, effectiveUid, cloudReady, isAdmin, canQuickEntry, page]);
+
+  // Remember the previously used account role whenever the active account changes
+  useEffect(() => {
+    if (!effectiveUid || !cloudReady) return;
+    try {
+      const rawPrev = localStorage.getItem(ACTIVE_ACCOUNT_SNAPSHOT_KEY);
+      if (rawPrev) {
+        const parsedPrev = JSON.parse(rawPrev) as { uid?: string; role?: unknown };
+        if (parsedPrev?.uid && parsedPrev.uid !== effectiveUid && isValidUserRole(parsedPrev.role)) {
+          setLastAccountRole(parsedPrev.role);
+          saveLastAccountRole(parsedPrev.role);
+        }
+      }
+      localStorage.setItem(
+        ACTIVE_ACCOUNT_SNAPSHOT_KEY,
+        JSON.stringify({ uid: effectiveUid, role: userRole })
+      );
+    } catch {
+      // Ignore storage errors
+    }
+  }, [effectiveUid, cloudReady, userRole]);
 
   // Warm-load full workspace cache when offline so every ledger works without internet
   useEffect(() => {
@@ -1092,8 +1145,46 @@ export default function App() {
     }
   };
 
+  const handleSwitchAccount = async () => {
+    const prevLastRole = lastAccountRole;
+    const prevUid = uid || effectiveUid;
+    const prevRole = userRole;
+    setAuthLoading(true);
+    setAuthMsg(null);
+    if (prevUid) {
+      setLastAccountRole(prevRole);
+      saveLastAccountRole(prevRole);
+    }
+    try {
+      const cred = await signInWithPopup(auth, googleProvider);
+      if (prevUid && cred.user.uid === prevUid) {
+        setLastAccountRole(prevLastRole);
+        saveLastAccountRole(prevLastRole);
+      } else {
+        setCloudReady(false);
+        setBootDone(false);
+        replacePageHistory('home');
+        setPage('home');
+      }
+    } catch (err) {
+      setLastAccountRole(prevLastRole);
+      saveLastAccountRole(prevLastRole);
+      const code = (err as { code?: string })?.code || '';
+      if (code !== 'auth/popup-closed-by-user' && code !== 'auth/cancelled-popup-request') {
+        const msg = err instanceof Error ? err.message : 'Unable to switch account right now.';
+        setNoticeMsg(msg);
+      }
+    } finally {
+      setAuthLoading(false);
+    }
+  };
+
   const handleSignOut = async () => {
     try {
+      if (uid || effectiveUid) {
+        setLastAccountRole(userRole);
+        saveLastAccountRole(userRole);
+      }
       if (uid && emailVerified) {
         await recordMemberActivityCloud(uid, 'Signed out of APNA AUTO', 'auth').catch(() => {});
       }
@@ -1114,6 +1205,7 @@ export default function App() {
       setBootDone(false);
       await signOut(auth).catch(() => {});
       try {
+        localStorage.removeItem(ACTIVE_ACCOUNT_SNAPSHOT_KEY);
         localStorage.removeItem(LEGACY_ACTIVE_PAGE_KEY);
         sessionStorage.removeItem(ACTIVE_SESSION_PAGE_KEY);
       } catch {
@@ -2169,7 +2261,6 @@ export default function App() {
     logoVariant?: ModuleLogoVariant;
   }[] = [
     { id: 'home', label: 'Dashboard', icon: LayoutDashboard },
-    { id: 'quick', label: 'Quick Entry', icon: Zap },
     { id: 'inc', label: 'Income', icon: LayoutDashboard, logoVariant: 'inc' },
     { id: 'rev', label: 'Revenue', icon: LayoutDashboard, logoVariant: 'rev' },
     { id: 'mt', label: 'Maintenance', icon: LayoutDashboard, logoVariant: 'mt' },
@@ -2843,6 +2934,10 @@ export default function App() {
           setUiSettings((prev) => ({ ...prev, fs }))
         }
         onOpenLogin={() => setLoginOpen(true)}
+        onSwitchAccount={() => {
+          void handleSwitchAccount();
+        }}
+        lastAccountRole={lastAccountRole}
         onLogout={handleSignOut}
         onNavigate={navigate}
       />

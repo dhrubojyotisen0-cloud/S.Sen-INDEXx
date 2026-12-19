@@ -2,7 +2,6 @@ import { useEffect, useState, type SyntheticEvent } from 'react';
 import {
   Zap,
   ArrowRight,
-  Lock,
   TrendingUp,
   TrendingDown,
   Eye,
@@ -14,7 +13,14 @@ import {
   WifiOff,
 } from 'lucide-react';
 import type { AppState, PageView, PendingIncomeSubmission } from '../types/fleet';
-import { MONTHS, formatCurrency, getLocalYm, getTargetForMonth, ikey } from '../data/seed';
+import {
+  MONTHS,
+  formatCurrency,
+  getLocalYm,
+  getTargetForMonth,
+  ikey,
+  maskCurrency,
+} from '../data/seed';
 import { getSortedVehicleDocAlerts } from '../utils/docStatus';
 import { resolveVehicleTrackingLink } from '../utils/trackingUrl';
 import { computeTargetPaceMetrics, type TargetPaceMetrics } from '../utils/targetPaceColor';
@@ -83,7 +89,7 @@ export function DashboardView({
   // Target completion % for progress bar
   const targetPctRaw = activeTarget > 0 ? (currentMonthTotal / activeTarget) * 100 : 0;
   const targetProgressWidth = Math.min(100, Math.max(0, targetPctRaw));
-  const targetPctLabel = privacyMode ? '**.*%' : `${targetPctRaw.toFixed(1)}%`;
+  const targetPctLabel = `${targetPctRaw.toFixed(1)}%`;
 
   // Month-to-date pace comparison vs previous month (falls back to target pace if prev month is empty)
   const cutDay = Math.max(1, now.getDate());
@@ -130,9 +136,7 @@ export function DashboardView({
   const isGrowthBehind = normalizedGrowthPct !== null && normalizedGrowthPct < 0;
 
   const badgeToneCls =
-    privacyMode
-      ? 'border-white/25 bg-white/10 text-white/80'
-      : isGrowthBehind || pace.zone === 'red'
+    isGrowthBehind || pace.zone === 'red'
       ? 'border-rose-400/50 bg-rose-500/20 text-rose-300'
       : pace.zone === 'amber'
       ? 'border-amber-400/50 bg-amber-500/20 text-amber-300'
@@ -145,7 +149,7 @@ export function DashboardView({
       ? `Target pace Day ${pace.dayOfMonth}: Rs ${formatCurrency(pace.expectedToDate)} (${pace.pctVsExpected >= 0 ? '+' : ''}${pace.pctVsExpected.toFixed(1)}%)`
       : '';
   const combinedBadgeTitle = privacyMode
-    ? 'Sensitive growth figure hidden in Privacy Mode'
+    ? `Target pace Day ${pace.dayOfMonth}: ${pace.pctVsExpected >= 0 ? '+' : ''}${pace.pctVsExpected.toFixed(1)}%`
     : [growthTitle, targetPaceNote].filter(Boolean).join(' · ');
 
   // Animate progress bar smoothly from 0 -> targetProgressWidth on Dashboard open
@@ -210,14 +214,14 @@ export function DashboardView({
       id: 'inc',
       title: 'Income',
       stat: privacyMode
-        ? `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: Rs *****`
+        ? `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: ${maskCurrency(currentMonthTotal)}`
         : `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: Rs ${formatCurrency(currentMonthTotal)}`,
     },
     {
       id: 'rev',
       title: 'Revenue',
       stat: privacyMode
-        ? 'Monthly target: Rs *****'
+        ? `Monthly target: ${maskCurrency(activeTarget)}`
         : `Monthly target: Rs ${formatCurrency(activeTarget)}`,
     },
     {
@@ -278,31 +282,6 @@ export function DashboardView({
 
   return (
     <div className="space-y-6">
-      {/* Privacy / Public Mode Active Indicator */}
-      {privacyMode && (
-        <div className="glass-panel rounded-2xl border-amber-400/50 bg-amber-500/12 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5 min-w-0">
-            <EyeOff className="h-4 w-4 text-amber-500 dark:text-amber-300 shrink-0" />
-            <div className="text-xs text-slate-800 dark:text-slate-100">
-              <span className="font-bold">Privacy Mode Active</span>
-              <span className="ml-1.5 text-slate-600 dark:text-slate-300">
-                Sensitive figures are masked and admin controls are hidden.
-              </span>
-            </div>
-          </div>
-          {onTogglePrivacyMode && (
-            <button
-              type="button"
-              onClick={onTogglePrivacyMode}
-              className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-3 py-1.5 text-xs font-semibold text-[#0c1206] cursor-pointer shrink-0"
-            >
-              <Eye className="h-3.5 w-3.5" />
-              <span>Show Numbers</span>
-            </button>
-          )}
-        </div>
-      )}
-
       {/* Olive-Lime Glass Hero Card + Quick Entry */}
       <div className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
@@ -331,7 +310,7 @@ export function DashboardView({
             </div>
           </div>
 
-          {canQuickEntry ? (
+          {canQuickEntry && (
             <button
               type="button"
               onClick={(e) => onNavigate('quick', { event: e })}
@@ -343,18 +322,6 @@ export function DashboardView({
               <Zap className="h-4 w-4 sm:h-5 sm:w-5 text-[#0c1206] shrink-0" />
               <span>Quick Entry</span>
               <ArrowRight className="h-4 w-4 sm:h-5 sm:w-5 text-[#0c1206]/80 group-hover:translate-x-0.5 transition-transform shrink-0" />
-            </button>
-          ) : (
-            <button
-              type="button"
-              onClick={(e) => onNavigate('quick', { event: e })}
-              onMouseEnter={() => onPrefetchPage?.('quick')}
-              onFocus={() => onPrefetchPage?.('quick')}
-              onTouchStart={() => onPrefetchPage?.('quick')}
-              className="inline-flex items-center gap-2.5 rounded-xl border border-white/20 bg-white/10 px-4 py-2.5 text-sm font-semibold text-lime-100/90 hover:bg-white/15 transition-all cursor-pointer whitespace-nowrap shrink-0"
-            >
-              <Lock className="h-4 w-4 shrink-0" />
-              <span>View Only Mode</span>
             </button>
           )}
         </div>
@@ -371,21 +338,15 @@ export function DashboardView({
                   title={combinedBadgeTitle}
                   className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums transition-colors duration-300 ${badgeToneCls}`}
                 >
-                  {privacyMode ? (
-                    <span>***%</span>
+                  {isGrowthBehind ? (
+                    <TrendingDown className="h-3 w-3 shrink-0" />
                   ) : (
-                    <>
-                      {isGrowthBehind ? (
-                        <TrendingDown className="h-3 w-3 shrink-0" />
-                      ) : (
-                        <TrendingUp className="h-3 w-3 shrink-0" />
-                      )}
-                      <span>
-                        {isGrowthBehind ? '-' : '+'}
-                        {Math.abs(normalizedGrowthPct).toFixed(1)}%
-                      </span>
-                    </>
+                    <TrendingUp className="h-3 w-3 shrink-0" />
                   )}
+                  <span>
+                    {isGrowthBehind ? '-' : '+'}
+                    {Math.abs(normalizedGrowthPct).toFixed(1)}%
+                  </span>
                 </span>
               )}
             </div>
@@ -396,10 +357,10 @@ export function DashboardView({
                 onClick={onTogglePrivacyMode}
                 aria-label={privacyMode ? 'Show sensitive figures' : 'Hide sensitive figures'}
                 title={privacyMode ? 'Show sensitive numbers' : 'Hide sensitive numbers (Privacy Mode)'}
-                className={`inline-flex h-8 w-8 items-center justify-center rounded-lg border transition-colors cursor-pointer shrink-0 ${
+                className={`inline-flex h-8 w-8 items-center justify-center transition-colors cursor-pointer shrink-0 ${
                   privacyMode
-                    ? 'border-amber-300/60 bg-amber-400/20 text-amber-200 hover:bg-amber-400/30'
-                    : 'border-white/20 bg-white/10 text-white/85 hover:bg-white/20'
+                    ? 'text-amber-200 hover:text-amber-100'
+                    : 'text-white/80 hover:text-white'
                 }`}
               >
                 {privacyMode ? (
@@ -413,7 +374,7 @@ export function DashboardView({
 
           <div className="flex items-end justify-between gap-3">
             <span className="font-mono text-3xl sm:text-4xl font-bold tracking-tight tabular-nums text-white leading-none">
-              {privacyMode ? 'Rs *****' : <OdometerNumber value={currentMonthTotal} />}
+              {privacyMode ? maskCurrency(currentMonthTotal) : <OdometerNumber value={currentMonthTotal} />}
             </span>
             <span className="pace-pct-label font-mono text-xs sm:text-sm font-semibold tabular-nums leading-none pb-0.5">
               {targetPctLabel}
@@ -422,7 +383,7 @@ export function DashboardView({
 
           <div
             role="progressbar"
-            aria-valuenow={privacyMode ? 0 : Math.round(targetProgressWidth)}
+            aria-valuenow={Math.round(targetProgressWidth)}
             aria-valuemin={0}
             aria-valuemax={100}
             aria-label={`Monthly target completion ${targetPctLabel}`}
@@ -430,7 +391,7 @@ export function DashboardView({
           >
             <div
               className="h-full rounded-full pace-progress-bar transition-[width] duration-700 ease-out"
-              style={{ width: `${privacyMode ? 0 : barMounted ? targetProgressWidth : 0}%` }}
+              style={{ width: `${barMounted ? targetProgressWidth : 0}%` }}
             />
           </div>
         </div>

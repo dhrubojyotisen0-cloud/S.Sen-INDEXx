@@ -11,7 +11,7 @@ import {
   FileText,
 } from 'lucide-react';
 import type { AppState, DueEntry } from '../types/fleet';
-import { formatCurrency, formatDateDisplay, getLocalDateStr } from '../data/seed';
+import { formatCurrency, formatDateDisplay, getLocalDateStr, maskCurrency } from '../data/seed';
 import { downloadDueListPdf } from '../utils/duePdfExport';
 import { Modal } from './Modal';
 
@@ -286,7 +286,7 @@ export function DueListView({
     setEntryAmount('');
     setEntryRemarks('');
     setNewOpen(false);
-    const entryMsgAmt = privacyMode ? 'Rs *****' : `Rs ${formatCurrency(amount)}`;
+    const entryMsgAmt = privacyMode ? maskCurrency(amount) : `Rs ${formatCurrency(amount)}`;
     const isOfflineNow = typeof navigator !== 'undefined' && !navigator.onLine;
     onNotice(
       isOfflineNow
@@ -790,7 +790,7 @@ export function DueListView({
                         isAdmin && row.id && !privacyMode ? 'cursor-pointer hover:underline' : ''
                       }`}
                     >
-                      {row.du > 0 ? (privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.du)}`) : ''}
+                      {row.du > 0 ? (privacyMode ? maskCurrency(row.du) : `Rs ${formatCurrency(row.du)}`) : ''}
                     </td>
                     <td
                       onClick={() => openEditRowModal(row)}
@@ -798,7 +798,7 @@ export function DueListView({
                         isAdmin && row.id && !privacyMode ? 'cursor-pointer hover:underline' : ''
                       }`}
                     >
-                      {row.re > 0 ? (privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.re)}`) : ''}
+                      {row.re > 0 ? (privacyMode ? maskCurrency(row.re) : `Rs ${formatCurrency(row.re)}`) : ''}
                     </td>
                     <td className="py-2.5 px-4 text-slate-700 dark:text-slate-300">
                       {row.r || '—'}
@@ -888,15 +888,15 @@ export function DueListView({
             </span>
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1 font-mono tabular-nums">
               <span className="text-red-600 dark:text-red-400">
-                {privacyMode ? 'Due: Rs *****' : `Due: Rs ${formatCurrency(totalDue)}`}
+                {privacyMode ? `Due: ${maskCurrency(totalDue)}` : `Due: Rs ${formatCurrency(totalDue)}`}
               </span>
               <span className="text-emerald-600 dark:text-emerald-400">
-                {privacyMode ? 'Rec: Rs *****' : `Rec: Rs ${formatCurrency(totalRecovery)}`}
+                {privacyMode ? `Rec: ${maskCurrency(totalRecovery)}` : `Rec: Rs ${formatCurrency(totalRecovery)}`}
               </span>
               <span className="rounded-lg bg-slate-100 dark:bg-slate-800 px-2.5 py-1 text-slate-900 dark:text-white">
                 Balance:{' '}
                 {privacyMode
-                  ? 'Rs *****'
+                  ? maskCurrency(totalDue - totalRecovery)
                   : totalDue - totalRecovery < 0
                   ? `-Rs ${formatCurrency(Math.abs(totalDue - totalRecovery))}`
                   : `Rs ${formatCurrency(totalDue - totalRecovery)}`}

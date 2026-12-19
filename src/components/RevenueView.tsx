@@ -1,7 +1,14 @@
 import { useEffect, useState, type SyntheticEvent } from 'react';
 import { TrendingUp, TrendingDown } from 'lucide-react';
 import type { AppState } from '../types/fleet';
-import { MONTHS, formatCurrency, getTargetForMonth, getYearOptions } from '../data/seed';
+import {
+  MONTHS,
+  formatCurrency,
+  getTargetForMonth,
+  getYearOptions,
+  maskCurrency,
+  maskDigits,
+} from '../data/seed';
 import { computeRevenuePaceAlert } from '../utils/fleetAlerts';
 import { DonutChart } from './Charts';
 import { OdometerNumber } from './OdometerNumber';
@@ -135,13 +142,11 @@ export function RevenueView({
           <TrendingDown className="h-5 w-5 shrink-0 mt-0.5" />
           <div className="text-xs sm:text-sm">
             <p className="font-bold">
-              {privacyMode
-                ? 'Slow Revenue Pace · Details hidden in Privacy Mode'
-                : revenuePace.headline}
+              {revenuePace.headline}
             </p>
             <p className="mt-0.5 opacity-90">
               {privacyMode
-                ? 'Disable Privacy Mode to view exact targets, earnings, and pace variance.'
+                ? `Till ${revenuePace.dayOfMonth} ${revenuePace.currentMonthShort}: ${maskCurrency(revenuePace.currentToDate)} vs ${maskCurrency(revenuePace.prevToDate > 0 ? revenuePace.prevToDate : revenuePace.expectedTargetToDate)}`
                 : revenuePace.detail}
             </p>
           </div>
@@ -178,7 +183,7 @@ export function RevenueView({
             </span>
             <span className="mt-1.5 inline-flex items-baseline gap-1.5 font-mono text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-white leading-none">
               <span className="text-lg sm:text-xl font-semibold text-lime-200/90">Rs</span>
-              {privacyMode ? '*****' : <OdometerNumber key={`rev-year-total-${year}`} value={yearTotal} />}
+              {privacyMode ? maskDigits(yearTotal) : <OdometerNumber key={`rev-year-total-${year}`} value={yearTotal} />}
             </span>
           </div>
           <div className="sm:border-l sm:border-lime-300/20 sm:pl-8">
@@ -187,7 +192,7 @@ export function RevenueView({
             </span>
             <span className="mt-1.5 inline-flex items-baseline gap-1.5 font-mono text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-lime-200 leading-none">
               <span className="text-lg sm:text-xl font-semibold text-lime-300/85">Rs</span>
-              {privacyMode ? '*****' : <OdometerNumber key={`rev-target-${year}`} value={inspectedTarget} />}
+              {privacyMode ? maskDigits(inspectedTarget) : <OdometerNumber key={`rev-target-${year}`} value={inspectedTarget} />}
             </span>
           </div>
         </div>
@@ -227,16 +232,14 @@ export function RevenueView({
                         {MONTHS[idx]}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                        {amt > 0 ? (privacyMode ? 'Rs *****' : `Rs ${formatCurrency(amt)}`) : '—'}
+                        {amt > 0 ? (privacyMode ? maskCurrency(amt) : `Rs ${formatCurrency(amt)}`) : '—'}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                        {privacyMode ? '**.*%' : `${targetPct}%`}
+                        {`${targetPct}%`}
                       </td>
                       <td className="py-2.5 px-4 text-right font-mono tabular-nums">
                         {growth === null || amt === 0 ? (
                           <span className="text-slate-400">—</span>
-                        ) : privacyMode ? (
-                          <span className="text-slate-400">***%</span>
                         ) : (
                           <span
                             className={`inline-flex items-center justify-end gap-1 font-medium ${
@@ -272,7 +275,7 @@ export function RevenueView({
                 Monthly Graph
               </h3>
               <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
-                {privacyMode ? 'Target: Rs *****' : `Target: Rs ${formatCurrency(inspectedTarget)}`}
+                {privacyMode ? `Target: ${maskCurrency(inspectedTarget)}` : `Target: Rs ${formatCurrency(inspectedTarget)}`}
               </span>
             </div>
 
@@ -283,7 +286,7 @@ export function RevenueView({
                 </span>
                 <span className="font-mono font-semibold tabular-nums text-slate-900 dark:text-slate-100">
                   {privacyMode
-                    ? 'Rs ***** (**.*%)'
+                    ? `${maskCurrency(inspectedAmount)} (${inspectedPct}%)`
                     : `Rs ${formatCurrency(inspectedAmount)} (${inspectedPct}%)`}
                 </span>
               </div>
@@ -425,16 +428,16 @@ export function RevenueView({
                     )}
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100">
-                    {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.total)}`}
+                    {privacyMode ? maskCurrency(row.total) : `Rs ${formatCurrency(row.total)}`}
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
-                    {privacyMode ? '**.*%' : `${row.sharePct}%`}
+                    {`${row.sharePct}%`}
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400">
                     {row.days}
                   </td>
                   <td className="py-2.5 px-4 text-right font-mono tabular-nums text-emerald-600 dark:text-emerald-400 font-medium">
-                    {privacyMode ? 'Rs *****' : `Rs ${formatCurrency(row.avg)}`}
+                    {privacyMode ? maskCurrency(row.avg) : `Rs ${formatCurrency(row.avg)}`}
                   </td>
                 </tr>
               ))}
