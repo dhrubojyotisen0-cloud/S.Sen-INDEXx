@@ -233,16 +233,16 @@ export function AdminLockGate({
 
   const subtitle =
     mode === 'pin_setup'
-      ? 'Choose a 4-digit fallback PIN for this device.'
+      ? 'Browsers cannot read your device screen lock PIN directly. Set a local 4-digit PIN for this device.'
       : mode === 'pin_confirm'
-      ? 'Re-enter your 4-digit PIN to confirm.'
+      ? 'Re-enter your 4-digit PIN for this device to confirm.'
       : mode === 'pin_verify'
-      ? 'Enter your 4-digit PIN to open Admin Panel.'
+      ? 'Enter this device’s 4-digit Admin PIN to continue.'
       : bioBusy
-      ? 'Verifying with your device fingerprint or screen lock…'
+      ? 'Verifying with this device’s fingerprint or screen lock…'
       : bioRegistered
-      ? 'Verify with your device fingerprint or screen lock to continue.'
-      : 'Tap below once to link your phone fingerprint or screen lock.';
+      ? 'Verify with this device’s fingerprint, Face ID, or screen lock.'
+      : 'Link this device’s own fingerprint, Face ID, or screen lock once.';
 
   return (
     <div className="min-h-[65vh] flex items-center justify-center py-6 px-2">

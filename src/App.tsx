@@ -1,4 +1,5 @@
 import {
+  useCallback,
   useEffect,
   useLayoutEffect,
   useMemo,
@@ -502,8 +503,20 @@ export default function App() {
   const isAdmin = realIsAdmin && !privacyMode;
   const canAccessAdminPanel = (realIsAdmin || realRole === 'manager') && !privacyMode;
   const canQuickEntry = realRole === 'manager' || realIsAdmin;
-  const canEditDocs = realRole === 'manager' || isAdmin;
+  const canEditDocs = isAdmin;
   const [adminUnlocked, setAdminUnlocked] = useState(false);
+  const adminGraceUntilRef = useRef<number>(0);
+  const adminGraceTimerRef = useRef<number | null>(null);
+  const wasOnAdminRef = useRef(false);
+
+  const lockAdminImmediately = useCallback(() => {
+    if (adminGraceTimerRef.current !== null) {
+      window.clearTimeout(adminGraceTimerRef.current);
+      adminGraceTimerRef.current = null;
+    }
+    adminGraceUntilRef.current = 0;
+    setAdminUnlocked(false);
+  }, []);
 
   const togglePrivacyMode = () => {
     setPrivacyMode((prev) => {
@@ -690,16 +703,60 @@ export default function App() {
     }
   }, [authReady, effectiveUid, cloudReady, isAdmin, canAccessAdminPanel, canQuickEntry, page]);
 
-  // Auto re-lock Admin Panel when leaving the page, switching accounts, or enabling Privacy Mode
+  // Keep Admin Panel unlocked for 30s after leaving; lock immediately on account switch or Privacy Mode
   useEffect(() => {
-    if (page !== 'admin' || !canAccessAdminPanel || !effectiveUid) {
-      setAdminUnlocked(false);
+    if (!canAccessAdminPanel || !effectiveUid) {
+      wasOnAdminRef.current = false;
+      lockAdminImmediately();
+      return;
     }
-  }, [page, canAccessAdminPanel, effectiveUid]);
+
+    if (page === 'admin') {
+      const wasAway = !wasOnAdminRef.current;
+      wasOnAdminRef.current = true;
+      if (adminGraceTimerRef.current !== null) {
+        window.clearTimeout(adminGraceTimerRef.current);
+        adminGraceTimerRef.current = null;
+      }
+      // If returning after the 30s grace window expired (even if tab timer was throttled), require unlock
+      if (wasAway && adminUnlocked && Date.now() >= adminGraceUntilRef.current) {
+        adminGraceUntilRef.current = 0;
+        setAdminUnlocked(false);
+      } else if (wasAway && adminUnlocked) {
+        adminGraceUntilRef.current = 0;
+      }
+      return;
+    }
+
+    if (wasOnAdminRef.current) {
+      wasOnAdminRef.current = false;
+      if (adminUnlocked) {
+        adminGraceUntilRef.current = Date.now() + 30_000;
+        if (adminGraceTimerRef.current !== null) {
+          window.clearTimeout(adminGraceTimerRef.current);
+        }
+        adminGraceTimerRef.current = window.setTimeout(() => {
+          adminGraceTimerRef.current = null;
+          adminGraceUntilRef.current = 0;
+          setAdminUnlocked(false);
+        }, 30_000);
+      }
+    }
+  }, [page, canAccessAdminPanel, effectiveUid, adminUnlocked, lockAdminImmediately]);
 
   useEffect(() => {
-    setAdminUnlocked(false);
-  }, [effectiveUid]);
+    return () => {
+      if (adminGraceTimerRef.current !== null) {
+        window.clearTimeout(adminGraceTimerRef.current);
+        adminGraceTimerRef.current = null;
+      }
+    };
+  }, []);
+
+  useEffect(() => {
+    wasOnAdminRef.current = false;
+    lockAdminImmediately();
+  }, [effectiveUid, lockAdminImmediately]);
 
   // Remember the previously used account role whenever the active account changes
   useEffect(() => {
@@ -2889,7 +2946,14 @@ export default function App() {
               userName={user?.displayName || cachedProfile?.displayName}
               userEmail={user?.email || cachedProfile?.email}
               roleLabel={realIsAdmin ? 'Owner' : 'Manager'}
-              onUnlock={() => setAdminUnlocked(true)}
+              onUnlock={() => {
+                if (adminGraceTimerRef.current !== null) {
+                  window.clearTimeout(adminGraceTimerRef.current);
+                  adminGraceTimerRef.current = null;
+                }
+                adminGraceUntilRef.current = 0;
+                setAdminUnlocked(true);
+              }}
               onBack={() => navigate('home')}
             />
           )}
@@ -2902,12 +2966,12 @@ export default function App() {
                   <span>
                     {realIsAdmin
                       ? 'Owner Admin Panel unlocked — changes save immediately'
-                      : 'Manager Mode — all changes require Owner approval before going live'}
+                      : 'Manager View — read-only (no edit access). Submit entries from Quick Entry or Due List for Owner approval.'}
                   </span>
                 </span>
                 <button
                   type="button"
-                  onClick={() => setAdminUnlocked(false)}
+                  onClick={lockAdminImmediately}
                   className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
                 >
                   <Lock className="h-3.5 w-3.5 text-emerald-500" />
@@ -3132,6 +3196,7 @@ export default function App() {
 
               <AdminView
               state={state}
+              uid={effectiveUid || 'anon'}
               isOwner={realIsAdmin}
               paceMix={paceMetrics.mix}
               members={members}
@@ -3269,74 +3334,6 @@ export default function App() {
                   logActivity(`Removed Monthly Target milestone (${ymKey})`, 'admin');
                 });
               }}
-              onOnboardVehicle={(input) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'onboard_vehicle',
-                      summary: `Add Vehicle ${input.name} (Rs ${formatCurrency(input.dailyAmount)}/day)`,
-                      payload: {
-                        name: input.name,
-                        dailyAmount: input.dailyAmount,
-                        autoSetupAll: input.autoSetupAll,
-                        startKm: input.startKm,
-                        openingDue: input.openingDue,
-                        initialIncomeAmount: input.initialIncomeAmount,
-                        initialIncomeDate: input.initialIncomeDate,
-                        linkedGmail: input.linkedGmail,
-                        trackingUrl: input.trackingUrl,
-                      },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('New vehicle request sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() =>
-                  onboardVehicleCloud({
-                    ...input,
-                    currentState: state,
-                  })
-                );
-              }}
-              onExchangeVehicle={(
-                oldName,
-                newName,
-                newDailyAmount,
-                linkedGmail,
-                trackingUrl
-              ) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'exchange_vehicle',
-                      summary: `Exchange vehicle ${oldName} -> ${newName} (Rs ${formatCurrency(newDailyAmount)}/day)`,
-                      payload: {
-                        oldName,
-                        newName,
-                        newDailyAmount,
-                        linkedGmail,
-                        trackingUrl,
-                      },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Vehicle exchange request sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() =>
-                  exchangeVehicleCloud(
-                    oldName,
-                    newName,
-                    newDailyAmount,
-                    state,
-                    linkedGmail,
-                    trackingUrl
-                  )
-                );
-              }}
               onSaveVehicleTracking={(vehicleName, linkedGmail, trackingUrl) => {
                 if (!realIsAdmin) {
                   runCloudWrite(async () => {
@@ -3364,47 +3361,6 @@ export default function App() {
                     linkedGmail || (trackingUrl ? 'Tracking URL updated' : 'Cleared')
                   );
                 });
-              }}
-              onToggleVehicleActive={(index) => {
-                const targetVeh = state.veh[index];
-                if (!targetVeh) return;
-                const nextActive = targetVeh.active === false;
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'toggle_vehicle_active',
-                      summary: `${nextActive ? 'Activate' : 'Deactivate'} vehicle ${targetVeh.n}`,
-                      payload: { index, vehName: targetVeh.n, nextActive },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Vehicle status change sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() => {
-                  const next = [...state.veh];
-                  next[index] = { ...next[index], active: nextActive };
-                  return updateFleetConfigCloud({ veh: next });
-                });
-              }}
-              onDeleteVehicleWithOption={(vehName, deleteHistory) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'delete_vehicle',
-                      summary: `Delete vehicle ${vehName}${deleteHistory ? ' (with history)' : ''}`,
-                      payload: { vehName, deleteHistory },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Vehicle deletion request sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() =>
-                  deleteVehicleCloud(vehName, deleteHistory, state)
-                );
               }}
               onSetIncomeCell={(targetYm, day, vehicle, amount) => {
                 if (!realIsAdmin) {
@@ -3440,187 +3396,6 @@ export default function App() {
                   return;
                 }
                 runCloudWrite(() => clearIncomeMonthCloud(targetYm));
-              }}
-              onAddMaintenance={(entry) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'add_maintenance',
-                      summary: `Add maintenance for ${entry.v} (${entry.d})`,
-                      payload: { entry: { ...entry, ph: entry.ph && entry.ph.length < 100000 ? entry.ph : '' } },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Maintenance entry sent to Owner for approval.');
-                  });
-                  return;
-                }
-                handleAddMaintenance(entry);
-              }}
-              onUpdateMaintenanceById={(id, entry) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'update_maintenance',
-                      summary: `Update maintenance for ${entry.v} (${entry.d})`,
-                      payload: { id, entry: { ...entry, ph: entry.ph && entry.ph.length < 100000 ? entry.ph : '' } },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Maintenance edit sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() => updateMaintenanceCloud(id, entry));
-              }}
-              onDeleteMaintenanceById={(id) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'delete_maintenance',
-                      summary: `Delete maintenance entry (${id})`,
-                      payload: { id },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Maintenance delete request sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() => deleteMaintenanceCloud(id));
-              }}
-              onAddDueEntryAdmin={(driver, entry) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'add_due_entry',
-                      summary: `Add due entry for ${driver} (${entry.d})`,
-                      payload: { driver, entry },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Due entry request sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() => addDueEntryCloud(driver, entry, true));
-              }}
-              onUpdateDueEntryById={(id, driver, entry) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'update_due_entry',
-                      summary: `Update due entry for ${driver} (${entry.d})`,
-                      payload: { id, driver, entry },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Due entry edit sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() => updateDueEntryCloud(id, driver, entry));
-              }}
-              onApproveDueEntryById={(id) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'approve_due_entry',
-                      summary: `Approve due entry (${id})`,
-                      payload: { id },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Approval request sent to Owner.');
-                  });
-                  return;
-                }
-                runCloudWrite(() => approveDueEntryCloud(id));
-              }}
-              onDeleteDueEntryById={(id) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'delete_due_entry',
-                      summary: `Delete due entry (${id})`,
-                      payload: { id },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Due entry delete request sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() => deleteDueEntryCloud(id));
-              }}
-              onAddDriver={(input: DuePersonRegistrationInput) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'add_driver',
-                      summary: `Add driver ${input.name}`,
-                      payload: { input },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('New driver request sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() =>
-                  registerDuePersonCloud({
-                    ...input,
-                    currentState: state,
-                  })
-                );
-              }}
-              onRenameDriver={(oldDriver, newDriver) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'rename_driver',
-                      summary: `Rename driver ${oldDriver} -> ${newDriver}`,
-                      payload: { oldDriver, newDriver },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Driver rename request sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() => renameDriverCloud(oldDriver, newDriver, state));
-              }}
-              onDeleteDriver={(driverName) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'delete_driver',
-                      summary: `Delete driver ${driverName}`,
-                      payload: { driverName },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Driver delete request sent to Owner for approval.');
-                  });
-                  return;
-                }
-                runCloudWrite(() => deleteDriverCloud(driverName, state));
-              }}
-              onDeleteDocRecord={(key) => {
-                if (!realIsAdmin) {
-                  runCloudWrite(async () => {
-                    await submitPendingAdminChangeCloud({
-                      actionType: 'delete_doc_record',
-                      summary: `Delete mParivahan doc record (${key})`,
-                      payload: { key },
-                      submittedByName: accountDisplayName || 'Manager',
-                      submittedRole: 'manager',
-                    });
-                    setNoticeMsg('Document delete request sent to Owner for approval.');
-                  });
-                  return;
-                }
-                handleDeleteDocRecord(key);
               }}
               onUpdateQuickEntry={(nextQf: QuickEntryConfig) => {
                 if (!realIsAdmin) {

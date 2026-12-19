@@ -412,20 +412,13 @@ service cloud.firestore {
           isValidIncomeMonth(incoming(), fleetId, ym) &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          isManagerOrAdmin(fleetId);
+          isAdmin();
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidYm(ym) &&
           isValidIncomeMonth(incoming(), fleetId, ym) &&
           incoming().fleetId == existing().fleetId &&
           incoming().ym == existing().ym &&
-          incoming().updatedAt == request.time && (
-            isAdmin() || (
-              isManagerOrAdmin(fleetId) &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['entries', 'updatedAt', 'updatedBy']) &&
-              incoming().entries.diff(existing().entries).changedKeys().size() == 0 &&
-              incoming().entries.diff(existing().entries).removedKeys().size() == 0 &&
-              incoming().entries.diff(existing().entries).addedKeys().size() >= 1
-            )
-          );
+          incoming().updatedAt == request.time &&
+          isAdmin();
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidYm(ym) && isAdmin();
       }
 
@@ -489,19 +482,19 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          isManagerOrAdmin(fleetId);
+          isAdmin();
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) &&
           isValidVehicleDoc(incoming(), fleetId, plateKey) &&
           incoming().plateKey == existing().plateKey &&
           incoming().fleetId == existing().fleetId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          isManagerOrAdmin(fleetId) &&
+          isAdmin() &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'vehicle', 'detectedNumber', 'rcStatus', 'vehicleClass', 'fuelType', 'vehicleAge',
             'registrationDate', 'updatedDate', 'screenshot', 'items', 'updatedBy', 'updatedAt'
           ]);
-        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isManagerOrAdmin(fleetId);
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isAdmin();
       }
 
       match /notifications/{notifId} {

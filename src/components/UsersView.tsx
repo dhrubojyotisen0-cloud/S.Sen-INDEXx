@@ -61,11 +61,11 @@ const ROLE_META: Record<
   manager: {
     label: 'Manager',
     shortLabel: 'Manager',
-    desc: 'Quick Entry + Due List entry submission + full mParivahan control.',
+    desc: 'Entry only (Quick Entry & Due List) — shown after Owner approval. No edit access.',
     permissions: [
-      'Submit Quick Entry (append-only) and new Due/Recovery entries (shown after Admin approval)',
-      'Full mParivahan control (scan, upload, edit, update & delete docs)',
-      'View Income, Revenue, Maintenance, Live Tracking & download approved Due List PDFs',
+      'Submit Quick Entry and new Due/Recovery entries (hidden until Owner approves)',
+      'No edit or delete access anywhere in the app',
+      'View Dashboard, Income, Revenue, Maintenance, mParivahan, Live Tracking & download approved Due List PDFs',
     ],
     badgeClass:
       'border border-lime-500/40 bg-lime-500/15 text-lime-800 dark:text-lime-200',

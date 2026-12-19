@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { Check, X, Clock, ShieldAlert, Loader2 } from 'lucide-react';
+import { Check, X, Clock, Loader2 } from 'lucide-react';
 import type { PendingAdminActionType, PendingAdminChange } from '../types/fleet';
 
 interface PendingAdminChangesPanelProps {
@@ -56,15 +56,7 @@ export function PendingAdminChangesPanel({
   const [busyId, setBusyId] = useState<string | null>(null);
 
   if (items.length === 0) {
-    if (isOwner) return null;
-    return (
-      <div className="rounded-xl border border-amber-500/30 bg-amber-500/10 px-3.5 py-2.5 flex items-center gap-2.5 text-xs text-amber-800 dark:text-amber-200">
-        <ShieldAlert className="h-4 w-4 shrink-0 text-amber-500" />
-        <span>
-          Any change you make in Admin Panel will be sent to the Owner for approval first. Live data will not change until approved.
-        </span>
-      </div>
-    );
+    return null;
   }
 
   const handleAction = async (
