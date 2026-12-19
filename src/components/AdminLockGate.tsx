@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Fingerprint,
   KeyRound,
@@ -9,10 +9,12 @@ import {
   Loader2,
 } from 'lucide-react';
 import {
+  getAdminLockPreference,
   getPinLockoutRemainingMs,
   getStoredWebAuthnCredId,
   hasStoredAdminPin,
   isPlatformBiometricAvailable,
+  saveAdminLockPreference,
   saveAdminPin,
   verifyAdminPin,
   verifyWithDeviceBiometric,
@@ -30,6 +32,7 @@ interface AdminLockGateProps {
 type GateMode = 'biometric' | 'pin_verify' | 'pin_setup' | 'pin_confirm';
 
 const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'] as const;
+const BIO_FAILS_BEFORE_PIN_FALLBACK = 2;
 
 export function AdminLockGate({
   uid,
@@ -43,6 +46,8 @@ export function AdminLockGate({
   const [bioAvailable, setBioAvailable] = useState(false);
   const [bioRegistered, setBioRegistered] = useState(false);
   const [bioBusy, setBioBusy] = useState(false);
+  const [bioFailCount, setBioFailCount] = useState(0);
+  const [hasPreferredBio, setHasPreferredBio] = useState(false);
   const [mode, setMode] = useState<GateMode>('biometric');
   const [pin, setPin] = useState('');
   const [setupPinFirst, setSetupPinFirst] = useState('');
@@ -51,46 +56,13 @@ export function AdminLockGate({
   const [lockoutSecs, setLockoutSecs] = useState(0);
   const [verifyingPin, setVerifyingPin] = useState(false);
 
+  const autoTriggeredUidRef = useRef<string | null>(null);
+  const bioBusyRef = useRef(false);
   const hasPin = hasStoredAdminPin(uid);
 
-  useEffect(() => {
-    let active = true;
-    const init = async () => {
-      const supported = await isPlatformBiometricAvailable();
-      const registered = Boolean(getStoredWebAuthnCredId(uid));
-      if (!active) return;
-      setBioAvailable(supported);
-      setBioRegistered(registered);
-      const remaining = getPinLockoutRemainingMs(uid);
-      if (remaining > 0) setLockoutSecs(Math.ceil(remaining / 1000));
-      if (!supported) {
-        setMode(hasStoredAdminPin(uid) ? 'pin_verify' : 'pin_setup');
-        setInfoNote(
-          'Device fingerprint prompt is unavailable in this browser view. Use a 4-digit PIN instead.'
-        );
-      } else {
-        setMode('biometric');
-        setInfoNote(null);
-      }
-      setCheckingSupport(false);
-    };
-    void init();
-    return () => {
-      active = false;
-    };
-  }, [uid]);
-
-  useEffect(() => {
-    if (lockoutSecs <= 0) return;
-    const t = window.setInterval(() => {
-      const rem = getPinLockoutRemainingMs(uid);
-      setLockoutSecs(rem > 0 ? Math.ceil(rem / 1000) : 0);
-    }, 500);
-    return () => window.clearInterval(t);
-  }, [lockoutSecs, uid]);
-
-  const triggerBiometric = async () => {
-    if (bioBusy) return;
+  const triggerBiometric = useCallback(async () => {
+    if (bioBusyRef.current) return;
+    bioBusyRef.current = true;
     setErrorMsg(null);
     setBioBusy(true);
     try {
@@ -100,7 +72,10 @@ export function AdminLockGate({
         userEmail: userEmail || '',
       });
       if (res.ok) {
+        saveAdminLockPreference(uid, 'biometric');
+        setHasPreferredBio(true);
         setBioRegistered(true);
+        setBioFailCount(0);
         onUnlock();
         return;
       }
@@ -110,11 +85,69 @@ export function AdminLockGate({
         setMode(hasStoredAdminPin(uid) ? 'pin_verify' : 'pin_setup');
       } else if (res.reason === 'not_found') {
         setBioRegistered(false);
+        setBioFailCount((c) => c + 1);
+      } else {
+        setBioFailCount((c) => c + 1);
       }
     } finally {
+      bioBusyRef.current = false;
       setBioBusy(false);
     }
-  };
+  }, [uid, userName, userEmail, onUnlock]);
+
+  useEffect(() => {
+    let active = true;
+    const init = async () => {
+      const supported = await isPlatformBiometricAvailable();
+      const registered = Boolean(getStoredWebAuthnCredId(uid));
+      const pref = getAdminLockPreference(uid);
+      const pinExists = hasStoredAdminPin(uid);
+      if (!active) return;
+
+      setBioAvailable(supported);
+      setBioRegistered(registered);
+      setHasPreferredBio(pref === 'biometric');
+      setBioFailCount(0);
+
+      const remaining = getPinLockoutRemainingMs(uid);
+      if (remaining > 0) setLockoutSecs(Math.ceil(remaining / 1000));
+
+      // If user previously chose 4-digit PIN (or device has no fingerprint), open PIN straight away
+      if (pref === 'pin' || !supported) {
+        setMode(pinExists ? 'pin_verify' : 'pin_setup');
+        setInfoNote(
+          supported
+            ? null
+            : 'Device fingerprint prompt is unavailable in this browser view. Use a 4-digit PIN instead.'
+        );
+        setCheckingSupport(false);
+        return;
+      }
+
+      // Otherwise stay on biometric mode and auto-launch prompt when biometric is their saved preference
+      setMode('biometric');
+      setInfoNote(null);
+      setCheckingSupport(false);
+
+      if (pref === 'biometric' && autoTriggeredUidRef.current !== uid) {
+        autoTriggeredUidRef.current = uid;
+        void triggerBiometric();
+      }
+    };
+    void init();
+    return () => {
+      active = false;
+    };
+  }, [uid, triggerBiometric]);
+
+  useEffect(() => {
+    if (lockoutSecs <= 0) return;
+    const t = window.setInterval(() => {
+      const rem = getPinLockoutRemainingMs(uid);
+      setLockoutSecs(rem > 0 ? Math.ceil(rem / 1000) : 0);
+    }, 500);
+    return () => window.clearInterval(t);
+  }, [lockoutSecs, uid]);
 
   const handleOpenPinMode = () => {
     setErrorMsg(null);
@@ -150,6 +183,8 @@ export function AdminLockGate({
         setVerifyingPin(true);
         void saveAdminPin(uid, nextPin)
           .then(() => {
+            saveAdminLockPreference(uid, 'pin');
+            setHasPreferredBio(false);
             onUnlock();
           })
           .catch(() => {
@@ -162,6 +197,8 @@ export function AdminLockGate({
         void verifyAdminPin(uid, nextPin)
           .then((res) => {
             if (res.ok) {
+              saveAdminLockPreference(uid, 'pin');
+              setHasPreferredBio(false);
               onUnlock();
               return;
             }
@@ -182,6 +219,9 @@ export function AdminLockGate({
     setPin((prev) => prev.slice(0, -1));
   };
 
+  const showPinFallbackButton =
+    !hasPreferredBio || bioFailCount >= BIO_FAILS_BEFORE_PIN_FALLBACK;
+
   const heading =
     mode === 'pin_setup'
       ? 'Set 4-Digit Admin PIN'
@@ -198,9 +238,11 @@ export function AdminLockGate({
       ? 'Re-enter your 4-digit PIN to confirm.'
       : mode === 'pin_verify'
       ? 'Enter your 4-digit PIN to open Admin Panel.'
+      : bioBusy
+      ? 'Verifying with your device fingerprint or screen lock…'
       : bioRegistered
       ? 'Verify with your device fingerprint or screen lock to continue.'
-      : 'Tap below to link your phone fingerprint or screen lock for Admin Panel.';
+      : 'Tap below once to link your phone fingerprint or screen lock.';
 
   return (
     <div className="min-h-[65vh] flex items-center justify-center py-6 px-2">
@@ -265,23 +307,29 @@ export function AdminLockGate({
               <span>
                 {bioBusy
                   ? 'Waiting for device…'
+                  : bioFailCount > 0
+                  ? 'Try Fingerprint Again'
                   : bioRegistered
                   ? 'Unlock with Fingerprint / Screen Lock'
                   : 'Verify with Fingerprint / Screen Lock'}
               </span>
             </button>
 
-            <button
-              type="button"
-              onClick={handleOpenPinMode}
-              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-            >
-              <KeyRound className="h-4 w-4 text-emerald-500" />
-              <span>{hasPin ? 'Use 4-Digit PIN' : 'Set 4-Digit PIN Fallback'}</span>
-            </button>
+            {showPinFallbackButton && (
+              <button
+                type="button"
+                onClick={handleOpenPinMode}
+                className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+              >
+                <KeyRound className="h-4 w-4 text-emerald-500" />
+                <span>{hasPin ? 'Use 4-Digit PIN' : 'Set 4-Digit PIN Fallback'}</span>
+              </button>
+            )}
 
             <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
-              Your phone’s own screen lock prompt can verify with fingerprint, Face ID, or your device PIN automatically.
+              {hasPreferredBio && !showPinFallbackButton
+                ? 'Fingerprint opens automatically every time. If it fails twice, the 4-digit PIN option appears.'
+                : 'Your phone’s own screen lock prompt can verify with fingerprint, Face ID, or your device PIN automatically.'}
             </p>
           </div>
         ) : (

@@ -1,6 +1,9 @@
 const WEBAUTHN_CRED_PREFIX = 'va_admin_webauthn_v1_';
 const PIN_HASH_PREFIX = 'va_admin_pin_v1_';
 const LOCKOUT_PREFIX = 'va_admin_pin_lock_v1_';
+const LOCK_PREF_PREFIX = 'va_admin_lock_pref_v1_';
+
+export type AdminLockPreference = 'biometric' | 'pin';
 
 const MAX_PIN_ATTEMPTS = 5;
 const LOCKOUT_DURATION_MS = 30_000;
@@ -100,6 +103,23 @@ export function clearStoredWebAuthnCredId(uid: string): void {
     localStorage.removeItem(safeKey(WEBAUTHN_CRED_PREFIX, uid));
   } catch {
     // Ignore storage errors
+  }
+}
+
+export function getAdminLockPreference(uid: string): AdminLockPreference | null {
+  try {
+    const val = localStorage.getItem(safeKey(LOCK_PREF_PREFIX, uid));
+    return val === 'biometric' || val === 'pin' ? val : null;
+  } catch {
+    return null;
+  }
+}
+
+export function saveAdminLockPreference(uid: string, pref: AdminLockPreference): void {
+  try {
+    localStorage.setItem(safeKey(LOCK_PREF_PREFIX, uid), pref);
+  } catch {
+    // Ignore storage write errors
   }
 }
 
