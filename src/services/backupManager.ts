@@ -348,6 +348,7 @@ export function computeBackupHealthStatus(params: {
   latestTrigger: BackupTrigger | null;
   latestSnapshot: FleetBackupSnapshot | null;
   missedScheduledRun: boolean;
+  missedCloudRun: boolean;
   latest2AmSlotKey: string;
   next2AmLabel: string;
 } {
@@ -379,6 +380,7 @@ export function computeBackupHealthStatus(params: {
     params.cloudSnaps.some((s) => s.scheduleSlot === latestSlot.slotKey);
   const coveredLocal = params.localSnaps.some((s) => s.scheduleSlot === latestSlot.slotKey);
   const missedScheduledRun = params.autoBackup2Am && !coveredCloud && !coveredLocal;
+  const missedCloudRun = params.autoBackup2Am && !coveredCloud;
 
   const nextInfo = getNext2AmIstInfo(now);
 
@@ -389,6 +391,7 @@ export function computeBackupHealthStatus(params: {
     latestTrigger,
     latestSnapshot: newestMerged,
     missedScheduledRun,
+    missedCloudRun,
     latest2AmSlotKey: latestSlot.slotKey,
     next2AmLabel: nextInfo.label,
   };

@@ -32,6 +32,7 @@ interface DashboardViewProps {
   state: AppState;
   currentYm: string;
   isAdmin?: boolean;
+  canAccessAdmin?: boolean;
   canQuickEntry: boolean;
   pace?: TargetPaceMetrics;
   privacyMode?: boolean;
@@ -58,6 +59,7 @@ export function DashboardView({
   state,
   currentYm: _currentYm,
   isAdmin = false,
+  canAccessAdmin,
   canQuickEntry,
   pace: paceProp,
   privacyMode = false,
@@ -257,7 +259,7 @@ export function DashboardView({
       title: 'Live Tracking',
       stat: `${linkedTrackingCount} Vehicle${linkedTrackingCount === 1 ? '' : 's'} Linked`,
     },
-    ...(isAdmin
+    ...(canAccessAdmin ?? isAdmin
       ? [
           {
             id: 'admin' as const,

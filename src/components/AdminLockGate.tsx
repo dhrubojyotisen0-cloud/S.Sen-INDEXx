@@ -1,0 +1,377 @@
+import { useEffect, useState } from 'react';
+import {
+  Fingerprint,
+  KeyRound,
+  Lock,
+  Delete,
+  ArrowLeft,
+  AlertCircle,
+  Loader2,
+} from 'lucide-react';
+import {
+  getPinLockoutRemainingMs,
+  getStoredWebAuthnCredId,
+  hasStoredAdminPin,
+  isPlatformBiometricAvailable,
+  saveAdminPin,
+  verifyAdminPin,
+  verifyWithDeviceBiometric,
+} from '../utils/adminDeviceLock';
+
+interface AdminLockGateProps {
+  uid: string;
+  userName?: string | null;
+  userEmail?: string | null;
+  roleLabel: 'Owner' | 'Manager';
+  onUnlock: () => void;
+  onBack: () => void;
+}
+
+type GateMode = 'biometric' | 'pin_verify' | 'pin_setup' | 'pin_confirm';
+
+const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'] as const;
+
+export function AdminLockGate({
+  uid,
+  userName,
+  userEmail,
+  roleLabel,
+  onUnlock,
+  onBack,
+}: AdminLockGateProps) {
+  const [checkingSupport, setCheckingSupport] = useState(true);
+  const [bioAvailable, setBioAvailable] = useState(false);
+  const [bioRegistered, setBioRegistered] = useState(false);
+  const [bioBusy, setBioBusy] = useState(false);
+  const [mode, setMode] = useState<GateMode>('biometric');
+  const [pin, setPin] = useState('');
+  const [setupPinFirst, setSetupPinFirst] = useState('');
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [infoNote, setInfoNote] = useState<string | null>(null);
+  const [lockoutSecs, setLockoutSecs] = useState(0);
+  const [verifyingPin, setVerifyingPin] = useState(false);
+
+  const hasPin = hasStoredAdminPin(uid);
+
+  useEffect(() => {
+    let active = true;
+    const init = async () => {
+      const supported = await isPlatformBiometricAvailable();
+      const registered = Boolean(getStoredWebAuthnCredId(uid));
+      if (!active) return;
+      setBioAvailable(supported);
+      setBioRegistered(registered);
+      const remaining = getPinLockoutRemainingMs(uid);
+      if (remaining > 0) setLockoutSecs(Math.ceil(remaining / 1000));
+      if (!supported) {
+        setMode(hasStoredAdminPin(uid) ? 'pin_verify' : 'pin_setup');
+        setInfoNote(
+          'Device fingerprint prompt is unavailable in this browser view. Use a 4-digit PIN instead.'
+        );
+      } else {
+        setMode('biometric');
+        setInfoNote(null);
+      }
+      setCheckingSupport(false);
+    };
+    void init();
+    return () => {
+      active = false;
+    };
+  }, [uid]);
+
+  useEffect(() => {
+    if (lockoutSecs <= 0) return;
+    const t = window.setInterval(() => {
+      const rem = getPinLockoutRemainingMs(uid);
+      setLockoutSecs(rem > 0 ? Math.ceil(rem / 1000) : 0);
+    }, 500);
+    return () => window.clearInterval(t);
+  }, [lockoutSecs, uid]);
+
+  const triggerBiometric = async () => {
+    if (bioBusy) return;
+    setErrorMsg(null);
+    setBioBusy(true);
+    try {
+      const res = await verifyWithDeviceBiometric({
+        uid,
+        userName: userName || 'Admin',
+        userEmail: userEmail || '',
+      });
+      if (res.ok) {
+        setBioRegistered(true);
+        onUnlock();
+        return;
+      }
+      setErrorMsg(res.message);
+      if (res.reason === 'iframe_blocked' || res.reason === 'unsupported') {
+        setInfoNote(res.message);
+        setMode(hasStoredAdminPin(uid) ? 'pin_verify' : 'pin_setup');
+      } else if (res.reason === 'not_found') {
+        setBioRegistered(false);
+      }
+    } finally {
+      setBioBusy(false);
+    }
+  };
+
+  const handleOpenPinMode = () => {
+    setErrorMsg(null);
+    setPin('');
+    setSetupPinFirst('');
+    setMode(hasStoredAdminPin(uid) ? 'pin_verify' : 'pin_setup');
+  };
+
+  const handleDigit = (digit: string) => {
+    if (verifyingPin || lockoutSecs > 0) return;
+    setErrorMsg(null);
+    if (pin.length >= 4) return;
+    const nextPin = pin + digit;
+    setPin(nextPin);
+
+    if (nextPin.length === 4) {
+      if (mode === 'pin_setup') {
+        window.setTimeout(() => {
+          setSetupPinFirst(nextPin);
+          setPin('');
+          setMode('pin_confirm');
+        }, 120);
+      } else if (mode === 'pin_confirm') {
+        if (nextPin !== setupPinFirst) {
+          setErrorMsg('PINs did not match. Please try again.');
+          window.setTimeout(() => {
+            setPin('');
+            setSetupPinFirst('');
+            setMode('pin_setup');
+          }, 260);
+          return;
+        }
+        setVerifyingPin(true);
+        void saveAdminPin(uid, nextPin)
+          .then(() => {
+            onUnlock();
+          })
+          .catch(() => {
+            setErrorMsg('Could not save PIN on this device.');
+            setPin('');
+          })
+          .finally(() => setVerifyingPin(false));
+      } else if (mode === 'pin_verify') {
+        setVerifyingPin(true);
+        void verifyAdminPin(uid, nextPin)
+          .then((res) => {
+            if (res.ok) {
+              onUnlock();
+              return;
+            }
+            if (res.lockedMs && res.lockedMs > 0) {
+              setLockoutSecs(Math.ceil(res.lockedMs / 1000));
+            }
+            setErrorMsg(res.message);
+            setPin('');
+          })
+          .finally(() => setVerifyingPin(false));
+      }
+    }
+  };
+
+  const handleBackspace = () => {
+    if (verifyingPin || lockoutSecs > 0) return;
+    setErrorMsg(null);
+    setPin((prev) => prev.slice(0, -1));
+  };
+
+  const heading =
+    mode === 'pin_setup'
+      ? 'Set 4-Digit Admin PIN'
+      : mode === 'pin_confirm'
+      ? 'Confirm 4-Digit PIN'
+      : mode === 'pin_verify'
+      ? 'Enter 4-Digit PIN'
+      : 'Admin Panel Locked';
+
+  const subtitle =
+    mode === 'pin_setup'
+      ? 'Choose a 4-digit fallback PIN for this device.'
+      : mode === 'pin_confirm'
+      ? 'Re-enter your 4-digit PIN to confirm.'
+      : mode === 'pin_verify'
+      ? 'Enter your 4-digit PIN to open Admin Panel.'
+      : bioRegistered
+      ? 'Verify with your device fingerprint or screen lock to continue.'
+      : 'Tap below to link your phone fingerprint or screen lock for Admin Panel.';
+
+  return (
+    <div className="min-h-[65vh] flex items-center justify-center py-6 px-2">
+      <div className="glass-panel w-full max-w-sm rounded-2xl p-6 text-center space-y-5">
+        <div className="flex flex-col items-center gap-3">
+          <div className="pace-tile-surface flex h-14 w-14 items-center justify-center rounded-2xl text-lime-700 dark:text-lime-300">
+            {mode === 'biometric' ? (
+              <Fingerprint className="h-7 w-7" />
+            ) : mode === 'pin_verify' ? (
+              <Lock className="h-6 w-6" />
+            ) : (
+              <KeyRound className="h-6 w-6" />
+            )}
+          </div>
+          <div className="space-y-1">
+            <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
+              {heading}
+            </h2>
+            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-[280px] mx-auto">
+              {subtitle}
+            </p>
+          </div>
+          <span className="inline-flex items-center rounded-md bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
+            {roleLabel} Access
+          </span>
+        </div>
+
+        {infoNote && (
+          <div className="rounded-lg border border-amber-500/30 bg-amber-500/10 px-3 py-2 text-[11px] text-amber-800 dark:text-amber-200 leading-relaxed text-left">
+            {infoNote}
+          </div>
+        )}
+
+        {errorMsg && (
+          <div
+            role="alert"
+            className="flex items-start gap-2 rounded-lg border border-red-500/30 bg-red-500/10 px-3 py-2 text-xs text-red-700 dark:text-red-300 text-left"
+          >
+            <AlertCircle className="h-4 w-4 shrink-0 mt-0.5" />
+            <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {checkingSupport ? (
+          <div className="flex flex-col items-center gap-2 py-6 text-slate-500 dark:text-slate-400">
+            <Loader2 className="h-5 w-5 animate-spin text-emerald-500" />
+            <span className="text-xs">Checking device lock…</span>
+          </div>
+        ) : mode === 'biometric' ? (
+          <div className="space-y-3 pt-1">
+            <button
+              type="button"
+              onClick={() => void triggerBiometric()}
+              disabled={bioBusy}
+              className="glass-btn-accent flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-semibold text-[#0c1206] disabled:opacity-60 cursor-pointer"
+            >
+              {bioBusy ? (
+                <Loader2 className="h-4 w-4 animate-spin" />
+              ) : (
+                <Fingerprint className="h-4 w-4" />
+              )}
+              <span>
+                {bioBusy
+                  ? 'Waiting for device…'
+                  : bioRegistered
+                  ? 'Unlock with Fingerprint / Screen Lock'
+                  : 'Verify with Fingerprint / Screen Lock'}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleOpenPinMode}
+              className="flex w-full items-center justify-center gap-2 rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-2.5 text-sm font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+            >
+              <KeyRound className="h-4 w-4 text-emerald-500" />
+              <span>{hasPin ? 'Use 4-Digit PIN' : 'Set 4-Digit PIN Fallback'}</span>
+            </button>
+
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              Your phone’s own screen lock prompt can verify with fingerprint, Face ID, or your device PIN automatically.
+            </p>
+          </div>
+        ) : (
+          <div className="space-y-4">
+            {/* 4-Digit PIN Dots */}
+            <div className="flex items-center justify-center gap-4 py-1" aria-label={`${pin.length} of 4 digits entered`}>
+              {[0, 1, 2, 3].map((idx) => {
+                const filled = idx < pin.length;
+                return (
+                  <span
+                    key={idx}
+                    className={`h-3.5 w-3.5 rounded-full border transition-all duration-150 ${
+                      filled
+                        ? 'scale-110 border-emerald-400 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]'
+                        : 'border-slate-400/60 dark:border-slate-600 bg-transparent'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+
+            {lockoutSecs > 0 && (
+              <p className="text-xs font-medium text-red-600 dark:text-red-400">
+                Try again in {lockoutSecs}s
+              </p>
+            )}
+
+            {/* Numeric Keypad */}
+            <div className="grid grid-cols-3 gap-2.5 max-w-[240px] mx-auto">
+              {KEYPAD_KEYS.map((key, i) => {
+                if (key === '') {
+                  return <div key={`empty-${i}`} />;
+                }
+                if (key === 'del') {
+                  return (
+                    <button
+                      key="del"
+                      type="button"
+                      onClick={handleBackspace}
+                      disabled={verifyingPin || lockoutSecs > 0 || pin.length === 0}
+                      aria-label="Delete digit"
+                      className="flex h-12 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors cursor-pointer"
+                    >
+                      <Delete className="h-4 w-4" />
+                    </button>
+                  );
+                }
+                return (
+                  <button
+                    key={key}
+                    type="button"
+                    onClick={() => handleDigit(key)}
+                    disabled={verifyingPin || lockoutSecs > 0}
+                    className="flex h-12 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-lg font-semibold font-mono text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors cursor-pointer"
+                  >
+                    {key}
+                  </button>
+                );
+              })}
+            </div>
+
+            {bioAvailable && (
+              <button
+                type="button"
+                onClick={() => {
+                  setErrorMsg(null);
+                  setPin('');
+                  setSetupPinFirst('');
+                  setMode('biometric');
+                }}
+                className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
+              >
+                <Fingerprint className="h-3.5 w-3.5" />
+                <span>Use Fingerprint / Screen Lock</span>
+              </button>
+            )}
+          </div>
+        )}
+
+        <div className="border-t border-slate-200 dark:border-slate-800 pt-3">
+          <button
+            type="button"
+            onClick={onBack}
+            className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600 dark:text-slate-400 hover:text-slate-900 dark:hover:text-slate-100 transition-colors cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back to Dashboard</span>
+          </button>
+        </div>
+      </div>
+    </div>
+  );
+}

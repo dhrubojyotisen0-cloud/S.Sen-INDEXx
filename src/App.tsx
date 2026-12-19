@@ -22,6 +22,7 @@ import {
   User,
   Users,
   ShieldCheck,
+  Lock,
   Bell,
   MapPin,
   EyeOff,
@@ -139,6 +140,7 @@ import { VehicleDocumentsPanel } from './components/VehicleDocumentsPanel';
 import { LiveTrackingView } from './components/LiveTrackingView';
 import { UsersView } from './components/UsersView';
 import { AdminView } from './components/AdminView';
+import { AdminLockGate } from './components/AdminLockGate';
 import { LoginModal } from './components/LoginModal';
 import { SettingsModal } from './components/SettingsModal';
 import { BackupManagerPanel } from './components/BackupManagerPanel';
@@ -446,7 +448,10 @@ export default function App() {
   } | null>(null);
   const [noticeMsg, setNoticeMsg] = useState<string | null>(null);
   const [confirmState, setConfirmState] = useState<{
+    title?: string;
     message: string;
+    confirmLabel?: string;
+    danger?: boolean;
     action: () => void;
   } | null>(null);
 
@@ -487,8 +492,10 @@ export default function App() {
   const userRole = realRole;
   const realIsAdmin = realRole === 'owner';
   const isAdmin = realIsAdmin && !privacyMode;
+  const canAccessAdminPanel = (realIsAdmin || realRole === 'manager') && !privacyMode;
   const canQuickEntry = realRole === 'manager' || realIsAdmin;
   const canEditDocs = realRole === 'manager' || isAdmin;
+  const [adminUnlocked, setAdminUnlocked] = useState(false);
 
   const togglePrivacyMode = () => {
     setPrivacyMode((prev) => {
@@ -663,14 +670,28 @@ export default function App() {
   // Redirect away from admin-only or quick-entry views if user lacks access or turns on Privacy Mode
   useEffect(() => {
     if (!authReady) return;
-    if ((!effectiveUid || (cloudReady && !isAdmin)) && (page === 'admin' || page === 'users')) {
+    if ((!effectiveUid || (cloudReady && !isAdmin)) && page === 'users') {
+      replacePageHistory('home');
+      setPage('home');
+    } else if ((!effectiveUid || (cloudReady && !canAccessAdminPanel)) && page === 'admin') {
       replacePageHistory('home');
       setPage('home');
     } else if (cloudReady && !canQuickEntry && page === 'quick') {
       replacePageHistory('home');
       setPage('home');
     }
-  }, [authReady, effectiveUid, cloudReady, isAdmin, canQuickEntry, page]);
+  }, [authReady, effectiveUid, cloudReady, isAdmin, canAccessAdminPanel, canQuickEntry, page]);
+
+  // Auto re-lock Admin Panel when leaving the page, switching accounts, or enabling Privacy Mode
+  useEffect(() => {
+    if (page !== 'admin' || !canAccessAdminPanel || !effectiveUid) {
+      setAdminUnlocked(false);
+    }
+  }, [page, canAccessAdminPanel, effectiveUid]);
+
+  useEffect(() => {
+    setAdminUnlocked(false);
+  }, [effectiveUid]);
 
   // Remember the previously used account role whenever the active account changes
   useEffect(() => {
@@ -1450,52 +1471,135 @@ export default function App() {
     }
   };
 
-  // Missed 2:00 AM IST catch-up backup check + live 2:00 AM scheduler while app is open
+  const createBackupSnapshotRef = useRef(createBackupSnapshot);
+  createBackupSnapshotRef.current = createBackupSnapshot;
+  const backupMetaRef = useRef(backupMeta);
+  backupMetaRef.current = backupMeta;
+  const cloudBackupsRef = useRef(cloudBackups);
+  cloudBackupsRef.current = cloudBackups;
+  const localSnapshotsRef = useRef(localSnapshots);
+  localSnapshotsRef.current = localSnapshots;
+  const backupBusyRef = useRef(backupBusy);
+  backupBusyRef.current = backupBusy;
+
+  // Missed 2:00 AM IST catch-up backup check + live recurring 2:00 AM IST scheduler
   useEffect(() => {
     if (!cloudReady || !bootDone || !autoBackup2Am || !effectiveUid) return;
     if (user && !realIsAdmin) return;
 
-    if (backupHealth.missedScheduledRun && !backupBusy) {
-      const slot = backupHealth.latest2AmSlotKey;
-      if (autoBackupInFlightSlotRef.current !== slot) {
-        autoBackupInFlightSlotRef.current = slot;
-        void createBackupSnapshot('catchup', slot).finally(() => {
-          autoBackupInFlightSlotRef.current = null;
-        });
-      }
+    const canSyncCloud = Boolean(isOnline && uid && emailVerified && realIsAdmin);
+
+    const runSlotCatchupIfNeeded = (trigger: BackupTrigger) => {
+      if (backupBusyRef.current) return;
+      const latestSlot = getLatest2AmIstSlot();
+      const hasCloud =
+        backupMetaRef.current.lastBackupSlot === latestSlot.slotKey ||
+        cloudBackupsRef.current.some((s) => s.scheduleSlot === latestSlot.slotKey);
+      const hasLocal = localSnapshotsRef.current.some(
+        (s) => s.scheduleSlot === latestSlot.slotKey
+      );
+      const needsRun = canSyncCloud ? !hasCloud : !hasCloud && !hasLocal;
+      if (!needsRun) return;
+      if (autoBackupInFlightSlotRef.current === latestSlot.slotKey) return;
+      autoBackupInFlightSlotRef.current = latestSlot.slotKey;
+      void createBackupSnapshotRef.current(trigger, latestSlot.slotKey).finally(() => {
+        autoBackupInFlightSlotRef.current = null;
+      });
+    };
+
+    const needsInitialCatchup = canSyncCloud
+      ? backupHealth.missedCloudRun
+      : backupHealth.missedScheduledRun;
+    if (needsInitialCatchup) {
+      runSlotCatchupIfNeeded('catchup');
     }
 
-    const next2Am = getNext2AmIstInfo();
-    const timerDelay = Math.min(next2Am.delayMs, 2_147_000_000);
-    const timer = window.setTimeout(() => {
-      const latestSlot = getLatest2AmIstSlot();
-      void createBackupSnapshot('auto_2am', latestSlot.slotKey);
-    }, timerDelay);
+    let timer: number | null = null;
+    let cancelled = false;
 
-    return () => window.clearTimeout(timer);
+    const scheduleNext2Am = () => {
+      if (cancelled) return;
+      const next2Am = getNext2AmIstInfo();
+      const timerDelay = Math.min(next2Am.delayMs, 2_147_000_000);
+      timer = window.setTimeout(() => {
+        if (cancelled) return;
+        runSlotCatchupIfNeeded('auto_2am');
+        scheduleNext2Am();
+      }, timerDelay);
+    };
+
+    scheduleNext2Am();
+
+    const handleWakeCheck = () => {
+      if (document.visibilityState === 'visible') {
+        runSlotCatchupIfNeeded('catchup');
+      }
+    };
+
+    document.addEventListener('visibilitychange', handleWakeCheck);
+    window.addEventListener('focus', handleWakeCheck);
+
+    return () => {
+      cancelled = true;
+      if (timer !== null) window.clearTimeout(timer);
+      document.removeEventListener('visibilitychange', handleWakeCheck);
+      window.removeEventListener('focus', handleWakeCheck);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
     cloudReady,
     bootDone,
     autoBackup2Am,
+    isOnline,
+    uid,
+    emailVerified,
     backupHealth.missedScheduledRun,
+    backupHealth.missedCloudRun,
     backupHealth.latest2AmSlotKey,
     effectiveUid,
     realIsAdmin,
   ]);
 
   const handleToggleAutoBackup2Am = () => {
-    const next = !autoBackup2Am;
-    saveLocalAutoBackup2Am(next);
-    setBackupMeta((prev) => ({ ...prev, autoBackup2Am: next }));
-    if (isOnline && uid && emailVerified && realIsAdmin) {
-      runCloudWrite(() => updateAutoBackupConfigCloud(next));
+    if (user && !realIsAdmin) {
+      setNoticeMsg('Only the Admin account can change backend Backup settings.');
+      return;
     }
-    setNoticeMsg(
-      next
-        ? 'Daily Auto-Backup at 2:00 AM IST enabled (runs automatic catch-up on app open if missed).'
-        : 'Daily Auto-Backup at 2:00 AM IST paused.'
-    );
+    const previous = autoBackup2Am;
+    const next = !previous;
+    setConfirmState({
+      title: next ? 'Enable Backup' : 'Turn Off Backup',
+      message: next
+        ? 'Enable daily automatic backup at 2:00 AM IST? Your data will be saved to the cloud backend every night.'
+        : 'Daily automatic backup at 2:00 AM IST is currently enabled. Are you sure you want to turn it off?',
+      confirmLabel: 'OK',
+      danger: !next,
+      action: () => {
+        saveLocalAutoBackup2Am(next);
+        setBackupMeta((prev) => ({ ...prev, autoBackup2Am: next }));
+        if (isOnline && uid && emailVerified && realIsAdmin) {
+          void updateAutoBackupConfigCloud(next).catch((err) => {
+            if (isLikelyNetworkOfflineError(err)) return;
+            saveLocalAutoBackup2Am(previous);
+            setBackupMeta((prev) => ({ ...prev, autoBackup2Am: previous }));
+            if (err instanceof Error) {
+              try {
+                const parsed = JSON.parse(err.message);
+                if (parsed && parsed.operationType) {
+                  setSyncError(err);
+                  return;
+                }
+              } catch {
+                // Non-Firestore JSON error
+              }
+              setNoticeMsg(err.message);
+            } else {
+              setNoticeMsg('Failed to save backup setting to backend.');
+            }
+          });
+        }
+      },
+    });
   };
 
   const handleRestoreBackupState = (nextState: AppState, label: string) => {
@@ -2268,8 +2372,10 @@ export default function App() {
     { id: 'docs', label: 'mParivahan', icon: LayoutDashboard, logoVariant: 'docs' },
     { id: 'tracking', label: 'Live Tracking', icon: MapPin, logoVariant: 'tracking' },
     ...(isAdmin
+      ? [{ id: 'users' as const, label: 'Users', icon: Users }]
+      : []),
+    ...(canAccessAdminPanel
       ? [
-          { id: 'users' as const, label: 'Users', icon: Users },
           {
             id: 'admin' as const,
             label: 'Admin Panel',
@@ -2494,11 +2600,12 @@ export default function App() {
           className="flex-1 w-full max-w-[1200px] mx-auto p-4 sm:p-6 overflow-x-clip"
         >
           <div key={page} className="view-enter">
-          {(page === 'home' || ((page === 'users' || page === 'admin') && !isAdmin)) && (
+          {(page === 'home' || (page === 'users' && !isAdmin) || (page === 'admin' && !canAccessAdminPanel)) && (
             <DashboardView
               state={state}
               currentYm={ym}
               isAdmin={isAdmin}
+              canAccessAdmin={canAccessAdminPanel}
               canQuickEntry={canQuickEntry}
               pace={paceMetrics}
               privacyMode={privacyMode}
@@ -2691,8 +2798,38 @@ export default function App() {
             </div>
           )}
 
-          {page === 'admin' && isAdmin && (
-            <AdminView
+          {page === 'admin' && canAccessAdminPanel && !adminUnlocked && effectiveUid && (
+            <AdminLockGate
+              uid={effectiveUid}
+              userName={user?.displayName || cachedProfile?.displayName}
+              userEmail={user?.email || cachedProfile?.email}
+              roleLabel={realIsAdmin ? 'Owner' : 'Manager'}
+              onUnlock={() => setAdminUnlocked(true)}
+              onBack={() => navigate('home')}
+            />
+          )}
+
+          {page === 'admin' && canAccessAdminPanel && adminUnlocked && (
+            <div className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 px-3.5 py-2">
+                <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
+                  <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
+                  <span>
+                    {realIsAdmin
+                      ? 'Owner Admin Panel unlocked'
+                      : 'Manager Access — Owner permissions apply to protected backend changes'}
+                  </span>
+                </span>
+                <button
+                  type="button"
+                  onClick={() => setAdminUnlocked(false)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+                >
+                  <Lock className="h-3.5 w-3.5 text-emerald-500" />
+                  <span>Lock Panel</span>
+                </button>
+              </div>
+              <AdminView
               state={state}
               backupSnapshots={backupSnapshots}
               backupLatestAt={backupHealth.latestBackupAt}
@@ -2867,6 +3004,7 @@ export default function App() {
               onConfirm={(message, action) => setConfirmState({ message, action })}
               onNotice={setNoticeMsg}
             />
+            </div>
           )}
           </div>
         </main>
@@ -3012,7 +3150,10 @@ export default function App() {
 
       <ConfirmDialog
         open={Boolean(confirmState)}
+        title={confirmState?.title}
         message={confirmState?.message || ''}
+        confirmLabel={confirmState?.confirmLabel}
+        danger={confirmState?.danger}
         onConfirm={() => {
           confirmState?.action();
           setConfirmState(null);

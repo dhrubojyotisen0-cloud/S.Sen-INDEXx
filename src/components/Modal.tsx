@@ -92,6 +92,7 @@ export function Modal({
 
 interface ConfirmDialogProps {
   open: boolean;
+  title?: string;
   message: string;
   confirmLabel?: string;
   danger?: boolean;
@@ -101,6 +102,7 @@ interface ConfirmDialogProps {
 
 export function ConfirmDialog({
   open,
+  title = 'Confirm Action',
   message,
   confirmLabel = 'Confirm',
   danger = true,
@@ -108,7 +110,7 @@ export function ConfirmDialog({
   onCancel,
 }: ConfirmDialogProps) {
   return (
-    <Modal open={open} onClose={onCancel} title="Confirm Action" maxWidthClass="max-w-sm">
+    <Modal open={open} onClose={onCancel} title={title} maxWidthClass="max-w-sm">
       <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed mb-5">
         {message}
       </p>
