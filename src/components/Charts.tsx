@@ -1,8 +1,10 @@
-import { useState } from 'react';
+import { useState, type SyntheticEvent } from 'react';
 import { formatCurrency, maskCurrency } from '../data/seed';
 
 export interface ChartSegment {
+  id?: string;
   label: string;
+  fullLabel?: string;
   value: number;
   color: string;
 }
@@ -12,6 +14,9 @@ interface DonutChartProps {
   totalLabel?: string;
   size?: number;
   privacyMode?: boolean;
+  showLegend?: boolean;
+  segmentActionLabel?: string;
+  onSegmentAction?: (segment: ChartSegment, event: SyntheticEvent) => void;
 }
 
 export function DonutChart({
@@ -19,6 +24,9 @@ export function DonutChart({
   totalLabel = 'Total',
   size = 176,
   privacyMode = false,
+  showLegend = true,
+  segmentActionLabel = 'Show all',
+  onSegmentAction,
 }: DonutChartProps) {
   const [selectedLabel, setSelectedLabel] = useState<string | null>(null);
   const total = segments.reduce((sum, s) => sum + s.value, 0);
@@ -97,8 +105,8 @@ export function DonutChart({
                   tabIndex={0}
                   aria-label={
                     privacyMode
-                      ? `${seg.label}: ${maskCurrency(seg.value)} (${(pct * 100).toFixed(1)}%)`
-                      : `${seg.label}: Rs ${formatCurrency(seg.value)} (${(pct * 100).toFixed(1)}%)`
+                      ? `${seg.fullLabel ?? seg.label}: ${maskCurrency(seg.value)} (${(pct * 100).toFixed(1)}%)`
+                      : `${seg.fullLabel ?? seg.label}: Rs ${formatCurrency(seg.value)} (${(pct * 100).toFixed(1)}%)`
                   }
                   onKeyDown={(e) => {
                     if (e.key === 'Enter' || e.key === ' ') {
@@ -150,15 +158,26 @@ export function DonutChart({
                 style={{ backgroundColor: activeSeg.color }}
               />
               <span className="font-mono font-semibold text-slate-900 dark:text-slate-100 truncate">
-                {activeSeg.label}
+                {activeSeg.fullLabel ?? activeSeg.label}
               </span>
             </div>
             <button
               type="button"
-              onClick={() => setSelectedLabel(null)}
-              className="text-[11px] font-medium text-lime-700 dark:text-lime-300 hover:underline shrink-0"
+              onClick={(e) => {
+                if (onSegmentAction) {
+                  onSegmentAction(activeSeg, e);
+                } else {
+                  setSelectedLabel(null);
+                }
+              }}
+              className="text-[11px] font-semibold hover:underline shrink-0 cursor-pointer"
+              style={onSegmentAction ? { color: activeSeg.color } : undefined}
             >
-              Show all
+              {onSegmentAction ? (
+                <span>{segmentActionLabel}</span>
+              ) : (
+                <span className="text-lime-700 dark:text-lime-300">Show all</span>
+              )}
             </button>
           </div>
           <div className="flex items-center justify-between gap-2 text-slate-600 dark:text-slate-300">
@@ -172,46 +191,50 @@ export function DonutChart({
         </div>
       ) : (
         <p className="text-[11px] text-slate-500 dark:text-slate-400">
-          Tap any slice or item below to inspect contribution
+          {showLegend
+            ? 'Tap any slice or item below to inspect contribution'
+            : 'Tap any slice to inspect contribution'}
         </p>
       )}
 
-      <div className="w-full space-y-1">
-        {segments.map((seg) => {
-          const pct = total > 0 ? ((seg.value / total) * 100).toFixed(1) : '0.0';
-          const isSelected = activeSeg?.label === seg.label;
-          return (
-            <button
-              key={seg.label}
-              type="button"
-              onMouseDown={(e) => e.preventDefault()}
-              onClick={(e) => {
-                e.currentTarget.blur();
-                toggleSelect(seg.label);
-              }}
-              style={{ WebkitTapHighlightColor: 'transparent' }}
-              className={`w-full flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors text-left outline-none focus:outline-none focus-visible:outline-none ${
-                isSelected
-                  ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-semibold'
-                  : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-700 dark:text-slate-300'
-              }`}
-            >
-              <div className="flex items-center gap-2 min-w-0">
-                <span
-                  className="h-2.5 w-2.5 shrink-0 rounded-sm"
-                  style={{ backgroundColor: seg.color }}
-                />
-                <span className="truncate font-medium">{seg.label}</span>
-              </div>
-              <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400 shrink-0">
-                {privacyMode
-                  ? `${maskCurrency(seg.value)} · ${pct}%`
-                  : `Rs ${formatCurrency(seg.value)} · ${pct}%`}
-              </span>
-            </button>
-          );
-        })}
-      </div>
+      {showLegend && (
+        <div className="w-full space-y-1">
+          {segments.map((seg) => {
+            const pct = total > 0 ? ((seg.value / total) * 100).toFixed(1) : '0.0';
+            const isSelected = activeSeg?.label === seg.label;
+            return (
+              <button
+                key={seg.label}
+                type="button"
+                onMouseDown={(e) => e.preventDefault()}
+                onClick={(e) => {
+                  e.currentTarget.blur();
+                  toggleSelect(seg.label);
+                }}
+                style={{ WebkitTapHighlightColor: 'transparent' }}
+                className={`w-full flex items-center justify-between gap-2 rounded-md px-2 py-1.5 text-xs transition-colors text-left outline-none focus:outline-none focus-visible:outline-none ${
+                  isSelected
+                    ? 'bg-slate-100 dark:bg-slate-800 text-slate-900 dark:text-slate-100 font-semibold'
+                    : 'hover:bg-slate-50 dark:hover:bg-slate-800/50 text-slate-700 dark:text-slate-300'
+                }`}
+              >
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className="h-2.5 w-2.5 shrink-0 rounded-sm"
+                    style={{ backgroundColor: seg.color }}
+                  />
+                  <span className="truncate font-medium">{seg.fullLabel ?? seg.label}</span>
+                </div>
+                <span className="font-mono tabular-nums text-slate-600 dark:text-slate-400 shrink-0">
+                  {privacyMode
+                    ? `${maskCurrency(seg.value)} · ${pct}%`
+                    : `Rs ${formatCurrency(seg.value)} · ${pct}%`}
+                </span>
+              </button>
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }

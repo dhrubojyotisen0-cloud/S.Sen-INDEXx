@@ -10,6 +10,7 @@ import {
   maskDigits,
 } from '../data/seed';
 import { computeRevenuePaceAlert } from '../utils/fleetAlerts';
+import { lerpHex } from '../utils/targetPaceColor';
 import { DonutChart } from './Charts';
 import { OdometerNumber } from './OdometerNumber';
 
@@ -17,29 +18,48 @@ interface RevenueViewProps {
   state: AppState;
   year: number;
   privacyMode?: boolean;
+  paceMix?: number;
   onChangeYear: (year: number) => void;
   onOpenMonth: (ym: string, event?: SyntheticEvent) => void;
 }
 
-const MONTH_PALETTE = [
-  '#a3e635',
-  '#22c55e',
-  '#eab308',
+const DONUT_GREEN_PALETTE = [
   '#10b981',
   '#84cc16',
-  '#f59e0b',
-  '#16a34a',
-  '#ca8a04',
-  '#65a30d',
+  '#22c55e',
   '#14b8a6',
-  '#f97316',
   '#4ade80',
+  '#059669',
 ];
+
+const DONUT_AMBER_PALETTE = [
+  '#f59e0b',
+  '#eab308',
+  '#fb923c',
+  '#facc15',
+  '#f97316',
+  '#d97706',
+];
+
+const DONUT_RED_PALETTE = [
+  '#dc2626',
+  '#ef4444',
+  '#e11d48',
+  '#f43f5e',
+  '#b91c1c',
+  '#fb7185',
+];
+
+function lerpThemeRamp(green: string, amber: string, red: string, t: number): string {
+  const k = Math.min(1, Math.max(0, t));
+  return k <= 0.5 ? lerpHex(green, amber, k * 2) : lerpHex(amber, red, (k - 0.5) * 2);
+}
 
 export function RevenueView({
   state,
   year,
   privacyMode = false,
+  paceMix = 0,
   onChangeYear,
   onOpenMonth,
 }: RevenueViewProps) {
@@ -128,6 +148,12 @@ export function RevenueView({
   const now = new Date();
   const isCurrentYear = year === now.getFullYear();
   const revenuePace = isCurrentYear ? computeRevenuePaceAlert(state, now) : null;
+
+  // Theme-synced bar & legend colors (green/lime on track -> yellow/orange warming -> red behind target)
+  const metBarColor = lerpThemeRamp('#10b981', '#f59e0b', '#dc2626', paceMix);
+  const metBarSelectedColor = lerpThemeRamp('#34d399', '#fbbf24', '#ef4444', paceMix);
+  const belowBarColor = lerpThemeRamp('#a3e635', '#fb923c', '#f87171', paceMix);
+  const belowBarSelectedColor = lerpThemeRamp('#bef264', '#fdba74', '#fb7185', paceMix);
 
   return (
     <div className="space-y-5">
@@ -319,29 +345,32 @@ export function RevenueView({
                     >
                       <div className="w-full flex-1 flex items-end">
                         <div
-                          className={`w-full rounded-t transition-[height,background-color] duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${
+                          className={`w-full rounded-t transition-[height,opacity,background-color] duration-700 ease-[cubic-bezier(0.16,1,0.3,1)] ${
                             val === 0
                               ? 'bg-slate-100 dark:bg-slate-800/60 h-[3px]'
-                              : metTarget
-                              ? isSelected
-                                ? 'bg-emerald-500 dark:bg-emerald-400'
-                                : 'bg-emerald-500/70 dark:bg-emerald-500/65 group-hover:bg-emerald-500'
                               : isSelected
-                              ? 'bg-lime-400 dark:bg-lime-300'
-                              : 'bg-lime-500/75 dark:bg-lime-400/65 group-hover:bg-lime-400'
+                              ? 'opacity-100'
+                              : 'opacity-75 group-hover:opacity-100'
                           }`}
                           style={
                             val > 0
                               ? {
                                   height: `${barsMounted ? heightPct : 0}%`,
                                   transitionDelay: `${idx * 25}ms`,
+                                  backgroundColor: metTarget
+                                    ? isSelected
+                                      ? metBarSelectedColor
+                                      : metBarColor
+                                    : isSelected
+                                    ? belowBarSelectedColor
+                                    : belowBarColor,
                                 }
                               : undefined
                           }
                         />
                       </div>
                       <span
-                        className={`mt-1.5 text-[10px] font-mono ${
+                        className={`mt-1.5 text-[11px] font-mono ${
                           isSelected
                             ? 'font-bold text-slate-900 dark:text-slate-100'
                             : 'text-slate-500 dark:text-slate-400'
@@ -357,11 +386,17 @@ export function RevenueView({
 
             <div className="mt-1 flex items-center justify-between text-[11px] text-slate-500 dark:text-slate-400">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-xs bg-emerald-500" />
+                <span
+                  className="h-2 w-2 rounded-xs transition-colors duration-500"
+                  style={{ backgroundColor: metBarColor }}
+                />
                 Target met
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2 w-2 rounded-xs bg-lime-400" />
+                <span
+                  className="h-2 w-2 rounded-xs transition-colors duration-500"
+                  style={{ backgroundColor: belowBarColor }}
+                />
                 Below target
               </span>
             </div>
@@ -376,13 +411,31 @@ export function RevenueView({
             </h3>
             <DonutChart
               privacyMode={privacyMode}
+              showLegend={false}
               totalLabel={`${year} Total`}
+              segmentActionLabel="Show more"
+              onSegmentAction={(seg, event) => {
+                if (seg.id) {
+                  onOpenMonth(seg.id, event);
+                }
+              }}
               segments={monthlyTotals
-                .map((val, idx) => ({
-                  label: MONTHS[idx].slice(0, 3),
-                  value: val,
-                  color: MONTH_PALETTE[idx],
-                }))
+                .map((val, idx) => {
+                  const paletteIdx = idx % DONUT_GREEN_PALETTE.length;
+                  const color = lerpThemeRamp(
+                    DONUT_GREEN_PALETTE[paletteIdx],
+                    DONUT_AMBER_PALETTE[paletteIdx],
+                    DONUT_RED_PALETTE[paletteIdx],
+                    paceMix
+                  );
+                  return {
+                    id: `${year}-${String(idx + 1).padStart(2, '0')}`,
+                    label: MONTHS[idx].slice(0, 3),
+                    fullLabel: MONTHS[idx],
+                    value: val,
+                    color,
+                  };
+                })
                 .filter((s) => s.value > 0)}
             />
           </div>

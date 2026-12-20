@@ -6,9 +6,10 @@ import { ModuleLogo } from './ModuleLogo';
 
 interface LiveTrackingViewProps {
   state: AppState;
+  paceMix?: number;
 }
 
-export function LiveTrackingView({ state }: LiveTrackingViewProps) {
+export function LiveTrackingView({ state, paceMix = 0 }: LiveTrackingViewProps) {
   const [query, setQuery] = useState('');
 
   const registeredVehicles = useMemo(
@@ -39,7 +40,7 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
       <section className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-4">
           <div className="flex items-center gap-3.5 min-w-0">
-            <ModuleLogo variant="tracking" size="md" />
+            <ModuleLogo variant="tracking" size="md" paceMix={paceMix} />
             <div className="min-w-0">
               <h2 className="text-base sm:text-lg font-bold text-white">
                 Live Tracking
@@ -120,7 +121,7 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
                     target="_blank"
                     rel="noopener noreferrer"
                     aria-label={`Track ${v.n} live location`}
-                    className="absolute inset-0 z-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-sky-500/60"
+                    className="absolute inset-0 z-0 rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-lime-500/60"
                   />
                 )}
 
@@ -155,7 +156,7 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
                         resolved?.shareKind === 'shared'
                           ? 'border-emerald-500/35 bg-emerald-500/15 text-emerald-600 dark:text-emerald-300'
                           : resolved
-                          ? 'border-sky-500/35 bg-sky-500/15 text-sky-600 dark:text-sky-300'
+                          ? 'border-amber-500/35 bg-amber-500/15 text-amber-700 dark:text-amber-300'
                           : 'border-slate-300/70 dark:border-slate-700/80 bg-slate-100/80 dark:bg-slate-800/70 text-slate-400 dark:text-slate-500'
                       }`}
                     >
@@ -166,7 +167,7 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
                   {gmail && (
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="inline-flex max-w-full items-center gap-1.5 text-xs text-slate-600 dark:text-slate-300">
-                        <Mail className="h-3.5 w-3.5 shrink-0 text-sky-600 dark:text-sky-400" />
+                        <Mail className="h-3.5 w-3.5 shrink-0 text-emerald-600 dark:text-emerald-400" />
                         <span className="truncate font-mono">{gmail}</span>
                       </div>
                       {resolved?.accountUrl && (
@@ -174,7 +175,7 @@ export function LiveTrackingView({ state }: LiveTrackingViewProps) {
                           href={resolved.accountUrl}
                           target="_blank"
                           rel="noopener noreferrer"
-                          className="pointer-events-auto relative z-10 inline-flex items-center gap-1 text-[11px] font-semibold text-sky-700 dark:text-sky-300 hover:underline whitespace-nowrap shrink-0"
+                          className="pointer-events-auto relative z-10 inline-flex items-center gap-1 text-[11px] font-semibold text-lime-700 dark:text-lime-300 hover:underline whitespace-nowrap shrink-0"
                         >
                           <span>Owner Login</span>
                           <ExternalLink className="h-3 w-3 shrink-0" />

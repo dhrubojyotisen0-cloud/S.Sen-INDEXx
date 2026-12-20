@@ -2,11 +2,9 @@ import React, { useEffect, useMemo, useRef, useState } from 'react';
 import {
   Pencil,
   Trash2,
-  ArrowLeft,
-  MapPin,
   ExternalLink,
   Users,
-  Zap,
+  ChevronRight,
   Plus,
 } from 'lucide-react';
 import type {
@@ -36,8 +34,11 @@ import {
 } from '../utils/trackingUrl';
 import { Modal } from './Modal';
 import { BackupManagerPanel } from './BackupManagerPanel';
+import { GoogleSheetsBackupPanel } from './GoogleSheetsBackupPanel';
+import { StorageAnalyticsPanel } from './StorageAnalyticsPanel';
 import { ModuleLogo, type ModuleLogoVariant } from './ModuleLogo';
 import { UsersView } from './UsersView';
+import { pushBackOverlay } from '../utils/appHistory';
 
 type AdminBoardId = 'inc' | 'rev' | 'tracking' | 'quick' | 'backup' | 'users';
 
@@ -180,6 +181,17 @@ export function AdminView({
       setActiveBoard(null);
     }
   }, [isOwner, activeBoard]);
+
+  // Push a history entry while an Admin sub-section is open so device/browser Back
+  // returns to the Admin Panel dashboard first instead of jumping straight to the main Dashboard.
+  const isBoardOpen = isOwner && activeBoard !== null;
+  useEffect(() => {
+    if (!isBoardOpen) return;
+    return pushBackOverlay(() => {
+      setActiveBoard(null);
+      window.scrollTo({ top: 0, behavior: 'smooth' });
+    });
+  }, [isBoardOpen]);
 
   const openBoard = (id: AdminBoardId) => {
     if (!isOwner) return;
@@ -334,9 +346,8 @@ export function AdminView({
   const baseBoards: Array<{
     id: AdminBoardId;
     title: string;
-    logoVariant?: ModuleLogoVariant;
-    customIcon?: 'quick' | 'users';
-    summary: string;
+    logoVariant: ModuleLogoVariant;
+    summary?: string;
   }> = [
     {
       id: 'inc',
@@ -362,21 +373,20 @@ export function AdminView({
     {
       id: 'quick',
       title: 'Quick Entry',
-      customIcon: 'quick',
+      logoVariant: 'quick',
       summary: `${qf.v.length} vehicle${qf.v.length === 1 ? '' : 's'} · ${qf.a.length} amount${qf.a.length === 1 ? '' : 's'} (${qf.a.slice(0, 4).join(', ')}${qf.a.length > 4 ? '…' : ''})`,
     },
     {
       id: 'backup',
       title: 'Backup',
-      logoVariant: 'admin',
-      summary: `Daily 2:00 AM IST backup ${autoBackup2Am ? 'On' : 'Off'} · ${backupSnapshots.length} snapshot${backupSnapshots.length === 1 ? '' : 's'}`,
+      logoVariant: 'backup',
     },
     ...(isOwner
       ? [
           {
             id: 'users' as const,
             title: 'Users',
-            customIcon: 'users' as const,
+            logoVariant: 'users' as const,
             summary:
               members.length > 0
                 ? `${members.length} member${members.length === 1 ? '' : 's'} · ${managerCount} Manager · ${viewerCount} View Only`
@@ -509,30 +519,14 @@ export function AdminView({
     setQfModal(null);
   };
 
-  const renderBoardIcon = (board: (typeof boards)[number]) => {
-    if (board.logoVariant) {
-      return (
-        <ModuleLogo
-          variant={board.logoVariant}
-          size="md"
-          paceMix={paceMix}
-          className="shrink-0"
-        />
-      );
-    }
-    if (board.customIcon === 'quick') {
-      return (
-        <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-lime-500/35 bg-lime-500/15 text-lime-700 dark:text-lime-300">
-          <Zap className="h-5 w-5" />
-        </div>
-      );
-    }
-    return (
-      <div className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl border border-emerald-500/30 bg-emerald-500/12 text-emerald-600 dark:text-emerald-400">
-        <Users className="h-5 w-5" />
-      </div>
-    );
-  };
+  const renderBoardIcon = (board: (typeof boards)[number]) => (
+    <ModuleLogo
+      variant={board.logoVariant}
+      size="md"
+      paceMix={paceMix}
+      className="shrink-0"
+    />
+  );
 
   return (
     <div className="space-y-5 max-w-5xl">
@@ -545,43 +539,59 @@ export function AdminView({
             </h2>
             <p className="mt-0.5 text-xs text-slate-500 dark:text-slate-400">
               {isOwner
-                ? 'Tap Edit on any section to update its settings and records.'
+                ? 'Tap any section to open and edit its settings and records.'
                 : 'Read-only overview. Only the Owner can edit settings — use Quick Entry or Due List to submit entries.'}
             </p>
           </div>
 
           <div className="divide-y divide-slate-200/80 dark:divide-slate-800/80">
-            {boards.map((board) => (
-              <div
-                key={board.id}
-                className="flex items-center justify-between gap-4 px-5 py-4 hover:bg-slate-50/70 dark:hover:bg-slate-800/35 transition-colors"
-              >
-                <div className="flex items-center gap-3.5 min-w-0">
-                  {renderBoardIcon(board)}
+            {boards.map((board) =>
+              isOwner ? (
+                <button
+                  key={board.id}
+                  type="button"
+                  onClick={() => openBoard(board.id)}
+                  className="group w-full flex items-center justify-between gap-4 px-5 py-4 text-left hover:bg-slate-50/80 dark:hover:bg-slate-800/40 active:bg-slate-100/80 dark:active:bg-slate-800/60 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    {renderBoardIcon(board)}
 
-                  <div className="min-w-0">
-                    <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
-                      {board.title}
-                    </h3>
-                    <p className="mt-0.5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 truncate">
-                      {board.summary}
-                    </p>
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 group-hover:text-emerald-700 dark:group-hover:text-emerald-300 transition-colors truncate">
+                        {board.title}
+                      </h3>
+                      {board.summary && (
+                        <p className="mt-0.5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 truncate">
+                          {board.summary}
+                        </p>
+                      )}
+                    </div>
+                  </div>
+
+                  <ChevronRight className="h-4 w-4 shrink-0 text-slate-400 dark:text-slate-500 group-hover:text-emerald-600 dark:group-hover:text-emerald-400 group-hover:translate-x-0.5 transition-all" />
+                </button>
+              ) : (
+                <div
+                  key={board.id}
+                  className="flex items-center justify-between gap-4 px-5 py-4"
+                >
+                  <div className="flex items-center gap-3.5 min-w-0">
+                    {renderBoardIcon(board)}
+
+                    <div className="min-w-0">
+                      <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100 truncate">
+                        {board.title}
+                      </h3>
+                      {board.summary && (
+                        <p className="mt-0.5 text-xs font-mono tabular-nums text-slate-600 dark:text-slate-400 truncate">
+                          {board.summary}
+                        </p>
+                      )}
+                    </div>
                   </div>
                 </div>
-
-                {isOwner && (
-                  <button
-                    type="button"
-                    onClick={() => openBoard(board.id)}
-                    aria-label={`Edit ${board.title}`}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-800 dark:text-slate-100 hover:border-emerald-500/60 hover:text-emerald-700 dark:hover:text-emerald-300 hover:bg-emerald-50/60 dark:hover:bg-emerald-950/30 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-                  >
-                    <Pencil className="h-3.5 w-3.5 shrink-0" />
-                    <span>Edit</span>
-                  </button>
-                )}
-              </div>
-            ))}
+              )
+            )}
           </div>
         </section>
       )}
@@ -589,27 +599,20 @@ export function AdminView({
       {/* FOCUSED BOARD EDITOR VIEW */}
       {isOwner && activeBoard && activeBoardMeta && (
         <div className="space-y-5">
-          {/* Clean Back + Board Title Bar */}
+          {/* Board Title Bar */}
           <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200/80 dark:border-slate-800 pb-3.5">
             <div className="flex items-center gap-3 min-w-0">
-              <button
-                type="button"
-                onClick={() => setActiveBoard(null)}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-              >
-                <ArrowLeft className="h-3.5 w-3.5 shrink-0" />
-                <span>Back</span>
-              </button>
-
               {renderBoardIcon(activeBoardMeta)}
 
               <div className="min-w-0">
                 <h2 className="text-base font-bold text-slate-900 dark:text-white truncate">
                   {activeBoardMeta.title}
                 </h2>
-                <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
-                  {activeBoardMeta.summary}
-                </p>
+                {activeBoardMeta.summary && (
+                  <p className="text-xs font-mono tabular-nums text-slate-500 dark:text-slate-400 truncate">
+                    {activeBoardMeta.summary}
+                  </p>
+                )}
               </div>
             </div>
           </div>
@@ -923,9 +926,7 @@ export function AdminView({
           {activeBoard === 'tracking' && (
             <section className="glass-panel rounded-2xl p-5 space-y-4">
               <div className="flex items-start gap-3">
-                <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-xl border border-sky-500/35 bg-sky-500/15 text-sky-600 dark:text-sky-300">
-                  <MapPin className="h-4 w-4" />
-                </div>
+                <ModuleLogo variant="tracking" size="md" paceMix={paceMix} />
                 <div>
                   <h3 className="text-sm font-semibold text-slate-900 dark:text-slate-100">
                     Live Tracking &amp; JioTag Configuration
@@ -1056,7 +1057,7 @@ export function AdminView({
                             href={openFindHubUrl}
                             target="_blank"
                             rel="noopener noreferrer"
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-sky-500/40 bg-sky-500/12 px-3 py-2 text-xs font-semibold text-sky-700 dark:text-sky-300 hover:bg-sky-500/20 transition-colors whitespace-nowrap shrink-0"
+                            className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-500/40 bg-emerald-500/12 px-3 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20 transition-colors whitespace-nowrap shrink-0"
                           >
                             <span>Open Find Hub</span>
                             <ExternalLink className="h-3.5 w-3.5 shrink-0" />
@@ -1236,29 +1237,50 @@ export function AdminView({
             </section>
           )}
 
-          {/* 05. BACKUP */}
+          {/* BACKUP & STORAGE ANALYTICS */}
           {activeBoard === 'backup' && (
-            <BackupManagerPanel
-              state={state}
-              snapshots={backupSnapshots}
-              latestBackupAt={backupLatestAt}
-              latestUpdatedAt={backupLatestUpdatedAt}
-              latestSource={backupLatestSource}
-              latestTrigger={backupLatestTrigger}
-              autoBackup2Am={autoBackup2Am}
-              missedScheduledRun={backupMissedRun}
-              next2AmLabel={next2AmLabel}
-              isAdmin={isOwner}
-              busy={backupBusy}
-              onToggleAutoBackup2Am={onToggleAutoBackup2Am}
-              onCreateSnapshot={onCreateBackupSnapshot}
-              onRestoreState={(nextState, label) => {
-                setTargetInput(String(nextState.target));
-                onRestoreBackupState(nextState, label);
-              }}
-              onDeleteSnapshot={onDeleteBackupSnapshot}
-              onNotice={onNotice}
-            />
+            <div className="space-y-6">
+              <StorageAnalyticsPanel
+                state={state}
+                snapshots={backupSnapshots}
+                members={members}
+              />
+
+              {isOwner && (
+                <GoogleSheetsBackupPanel
+                  state={state}
+                  uid={uid}
+                  isOwner={isOwner}
+                  paceMix={paceMix}
+                  onConfirm={onConfirm}
+                  onNotice={onNotice}
+                />
+              )}
+
+              <div className="border-t border-slate-200/80 dark:border-slate-800/80 pt-5">
+                <BackupManagerPanel
+                  state={state}
+                  snapshots={backupSnapshots}
+                  latestBackupAt={backupLatestAt}
+                  latestUpdatedAt={backupLatestUpdatedAt}
+                  latestSource={backupLatestSource}
+                  latestTrigger={backupLatestTrigger}
+                  autoBackup2Am={autoBackup2Am}
+                  missedScheduledRun={backupMissedRun}
+                  next2AmLabel={next2AmLabel}
+                  isAdmin={isOwner}
+                  busy={backupBusy}
+                  onToggleAutoBackup2Am={onToggleAutoBackup2Am}
+                  onCreateSnapshot={onCreateBackupSnapshot}
+                  onRestoreState={(nextState, label) => {
+                    setTargetInput(String(nextState.target));
+                    onRestoreBackupState(nextState, label);
+                  }}
+                  onDeleteSnapshot={onDeleteBackupSnapshot}
+                  onNotice={onNotice}
+                />
+              </div>
+            </div>
           )}
 
           {/* 06. USERS (OWNER-ONLY) */}
@@ -1269,6 +1291,7 @@ export function AdminView({
                 currentUserUid={currentUserUid}
                 ownerName={ownerName}
                 ownerEmail={ownerEmail}
+                paceMix={paceMix}
                 onChangeRole={onChangeMemberRole}
               />
             ) : (

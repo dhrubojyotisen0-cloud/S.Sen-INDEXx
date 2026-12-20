@@ -614,7 +614,7 @@ export function DueListView({
                 <span>{d}</span>
                 {isAdmin && pCount > 0 && (
                   <span
-                    className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono leading-none ${
+                    className={`rounded-full px-1.5 py-0.5 text-[11px] font-mono leading-none ${
                       isActive
                         ? 'bg-[#0c1206]/15 text-[#0c1206]'
                         : 'bg-amber-400/25 text-amber-200'
@@ -816,7 +816,7 @@ export function DueListView({
                         <span
                           title="Held Offline — Syncs automatically when online"
                           aria-label="Held Offline"
-                          className="inline-flex items-center justify-center gap-1 text-sky-600 dark:text-sky-400 font-medium"
+                          className="inline-flex items-center justify-center gap-1 text-teal-600 dark:text-teal-400 font-medium"
                         >
                           <Clock className="h-3.5 w-3.5" />
                           <span>Held</span>

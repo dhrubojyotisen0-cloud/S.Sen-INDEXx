@@ -358,6 +358,7 @@ export async function prepareDocImages(file: File): Promise<{
   const drawAtWidth = (
     img: HTMLImageElement,
     maxWidth: number,
+    mime: 'image/webp' | 'image/jpeg',
     qualities: number[],
     maxBytes?: number
   ): string => {
@@ -370,10 +371,14 @@ export async function prepareDocImages(file: File): Promise<{
     ctx.fillStyle = '#ffffff';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
-    let out = canvas.toDataURL('image/jpeg', qualities[0]);
+    let out = canvas.toDataURL(mime, qualities[0]);
+    // Verify browser actually encoded WebP (Safari older fallback returns PNG)
+    if (mime === 'image/webp' && !out.startsWith('data:image/webp')) {
+      return '';
+    }
     if (maxBytes && out.length > maxBytes) {
       for (let i = 1; i < qualities.length; i++) {
-        out = canvas.toDataURL('image/jpeg', qualities[i]);
+        out = canvas.toDataURL(mime, qualities[i]);
         if (out.length <= maxBytes) break;
       }
     }
@@ -409,9 +414,9 @@ export async function prepareDocImages(file: File): Promise<{
       img.src = url;
     });
 
+  const raw = await readAsDataUrl();
   const img = await decodeImage();
   if (!img) {
-    const raw = await readAsDataUrl();
     return {
       ocrDataUrl: raw,
       thumbDataUrl: raw.length <= 185000 ? raw : '',
@@ -419,20 +424,31 @@ export async function prepareDocImages(file: File): Promise<{
   }
 
   try {
-    const ocrDataUrl = drawAtWidth(img, 1080, [0.84, 0.7]) || (await readAsDataUrl());
-    let thumbDataUrl = drawAtWidth(img, 720, [0.72, 0.58, 0.44, 0.34], 180000);
-    if (!thumbDataUrl || thumbDataUrl.length > 180000) {
-      thumbDataUrl = drawAtWidth(img, 520, [0.58, 0.45, 0.34], 180000);
+    // High-clarity OCR payload
+    const ocrDataUrl =
+      drawAtWidth(img, 1080, 'image/webp', [0.86, 0.72]) ||
+      drawAtWidth(img, 1080, 'image/jpeg', [0.84, 0.7]) ||
+      raw;
+
+    // 1. If the original screenshot already fits safely, store it byte-for-byte untouched (0 quality loss forever!)
+    if (isSafeImageDataUrl(raw) && raw.length <= 185000) {
+      return { ocrDataUrl, thumbDataUrl: raw };
     }
-    if (!thumbDataUrl || thumbDataUrl.length > 180000) {
-      thumbDataUrl = drawAtWidth(img, 400, [0.48, 0.36], 180000);
-    }
+
+    // 2. Otherwise try crisp single-pass WebP (much smaller than PNG/JPEG at the same clarity)
+    const candidates: string[] = [
+      drawAtWidth(img, 1080, 'image/webp', [0.88, 0.8, 0.7, 0.58], 185000),
+      drawAtWidth(img, 860, 'image/webp', [0.82, 0.7, 0.56, 0.44], 185000),
+      drawAtWidth(img, 720, 'image/jpeg', [0.76, 0.64, 0.5, 0.38], 185000),
+      drawAtWidth(img, 540, 'image/jpeg', [0.6, 0.48, 0.36], 185000),
+    ];
+
+    const best = candidates.find((c) => c && c.length <= 185000) || '';
     return {
       ocrDataUrl,
-      thumbDataUrl: thumbDataUrl && thumbDataUrl.length <= 185000 ? thumbDataUrl : '',
+      thumbDataUrl: best,
     };
   } catch {
-    const raw = await readAsDataUrl();
     return {
       ocrDataUrl: raw,
       thumbDataUrl: raw.length <= 185000 ? raw : '',

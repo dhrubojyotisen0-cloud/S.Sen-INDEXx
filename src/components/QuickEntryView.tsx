@@ -1,11 +1,12 @@
 import React, { useMemo, useState } from 'react';
-import { CheckCircle2, Lock, Zap, Clock, WifiOff } from 'lucide-react';
+import { CheckCircle2, Lock, Clock, WifiOff } from 'lucide-react';
 import type {
   AppState,
   OfflineOutboxItem,
   PendingIncomeSubmission,
 } from '../types/fleet';
 import { formatCurrency, ikey, maskCurrency } from '../data/seed';
+import { ModuleLogo } from './ModuleLogo';
 
 interface QuickEntryViewProps {
   state: AppState;
@@ -13,6 +14,7 @@ interface QuickEntryViewProps {
   canQuickEntry: boolean;
   isOnline?: boolean;
   privacyMode?: boolean;
+  paceMix?: number;
   pendingSubmissions?: PendingIncomeSubmission[];
   offlineIncomeItems?: Array<Extract<OfflineOutboxItem, { kind: 'income' }>>;
   onSubmitEntry: (dateStr: string, vehicle: string, amount: number) => boolean;
@@ -25,6 +27,7 @@ export function QuickEntryView({
   canQuickEntry,
   isOnline = true,
   privacyMode = false,
+  paceMix = 0,
   pendingSubmissions = [],
   offlineIncomeItems = [],
   onSubmitEntry,
@@ -145,9 +148,7 @@ export function QuickEntryView({
     <div className="max-w-xl mx-auto space-y-5">
       <div className="glass-hero card-stagger-in rounded-2xl p-5 text-white flex items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 border border-emerald-400/40 shadow-inner">
-            <Zap className="h-5 w-5 text-emerald-300 fill-emerald-300/25" />
-          </div>
+          <ModuleLogo variant="quick" size="md" paceMix={paceMix} />
           <div className="min-w-0">
             <h2 className="text-base sm:text-lg font-bold tracking-tight text-white">
               Quick Entry
@@ -310,7 +311,7 @@ export function QuickEntryView({
                 key={row.id}
                 className={`rounded-xl border px-3 py-2 flex items-center justify-between gap-2 ${
                   row.status === 'offline'
-                    ? 'border-sky-400/45 bg-sky-500/10'
+                    ? 'border-teal-400/45 bg-teal-500/10'
                     : row.status === 'pending'
                     ? 'border-amber-400/45 bg-amber-500/10'
                     : 'border-slate-200/80 dark:border-slate-800/80 bg-slate-50/70 dark:bg-slate-950/60'
@@ -321,14 +322,14 @@ export function QuickEntryView({
                     {row.vehicle}
                   </span>
                   {row.status === 'offline' && (
-                    <span className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300 whitespace-nowrap">
-                      <WifiOff className="h-2.5 w-2.5" />
+                    <span className="inline-flex items-center gap-1 rounded bg-teal-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-teal-700 dark:text-teal-300 whitespace-nowrap">
+                      <WifiOff className="h-3 w-3" />
                       Held Offline
                     </span>
                   )}
                   {row.status === 'pending' && (
-                    <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
-                      <Clock className="h-2.5 w-2.5" />
+                    <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-700 dark:text-amber-300 whitespace-nowrap">
+                      <Clock className="h-3 w-3" />
                       Pending Approval
                     </span>
                   )}

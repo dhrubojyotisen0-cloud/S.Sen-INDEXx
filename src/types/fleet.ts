@@ -94,7 +94,9 @@ export interface VehicleDocRecord {
   vehicleAge?: string;
   registrationDate?: string;
   updatedAt: string; // YYYY-MM-DD
-  screenshot?: string; // Lightweight compressed preview data URL
+  screenshot?: string; // Legacy inline preview (empty when stored in lazy vehicleDocImages vault)
+  hasImage?: boolean; // True when a full photo is stored separately and loaded only on tap
+  imageByteSize?: number; // Exact stored byte size of the separate photo
   items: VehicleDocumentItem[];
 }
 

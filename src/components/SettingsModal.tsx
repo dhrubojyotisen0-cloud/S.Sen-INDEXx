@@ -142,25 +142,6 @@ export function SettingsModal({
         )}
 
         <div className="space-y-2.5">
-          {/* Privacy Mode Toggle */}
-          <button
-            type="button"
-            role="switch"
-            aria-checked={privacyMode}
-            onClick={onTogglePrivacyMode}
-            className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
-          >
-            <span className="flex items-center gap-2.5">
-              {privacyMode ? (
-                <EyeOff className="h-4 w-4 text-amber-500" />
-              ) : (
-                <Eye className="h-4 w-4 text-emerald-500" />
-              )}
-              <span>Privacy Mode</span>
-            </span>
-            <ToggleSwitch checked={privacyMode} />
-          </button>
-
           {/* Backup Toggle */}
           <button
             type="button"
@@ -203,12 +184,8 @@ export function SettingsModal({
               <ToggleSwitch checked={notifEnabled} />
             </span>
           </button>
-        </div>
 
-        <div>
-          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
-            Sound Effects
-          </span>
+          {/* Tap Sounds Toggle */}
           <button
             type="button"
             role="switch"
@@ -231,12 +208,8 @@ export function SettingsModal({
               <ToggleSwitch checked={tapSoundEnabled} />
             </span>
           </button>
-        </div>
 
-        <div>
-          <span className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-2">
-            Appearance
-          </span>
+          {/* Dark Mode Toggle */}
           <button
             type="button"
             role="switch"
@@ -258,6 +231,25 @@ export function SettingsModal({
               </span>
               <ToggleSwitch checked={settings.theme === 'dark'} dataThemeSwitchTrack />
             </span>
+          </button>
+
+          {/* Privacy Mode Toggle (least used — placed at the bottom of the list) */}
+          <button
+            type="button"
+            role="switch"
+            aria-checked={privacyMode}
+            onClick={onTogglePrivacyMode}
+            className="flex w-full items-center justify-between rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              {privacyMode ? (
+                <EyeOff className="h-4 w-4 text-amber-500" />
+              ) : (
+                <Eye className="h-4 w-4 text-emerald-500" />
+              )}
+              <span>Privacy Mode</span>
+            </span>
+            <ToggleSwitch checked={privacyMode} />
           </button>
         </div>
 

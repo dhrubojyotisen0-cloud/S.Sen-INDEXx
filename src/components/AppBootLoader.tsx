@@ -1,4 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { APP_VERSION } from '../version';
 import type { PageTransitionOrigin } from '../utils/pageTransition';
 import { playUiTapSound } from '../utils/uiSound';
 
@@ -7,6 +8,8 @@ interface AppBootLoaderProps {
   userName: string;
   /** True once Firebase Auth & workspace data are ready to display */
   ready: boolean;
+  /** Target pace mix (0 = green on-track, 1 = red behind-target) */
+  paceMix?: number;
   /** Invoked once the 100% green checkmark circle finishes drawing so the app blooms open from inside it */
   onReveal: (origin?: PageTransitionOrigin) => void;
 }
@@ -39,6 +42,7 @@ function pickAlphabetGlyph(targetChar: string, slotOrder: number, tick: number):
 export function AppBootLoader({
   userName,
   ready,
+  paceMix = 0,
   onReveal,
 }: AppBootLoaderProps) {
   const cleanName = useMemo(() => {
@@ -191,7 +195,7 @@ export function AppBootLoader({
       role="status"
       aria-live="polite"
       aria-label={`${cleanName} ${pctRounded}%`}
-      className="glass-canvas min-h-screen flex items-center justify-center p-6 text-slate-900 dark:text-slate-100 select-none overflow-hidden"
+      className="relative glass-canvas min-h-screen flex items-center justify-center p-6 text-slate-900 dark:text-slate-100 select-none overflow-hidden"
     >
       <div className="relative w-full max-w-sm flex items-center justify-center min-h-[180px]">
         {/* Stage 1 & 2: Calm A-Z Name Reveal + Centered Percentage Above Glowing Progress Line */}
@@ -283,6 +287,16 @@ export function AppBootLoader({
           </div>
         )}
       </div>
+
+      <span
+        className={`pointer-events-none fixed inset-x-0 bottom-0 pb-[max(0.875rem,env(safe-area-inset-bottom))] text-center font-mono text-[10px] font-normal tracking-[0.24em] tabular-nums select-none transition-opacity duration-200 ${
+          paceMix >= 0.5
+            ? 'text-slate-500/30 dark:text-rose-100/24'
+            : 'text-slate-500/42 dark:text-slate-100/38'
+        } ${phase === 'checkmark' ? 'opacity-0' : 'opacity-100'}`}
+      >
+        {APP_VERSION}
+      </span>
     </div>
   );
 }

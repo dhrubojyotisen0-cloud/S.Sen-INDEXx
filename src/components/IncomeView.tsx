@@ -334,7 +334,7 @@ export function IncomeView({
             {monthOffline.map((item) => (
               <div
                 key={item.id}
-                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-sky-400/40 bg-sky-500/10 px-3.5 py-2 text-xs"
+                className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-teal-400/40 bg-teal-500/10 px-3.5 py-2 text-xs"
               >
                 <div className="flex flex-wrap items-center gap-2">
                   <span className="font-mono font-bold text-slate-900 dark:text-slate-100">
@@ -346,8 +346,8 @@ export function IncomeView({
                   <span className="font-mono text-slate-600 dark:text-slate-300">
                     Day {String(item.day).padStart(2, '0')}
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded bg-sky-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-                    <WifiOff className="h-2.5 w-2.5" />
+                  <span className="inline-flex items-center gap-1 rounded bg-teal-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-teal-700 dark:text-teal-300">
+                    <WifiOff className="h-3 w-3" />
                     Held Offline · Syncs automatically
                   </span>
                 </div>
@@ -368,8 +368,8 @@ export function IncomeView({
                   <span className="font-mono text-slate-600 dark:text-slate-300">
                     Day {String(sub.day).padStart(2, '0')}
                   </span>
-                  <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
-                    <Clock className="h-2.5 w-2.5" />
+                  <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                    <Clock className="h-3 w-3" />
                     Pending Approval ({sub.submittedByName})
                   </span>
                 </div>

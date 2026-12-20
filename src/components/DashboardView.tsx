@@ -206,12 +206,26 @@ export function DashboardView({
   })();
 
   const modules: {
-    id: ModuleLogoVariant;
+    id: PageView & ModuleLogoVariant;
     title: string;
     stat: string;
     statAlert?: 'danger' | 'warn';
     spanFull?: boolean;
   }[] = [
+    ...(canAccessAdmin ?? isAdmin
+      ? [
+          {
+            id: 'admin' as const,
+            title: 'Admin',
+            stat:
+              pendingIncome.length > 0
+                ? `${pendingIncome.length} pending approval${pendingIncome.length > 1 ? 's' : ''} · ${state.veh.filter((v) => v.n !== 'Other' && v.active !== false).length} active vehicles`
+                : `${state.veh.filter((v) => v.n !== 'Other' && v.active !== false).length} active vehicle${state.veh.filter((v) => v.n !== 'Other' && v.active !== false).length === 1 ? '' : 's'} · Fleet & Backups`,
+            statAlert: pendingIncome.length > 0 ? ('warn' as const) : undefined,
+            spanFull: true,
+          },
+        ]
+      : []),
     {
       id: 'inc',
       title: 'Income',
@@ -259,20 +273,6 @@ export function DashboardView({
       title: 'Live Tracking',
       stat: `${linkedTrackingCount} Vehicle${linkedTrackingCount === 1 ? '' : 's'} Linked`,
     },
-    ...(canAccessAdmin ?? isAdmin
-      ? [
-          {
-            id: 'admin' as const,
-            title: 'Admin',
-            stat:
-              pendingIncome.length > 0
-                ? `${pendingIncome.length} pending approval${pendingIncome.length > 1 ? 's' : ''} · ${state.veh.filter((v) => v.n !== 'Other' && v.active !== false).length} active vehicles`
-                : `${state.veh.filter((v) => v.n !== 'Other' && v.active !== false).length} active vehicle${state.veh.filter((v) => v.n !== 'Other' && v.active !== false).length === 1 ? '' : 's'} · Fleet & Backups`,
-            statAlert: pendingIncome.length > 0 ? ('warn' as const) : undefined,
-            spanFull: true,
-          },
-        ]
-      : []),
   ];
 
   // Count how many pending submissions share the same (ym, day, vehicle)
@@ -440,14 +440,14 @@ export function DashboardView({
                         {formatPendingMonthDay(sub.ym, sub.day)}
                       </span>
                       {sub.submittedOffline && (
-                        <span className="inline-flex items-center gap-1 rounded bg-sky-500/15 px-1.5 py-0.5 text-[10px] font-semibold text-sky-700 dark:text-sky-300">
-                          <WifiOff className="h-2.5 w-2.5" />
+                        <span className="inline-flex items-center gap-1 rounded bg-teal-500/15 px-1.5 py-0.5 text-[11px] font-semibold text-teal-700 dark:text-teal-300">
+                          <WifiOff className="h-3 w-3" />
                           Offline Sync
                         </span>
                       )}
                       {isConflict && (
-                        <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[10px] font-semibold text-amber-800 dark:text-amber-200">
-                          <AlertTriangle className="h-2.5 w-2.5" />
+                        <span className="inline-flex items-center gap-1 rounded bg-amber-500/20 px-1.5 py-0.5 text-[11px] font-semibold text-amber-800 dark:text-amber-200">
+                          <AlertTriangle className="h-3 w-3" />
                           {existingAmt != null
                             ? `Already Rs ${formatCurrency(existingAmt)} on Dashboard`
                             : `${cellCount} competing entries`}

@@ -39,6 +39,18 @@ googleProvider.setCustomParameters({ prompt: 'select_account' });
 export const FLEET_ID = 'main';
 export const ADMIN_EMAIL = 'dhrubojyoti.sen2003@gmail.com';
 
+// Dedicated provider for Owner-only Google Sheets permanent income backup
+export const SHEETS_SCOPES = [
+  'https://www.googleapis.com/auth/spreadsheets',
+] as const;
+
+export const sheetsProvider = new GoogleAuthProvider();
+SHEETS_SCOPES.forEach((scope) => sheetsProvider.addScope(scope));
+sheetsProvider.setCustomParameters({
+  prompt: 'consent',
+  login_hint: ADMIN_EMAIL,
+});
+
 export function isVerifiedAdminUser(user: User | null | undefined): boolean {
   if (!user || !user.emailVerified || !user.email) return false;
   return user.email.toLowerCase() === ADMIN_EMAIL;

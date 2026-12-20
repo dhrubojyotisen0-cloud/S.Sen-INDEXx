@@ -129,12 +129,30 @@
         "registrationDate": { "type": "string", "maxLength": 30 },
         "updatedDate": { "type": "string", "maxLength": 20 },
         "screenshot": { "type": "string", "maxLength": 200000 },
+        "hasImage": { "type": "boolean" },
+        "imageByteSize": { "type": "number" },
         "items": { "type": "array" },
         "updatedBy": { "type": "string", "maxLength": 128 },
         "createdAt": { "type": "string", "format": "date-time" },
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["plateKey", "fleetId", "vehicle", "updatedDate", "items", "updatedBy", "createdAt", "updatedAt"]
+    },
+    "VehicleDocImage": {
+      "title": "VehicleDocImage",
+      "description": "Separately stored mParivahan screenshot fetched strictly on-demand when a user opens the photo.",
+      "type": "object",
+      "properties": {
+        "plateKey": { "type": "string", "maxLength": 40 },
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "data": { "type": "string", "maxLength": 200000 },
+        "mimeType": { "type": "string", "maxLength": 40 },
+        "byteSize": { "type": "number" },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["plateKey", "fleetId", "data", "mimeType", "byteSize", "updatedBy", "createdAt", "updatedAt"]
     },
     "FleetNotification": {
       "title": "FleetNotification",
@@ -280,7 +298,11 @@
     },
     "/fleets/{fleetId}/vehicleDocs/{plateKey}": {
       "schema": { "$ref": "#/entities/VehicleDoc" },
-      "description": "mParivahan scanned vehicle document records and previews."
+      "description": "mParivahan scanned vehicle document records and metadata."
+    },
+    "/fleets/{fleetId}/vehicleDocImages/{plateKey}": {
+      "schema": { "$ref": "#/entities/VehicleDocImage" },
+      "description": "Lazy-loaded mParivahan document photos stored separately to keep startup sync tiny."
     },
     "/fleets/{fleetId}/notifications/{notifId}": {
       "schema": { "$ref": "#/entities/FleetNotification" },

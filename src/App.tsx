@@ -9,6 +9,7 @@ import {
   type RefObject,
   type SyntheticEvent,
 } from 'react';
+import { APP_VERSION } from './version';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -106,7 +107,12 @@ import {
   updateFleetConfigCloud,
   updateFleetMemberRoleCloud,
   updateMaintenanceCloud,
+  clearDocImageSessionCache,
 } from './services/fleetFirestore';
+import {
+  clearSheetsAccessToken,
+  tryAutoAppendIncomeToSheet,
+} from './services/googleSheetsBackup';
 import {
   buildBackupSnapshot,
   computeBackupHealthStatus,
@@ -1340,6 +1346,8 @@ export default function App() {
         clearFullWorkspaceCache(targetUid);
         saveOfflineOutbox(targetUid, []);
       }
+      clearDocImageSessionCache();
+      clearSheetsAccessToken();
       setOfflineOutbox([]);
       clearCachedUserProfile();
       setCachedProfile(null);
@@ -1996,6 +2004,16 @@ export default function App() {
           'entry',
           `Entry date: ${dateStr} · Submitted via Quick Entry`
         );
+        if (uid) {
+          void tryAutoAppendIncomeToSheet({
+            uid,
+            ym: targetYm,
+            day: dayNum,
+            vehicle,
+            amount,
+            source: 'Quick Entry',
+          });
+        }
       },
       () =>
         queueOfflineIncome({
@@ -2081,6 +2099,16 @@ export default function App() {
         touchLocalUpdatedAt();
         if (amount !== null && amount > 0) {
           pushIncomeNotification(vehicle, amount, dateStr, 'Income');
+          if (uid) {
+            void tryAutoAppendIncomeToSheet({
+              uid,
+              ym: targetYm,
+              day,
+              vehicle,
+              amount,
+              source: 'Income',
+            });
+          }
         }
         logActivity(
           amount === null
@@ -2222,6 +2250,16 @@ export default function App() {
       await approvePendingIncomeCloud(sub, competingIds);
       touchLocalUpdatedAt();
       pushIncomeNotification(sub.vehicle, sub.amount, dateStr, `${sub.source} Approved`);
+      if (uid) {
+        void tryAutoAppendIncomeToSheet({
+          uid,
+          ym: sub.ym,
+          day: sub.day,
+          vehicle: sub.vehicle,
+          amount: sub.amount,
+          source: `${sub.source} Approved`,
+        });
+      }
       logActivity(
         `Approved pending Income: ${sub.vehicle} · Rs ${sub.amount}`,
         'admin',
@@ -2423,7 +2461,7 @@ export default function App() {
   // Google Sign-In Gate (only once auth resolves with no active or offline-cached session)
   if (authReady && !effectiveUid) {
     return (
-      <div className="glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
+      <div className="relative glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
         <div className="glass-panel max-w-md w-full rounded-2xl p-6 sm:p-7 space-y-5 text-center">
           <ApnaAutoLogo size="xl" paceMix={paceMetrics.mix} className="mx-auto" />
           <div className="space-y-1.5">
@@ -2467,6 +2505,15 @@ export default function App() {
           <PWAInstallButton variant="full" />
         </div>
         <OfflineIndicator pendingSyncCount={offlineOutbox.length} syncing={syncingOutbox} />
+        <span
+          className={`pointer-events-none fixed inset-x-0 bottom-0 pb-[max(0.875rem,env(safe-area-inset-bottom))] text-center font-mono text-[10px] font-normal tracking-[0.24em] tabular-nums select-none ${
+            paceMetrics.mix >= 0.5
+              ? 'text-slate-500/30 dark:text-rose-100/24'
+              : 'text-slate-500/42 dark:text-slate-100/38'
+          }`}
+        >
+          {APP_VERSION}
+        </span>
       </div>
     );
   }
@@ -2476,6 +2523,7 @@ export default function App() {
     return (
       <AppBootLoader
         userName={accountDisplayName}
+        paceMix={paceMetrics.mix}
         ready={Boolean((authReady || offlineBypassSession) && effectiveUid && cloudReady)}
         onReveal={(origin) => {
           runPageNavigationTransition({
@@ -2495,7 +2543,7 @@ export default function App() {
     icon: typeof LayoutDashboard;
     logoVariant?: ModuleLogoVariant;
   }[] = [
-    { id: 'home', label: 'Dashboard', icon: LayoutDashboard },
+    { id: 'home', label: 'Dashboard', icon: LayoutDashboard, logoVariant: 'home' },
     { id: 'inc', label: 'Income', icon: LayoutDashboard, logoVariant: 'inc' },
     { id: 'rev', label: 'Revenue', icon: LayoutDashboard, logoVariant: 'rev' },
     { id: 'mt', label: 'Maintenance', icon: LayoutDashboard, logoVariant: 'mt' },
@@ -2503,7 +2551,7 @@ export default function App() {
     { id: 'docs', label: 'mParivahan', icon: LayoutDashboard, logoVariant: 'docs' },
     { id: 'tracking', label: 'Live Tracking', icon: MapPin, logoVariant: 'tracking' },
     ...(isAdmin
-      ? [{ id: 'users' as const, label: 'Users', icon: Users }]
+      ? [{ id: 'users' as const, label: 'Users', icon: Users, logoVariant: 'users' as const }]
       : []),
     ...(canAccessAdminPanel
       ? [
@@ -2579,7 +2627,7 @@ export default function App() {
             </span>
             {item.id === 'due' && isAdmin && pendingDueTotal > 0 && (
               <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono leading-none ${
+                className={`rounded-full px-1.5 py-0.5 text-[11px] font-mono leading-none ${
                   active
                     ? 'bg-[#0c1206]/15 text-[#0c1206]'
                     : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
@@ -2590,7 +2638,7 @@ export default function App() {
             )}
             {item.id === 'admin' && isAdmin && pendingAdminChanges.length > 0 && (
               <span
-                className={`rounded-full px-1.5 py-0.5 text-[10px] font-mono leading-none ${
+                className={`rounded-full px-1.5 py-0.5 text-[11px] font-mono leading-none ${
                   active
                     ? 'bg-[#0c1206]/15 text-[#0c1206]'
                     : 'bg-amber-500/20 text-amber-700 dark:text-amber-300'
@@ -2619,7 +2667,7 @@ export default function App() {
             <div className="min-w-0 leading-tight space-y-0.5">
               <span className="sr-only">APNA AUTO</span>
               <ApnaAutoWordmark className="h-[13px] w-auto" />
-              <span className="block text-[10px] font-semibold tracking-wide text-lime-700 dark:text-lime-300 truncate">
+              <span className="block text-[11px] font-semibold tracking-wide text-lime-700 dark:text-lime-300 truncate">
                 Fleet Manager
               </span>
             </div>
@@ -2666,7 +2714,7 @@ export default function App() {
               <div className="min-w-0 leading-tight space-y-0.5">
                 <span className="sr-only">APNA AUTO</span>
                 <ApnaAutoWordmark className="h-[13px] w-auto" />
-                <span className="block text-[10px] font-semibold text-lime-700 dark:text-lime-300 truncate">
+                <span className="block text-[11px] font-semibold text-lime-700 dark:text-lime-300 truncate">
                   Fleet Manager
                 </span>
               </div>
@@ -2767,6 +2815,7 @@ export default function App() {
               canQuickEntry={canQuickEntry}
               isOnline={isOnline}
               privacyMode={privacyMode}
+              paceMix={paceMetrics.mix}
               pendingSubmissions={pendingIncome}
               offlineIncomeItems={offlineIncomeItems}
               onSubmitEntry={handleQuickSubmit}
@@ -2799,6 +2848,7 @@ export default function App() {
               state={state}
               year={fiscalYear}
               privacyMode={privacyMode}
+              paceMix={paceMetrics.mix}
               onChangeYear={(nextYear) => {
                 setFiscalYear(nextYear);
                 logActivity(`Viewed Revenue (${nextYear})`, 'visit');
@@ -2888,6 +2938,7 @@ export default function App() {
             <VehicleDocumentsPanel
               state={state}
               canEdit={canEditDocs}
+              paceMix={paceMetrics.mix}
               onSaveDocRecord={handleSaveDocRecord}
               onDeleteDocRecord={handleDeleteDocRecord}
               onInspectVehicle={(vehicleLabel, docCount) =>
@@ -2902,7 +2953,9 @@ export default function App() {
             />
           )}
 
-          {page === 'tracking' && <LiveTrackingView state={state} />}
+          {page === 'tracking' && (
+            <LiveTrackingView state={state} paceMix={paceMetrics.mix} />
+          )}
 
           {page === 'users' && isAdmin && user && (
             <UsersView
@@ -2910,6 +2963,7 @@ export default function App() {
               currentUserUid={user.uid}
               ownerName={accountDisplayName}
               ownerEmail={user.email || ''}
+              paceMix={paceMetrics.mix}
               onChangeRole={(memberUid, displayName, nextRole) =>
                 runCloudWrite(async () => {
                   await updateFleetMemberRoleCloud(memberUid, nextRole);
@@ -3091,13 +3145,26 @@ export default function App() {
                       }
                       case 'set_income_cell': {
                         const targetYm = String(p.ym || '');
+                        const dayNum = Number(p.day) || 1;
+                        const vehStr = String(p.vehicle || '');
+                        const amtVal = p.amount === null ? null : Number(p.amount);
                         await saveIncomeCellCloud(
                           targetYm,
-                          Number(p.day) || 1,
-                          String(p.vehicle || ''),
-                          p.amount === null ? null : Number(p.amount),
+                          dayNum,
+                          vehStr,
+                          amtVal,
                           workspaceCore.inc[targetYm]
                         );
+                        if (uid && amtVal !== null && amtVal > 0) {
+                          void tryAutoAppendIncomeToSheet({
+                            uid,
+                            ym: targetYm,
+                            day: dayNum,
+                            vehicle: vehStr,
+                            amount: amtVal,
+                            source: 'Admin Approved',
+                          });
+                        }
                         break;
                       }
                       case 'clear_income_month': {

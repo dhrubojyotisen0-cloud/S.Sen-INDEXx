@@ -18,6 +18,8 @@ import {
   Clock,
   ShieldCheck,
   ShieldAlert,
+  Eye,
+  HardDrive,
 } from 'lucide-react';
 import type {
   AppState,
@@ -25,6 +27,11 @@ import type {
   VehicleDocumentItem,
 } from '../types/fleet';
 import { auth } from '../firebase';
+import {
+  fetchVehicleDocImageCloud,
+  migrateLegacyDocImagesToLazyCloud,
+} from '../services/fleetFirestore';
+import { formatBytes } from '../utils/usageTracker';
 import {
   MPARIVAHAN_STANDARD_DOCS,
   computeVehicleAge,
@@ -46,6 +53,7 @@ import { ModuleLogo } from './ModuleLogo';
 interface VehicleDocumentsPanelProps {
   state: AppState;
   canEdit: boolean;
+  paceMix?: number;
   onSaveDocRecord: (
     vehicle: string,
     record: VehicleDocRecord,
@@ -116,6 +124,7 @@ function StatusIcon({ status }: { status: DocStatusEval }) {
 export function VehicleDocumentsPanel({
   state,
   canEdit,
+  paceMix = 0,
   onSaveDocRecord,
   onDeleteDocRecord,
   onInspectVehicle,
@@ -130,6 +139,10 @@ export function VehicleDocumentsPanel({
     vehicle: string;
     src: string;
   } | null>(null);
+  const [loadedImages, setLoadedImages] = useState<Record<string, string>>({});
+  const [loadingImageKey, setLoadingImageKey] = useState<string | null>(null);
+  const [imageLoadError, setImageLoadError] = useState<string | null>(null);
+  const [migratingPhotos, setMigratingPhotos] = useState(false);
   const [pendingPlateModal, setPendingPlateModal] = useState<{
     plateInput: string;
     rcStatus?: string;
@@ -177,6 +190,66 @@ export function VehicleDocumentsPanel({
     [vehicleRows, selectedRowKey]
   );
 
+  const legacyInlineEntries = useMemo(
+    () =>
+      Object.entries(state.docs || {}).filter(([, rec]) =>
+        isSafeImageDataUrl(rec?.screenshot)
+      ),
+    [state.docs]
+  );
+
+  const legacyInlineBytes = useMemo(() => {
+    const encoder = new TextEncoder();
+    return legacyInlineEntries.reduce(
+      (sum, [, rec]) => sum + encoder.encode(rec?.screenshot || '').length,
+      0
+    );
+  }, [legacyInlineEntries]);
+
+  const handleMigrateLegacyPhotos = async () => {
+    if (!canEdit || migratingPhotos || legacyInlineEntries.length === 0) return;
+    setMigratingPhotos(true);
+    setErrorMsg(null);
+    try {
+      const result = await migrateLegacyDocImagesToLazyCloud(state.docs || {});
+      if (result.migrated > 0) {
+        onNotice?.(
+          `Moved ${result.migrated} photo${result.migrated === 1 ? '' : 's'} (${formatBytes(
+            result.savedBytes
+          )}) to lazy storage. Original quality preserved.`
+        );
+      } else {
+        onNotice?.('No inline photos needed migration.');
+      }
+    } catch (err: unknown) {
+      const msg =
+        err instanceof Error
+          ? err.message
+          : 'Could not move photos to lazy storage. Please try again.';
+      setErrorMsg(msg);
+    } finally {
+      setMigratingPhotos(false);
+    }
+  };
+
+  const handleLoadSavedPhoto = async (row: VehicleSummaryRow) => {
+    if (loadingImageKey === row.key) return;
+    setLoadingImageKey(row.key);
+    setImageLoadError(null);
+    try {
+      const dataUrl = await fetchVehicleDocImageCloud(row.key);
+      if (dataUrl && isSafeImageDataUrl(dataUrl)) {
+        setLoadedImages((prev) => ({ ...prev, [row.key]: dataUrl }));
+      } else {
+        setImageLoadError('Photo could not be found in storage.');
+      }
+    } catch {
+      setImageLoadError('Failed to load photo. Check connection and try again.');
+    } finally {
+      setLoadingImageKey((prev) => (prev === row.key ? null : prev));
+    }
+  };
+
   const saveMergedRecord = (
     exactPlate: string,
     incomingItems: VehicleDocumentItem[],
@@ -213,6 +286,11 @@ export function VehicleDocumentsPanel({
       computeVehicleAge(resolvedRegDate) ||
       undefined;
 
+    const hasNewThumb = Boolean(thumbDataUrl && isSafeImageDataUrl(thumbDataUrl));
+    const newThumbBytes = hasNewThumb
+      ? new TextEncoder().encode(thumbDataUrl).length
+      : undefined;
+
     const record: VehicleDocRecord = {
       vehicle: exactPlate,
       detectedNumber: exactPlate,
@@ -222,9 +300,15 @@ export function VehicleDocumentsPanel({
       vehicleAge: resolvedAge,
       registrationDate: resolvedRegDate,
       updatedAt: getLocalDateStr(),
-      screenshot: thumbDataUrl || existingRecord?.screenshot,
+      screenshot: hasNewThumb ? thumbDataUrl : existingRecord?.screenshot,
+      hasImage: hasNewThumb ? true : existingRecord?.hasImage,
+      imageByteSize: hasNewThumb ? newThumbBytes : existingRecord?.imageByteSize,
       items: Array.from(mergedItemsMap.values()),
     };
+
+    if (hasNewThumb) {
+      setLoadedImages((prev) => ({ ...prev, [recordKey]: thumbDataUrl }));
+    }
 
     onSaveDocRecord(recordKey, record, actionKind);
     return recordKey;
@@ -490,7 +574,7 @@ export function VehicleDocumentsPanel({
       {/* Deep Green Glass Hero Header: mParivahan + Upload Photo */}
       <div className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white flex flex-wrap items-center justify-between gap-4">
         <div className="flex items-center gap-3.5 min-w-0">
-          <ModuleLogo variant="docs" size="md" />
+          <ModuleLogo variant="docs" size="md" paceMix={paceMix} />
           <div className="min-w-0">
             <h3 className="text-base sm:text-lg font-bold text-white">
               mParivahan
@@ -546,6 +630,40 @@ export function VehicleDocumentsPanel({
           <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-4 py-3 text-xs text-rose-700 dark:text-rose-300 flex items-start gap-2.5">
             <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5" />
             <span>{errorMsg}</span>
+          </div>
+        )}
+
+        {/* Owner-only One-Tap Migration for Legacy Inline Photos */}
+        {canEdit && legacyInlineEntries.length > 0 && (
+          <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-500/35 bg-amber-500/10 px-4 py-3">
+            <div className="flex items-start gap-2.5 min-w-0">
+              <HardDrive className="h-4 w-4 shrink-0 mt-0.5 text-amber-700 dark:text-amber-300" />
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-amber-900 dark:text-amber-200">
+                  {legacyInlineEntries.length} existing photo
+                  {legacyInlineEntries.length === 1 ? '' : 's'} stored inside live startup data (
+                  <span className="font-mono tabular-nums">{formatBytes(legacyInlineBytes)}</span>)
+                </p>
+                <p className="mt-0.5 text-[11px] text-amber-800/85 dark:text-amber-200/75">
+                  Move them to separate lazy storage without re-compressing — quality stays identical forever and app startup stays light.
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleMigrateLegacyPhotos}
+              disabled={migratingPhotos}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-amber-600/40 bg-amber-500/20 px-3 py-1.5 text-xs font-semibold text-amber-950 dark:text-amber-100 hover:bg-amber-500/30 transition-colors disabled:opacity-60 whitespace-nowrap shrink-0 cursor-pointer"
+            >
+              {migratingPhotos ? (
+                <>
+                  <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                  <span>Moving…</span>
+                </>
+              ) : (
+                <span>Move to Lazy Storage</span>
+              )}
+            </button>
           </div>
         )}
 
@@ -611,6 +729,7 @@ export function VehicleDocumentsPanel({
                     <tr
                       key={row.key}
                       onClick={() => {
+                        setImageLoadError(null);
                         setSelectedRowKey(row.key);
                         onInspectVehicle?.(row.displayVehicle, row.allEvaluated.length);
                       }}
@@ -675,7 +794,10 @@ export function VehicleDocumentsPanel({
       {/* Full Virtual RC Detail Modal (Opens when tapping any vehicle row or after upload) */}
       <Modal
         open={Boolean(activeDetailRow)}
-        onClose={() => setSelectedRowKey(null)}
+        onClose={() => {
+          setImageLoadError(null);
+          setSelectedRowKey(null);
+        }}
         title={activeDetailRow ? `mParivahan — ${activeDetailRow.displayVehicle}` : ''}
         maxWidthClass="max-w-xl"
       >
@@ -714,7 +836,7 @@ export function VehicleDocumentsPanel({
               <div className="rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/85 dark:bg-slate-950/70 p-3.5 space-y-2.5">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
-                    <span className="block text-[10px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
+                    <span className="block text-[11px] font-semibold uppercase tracking-wider text-slate-500 dark:text-slate-400">
                       Vehicle Number
                     </span>
                     <span className="font-mono text-base font-bold text-slate-950 dark:text-white">
@@ -863,49 +985,98 @@ export function VehicleDocumentsPanel({
                 ))}
               </div>
 
-              {/* Uploaded Screenshot Preview */}
-              {isSafeImageDataUrl(activeDetailRow.record.screenshot) ? (
-                <div className="space-y-2">
-                  <div className="flex items-center justify-between">
-                    <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                      Uploaded Photo
-                    </span>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setFullPhotoModal({
-                          vehicle: activeDetailRow.displayVehicle,
-                          src: activeDetailRow.record.screenshot!,
-                        })
-                      }
-                      className="inline-flex items-center gap-1.5 text-xs font-semibold text-lime-700 dark:text-lime-300 hover:underline cursor-pointer"
-                    >
-                      <Maximize2 className="h-3.5 w-3.5" />
-                      <span>Open Large Photo</span>
-                    </button>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      setFullPhotoModal({
-                        vehicle: activeDetailRow.displayVehicle,
-                        src: activeDetailRow.record.screenshot!,
-                      })
-                    }
-                    className="block w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-950/70 p-2 hover:border-lime-500/50 transition-colors cursor-zoom-in"
-                  >
-                    <img
-                      src={activeDetailRow.record.screenshot}
-                      alt={`Screenshot for ${activeDetailRow.displayVehicle}`}
-                      className="w-full max-h-[50vh] object-contain rounded-lg"
-                    />
-                  </button>
-                </div>
-              ) : (
-                <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
-                  No photo saved for this vehicle yet.
-                </p>
-              )}
+              {/* Uploaded Screenshot Preview (On-Demand Lazy Load) */}
+              {(() => {
+                const activeImageSrc = isSafeImageDataUrl(activeDetailRow.record.screenshot)
+                  ? activeDetailRow.record.screenshot!
+                  : loadedImages[activeDetailRow.key];
+
+                if (activeImageSrc && isSafeImageDataUrl(activeImageSrc)) {
+                  return (
+                    <div className="space-y-2">
+                      <div className="flex items-center justify-between">
+                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
+                          Uploaded Photo
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() =>
+                            setFullPhotoModal({
+                              vehicle: activeDetailRow.displayVehicle,
+                              src: activeImageSrc,
+                            })
+                          }
+                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-lime-700 dark:text-lime-300 hover:underline cursor-pointer"
+                        >
+                          <Maximize2 className="h-3.5 w-3.5" />
+                          <span>Open Large Photo</span>
+                        </button>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          setFullPhotoModal({
+                            vehicle: activeDetailRow.displayVehicle,
+                            src: activeImageSrc,
+                          })
+                        }
+                        className="block w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-950/70 p-2 hover:border-lime-500/50 transition-colors cursor-zoom-in"
+                      >
+                        <img
+                          src={activeImageSrc}
+                          alt={`Screenshot for ${activeDetailRow.displayVehicle}`}
+                          className="w-full max-h-[50vh] object-contain rounded-lg"
+                        />
+                      </button>
+                    </div>
+                  );
+                }
+
+                if (activeDetailRow.record.hasImage) {
+                  const isLoadingThis = loadingImageKey === activeDetailRow.key;
+                  const sizeLabel = activeDetailRow.record.imageByteSize
+                    ? formatBytes(activeDetailRow.record.imageByteSize)
+                    : null;
+                  return (
+                    <div className="rounded-xl border border-dashed border-slate-300/90 dark:border-slate-700/90 bg-slate-50/70 dark:bg-slate-950/50 p-4 text-center space-y-2.5">
+                      <button
+                        type="button"
+                        disabled={isLoadingThis}
+                        onClick={() => handleLoadSavedPhoto(activeDetailRow)}
+                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-4 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/20 transition-colors disabled:opacity-60 cursor-pointer"
+                      >
+                        {isLoadingThis ? (
+                          <>
+                            <Loader2 className="h-4 w-4 animate-spin" />
+                            <span>Loading Photo…</span>
+                          </>
+                        ) : (
+                          <>
+                            <Eye className="h-4 w-4" />
+                            <span>
+                              View Saved Photo{sizeLabel ? ` (${sizeLabel})` : ''}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
+                        Stored separately · Loads only on tap to save data
+                      </p>
+                      {imageLoadError && (
+                        <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
+                          {imageLoadError}
+                        </p>
+                      )}
+                    </div>
+                  );
+                }
+
+                return (
+                  <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
+                    No photo saved for this vehicle yet.
+                  </p>
+                );
+              })()}
 
               {canEdit && (
                 <div className="flex flex-wrap items-center justify-between gap-2 pt-2 border-t border-slate-200 dark:border-slate-800">
@@ -918,6 +1089,12 @@ export function VehicleDocumentsPanel({
                         `Delete all mParivahan document records for ${targetLabel}?`,
                         () => {
                           onDeleteDocRecord(targetKey);
+                          setLoadedImages((prev) => {
+                            if (!(targetKey in prev)) return prev;
+                            const next = { ...prev };
+                            delete next[targetKey];
+                            return next;
+                          });
                           setSelectedRowKey(null);
                           onNotice?.(`Deleted mParivahan record for ${targetLabel}.`);
                         }

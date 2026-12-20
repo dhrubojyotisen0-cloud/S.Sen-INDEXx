@@ -166,6 +166,10 @@ export function compactStateForSnapshot(state: AppState): AppState {
       ...(rec.vehicleAge ? { vehicleAge: rec.vehicleAge } : {}),
       ...(rec.registrationDate ? { registrationDate: rec.registrationDate } : {}),
       updatedAt: String(rec.updatedAt || ''),
+      ...(rec.hasImage === true ? { hasImage: true } : {}),
+      ...(typeof rec.imageByteSize === 'number' && Number.isFinite(rec.imageByteSize) && rec.imageByteSize >= 0
+        ? { imageByteSize: Math.round(rec.imageByteSize) }
+        : {}),
       items: Array.isArray(rec.items) ? rec.items : [],
     };
   }

@@ -1,13 +1,69 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
+import {execSync} from 'child_process';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
 import {VitePWA} from 'vite-plugin-pwa';
 
+function pad2(num: number): string {
+  const safe = Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+  return String(safe).padStart(2, '0');
+}
+
+function pad3(num: number): string {
+  const safe = Number.isFinite(num) && num > 0 ? Math.floor(num) : 0;
+  return String(safe).padStart(3, '0');
+}
+
+/**
+ * Rollover format: MM.BBB.CC starting at 01.000.00
+ * - Right (CC): 00..09, after 10 changes rolls over -> BBB + 1, CC = 00
+ * - Middle (BBB): 000..999, after 999 -> MM + 1, BBB = 000
+ */
+function formatVersionFromCount(totalCount: number): string {
+  const safeCount = Number.isFinite(totalCount) && totalCount > 0 ? Math.floor(totalCount) : 0;
+  const patch = safeCount % 10;
+  const totalMinor = Math.floor(safeCount / 10);
+  const minor = totalMinor % 1000;
+  const major = 1 + Math.floor(totalMinor / 1000);
+  return `${pad2(major)}.${pad3(minor)}.${pad2(patch)}`;
+}
+
+// Fallback count for environments without .git (e.g. preview sandbox)
+const FALLBACK_CHANGE_COUNT = 14;
+
+function resolveAppVersion(): string {
+  const envVersion = process.env.VITE_APP_VERSION?.trim();
+  if (envVersion && /^\d{2,}\.\d{3}\.\d{2}$/.test(envVersion)) {
+    return envVersion;
+  }
+
+  try {
+    const totalRaw = execSync('git rev-list --count HEAD', {
+      cwd: import.meta.dirname,
+      stdio: ['ignore', 'pipe', 'ignore'],
+    })
+      .toString()
+      .trim();
+    const totalCommits = Number(totalRaw);
+    if (Number.isFinite(totalCommits) && totalCommits > 0) {
+      return formatVersionFromCount(totalCommits);
+    }
+  } catch {
+    // .git is not available in preview environments; use recorded change count fallback
+  }
+
+  return formatVersionFromCount(FALLBACK_CHANGE_COUNT);
+}
+
 export default defineConfig(() => {
+  const appVersion = resolveAppVersion();
   return {
     base: './',
+    define: {
+      __APP_VERSION__: JSON.stringify(appVersion),
+    },
     plugins: [
       react(),
       tailwindcss(),

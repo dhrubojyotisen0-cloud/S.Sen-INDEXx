@@ -27,12 +27,14 @@ import type {
 import { ADMIN_EMAIL } from '../firebase';
 import { subscribeMemberActivitiesCloud } from '../services/fleetFirestore';
 import { Modal } from './Modal';
+import { ModuleLogo } from './ModuleLogo';
 
 interface UsersViewProps {
   members: FleetMemberRecord[];
   currentUserUid: string;
   ownerName: string;
   ownerEmail: string;
+  paceMix?: number;
   onChangeRole: (memberUid: string, displayName: string, nextRole: UserRole) => void;
 }
 
@@ -157,6 +159,7 @@ export function UsersView({
   currentUserUid,
   ownerName,
   ownerEmail,
+  paceMix = 0,
   onChangeRole,
 }: UsersViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
@@ -270,9 +273,7 @@ export function UsersView({
       <div className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
-            <div className="flex h-11 w-11 shrink-0 items-center justify-center rounded-xl bg-emerald-500/20 text-emerald-300 border border-emerald-400/40 shadow-inner">
-              <Users className="h-5 w-5" />
-            </div>
+            <ModuleLogo variant="users" size="md" paceMix={paceMix} />
             <div className="min-w-0">
               <h2 className="text-base sm:text-lg font-bold text-white">
                 Users &amp; Access Control
@@ -753,7 +754,7 @@ export function UsersView({
                           {/* Column 1: Date & Timestamp */}
                           <td className="py-3 px-3.5 whitespace-nowrap font-mono tabular-nums">
                             <div className="flex items-center gap-1.5 text-slate-900 dark:text-slate-100 font-semibold">
-                              <span className="text-[10px] text-slate-400">#{index + 1}</span>
+                              <span className="text-[11px] text-slate-400">#{index + 1}</span>
                               <CalendarClock className="h-3.5 w-3.5 text-lime-600 dark:text-lime-400 shrink-0" />
                               <span>{tsInfo.exact}</span>
                             </div>

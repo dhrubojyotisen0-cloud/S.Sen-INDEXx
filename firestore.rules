@@ -190,7 +190,8 @@ service cloud.firestore {
         ]) &&
         data.keys().hasOnly([
           'plateKey', 'fleetId', 'vehicle', 'detectedNumber', 'rcStatus', 'vehicleClass',
-          'fuelType', 'vehicleAge', 'registrationDate', 'updatedDate', 'screenshot', 'items', 'updatedBy', 'createdAt', 'updatedAt'
+          'fuelType', 'vehicleAge', 'registrationDate', 'updatedDate', 'screenshot',
+          'hasImage', 'imageByteSize', 'items', 'updatedBy', 'createdAt', 'updatedAt'
         ]) &&
         data.plateKey is string && data.plateKey == plateKey && data.plateKey.size() <= 40 &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
@@ -203,7 +204,26 @@ service cloud.firestore {
         (!('registrationDate' in data) || (data.registrationDate is string && data.registrationDate.size() <= 30)) &&
         data.updatedDate is string && data.updatedDate.size() <= 20 &&
         (!('screenshot' in data) || (data.screenshot is string && data.screenshot.size() <= 200000)) &&
+        (!('hasImage' in data) || data.hasImage is bool) &&
+        (!('imageByteSize' in data) || (data.imageByteSize is number && data.imageByteSize >= 0 && data.imageByteSize <= 200000)) &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 20 && data.items[0] is map &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
+    function isValidVehicleDocImage(data, fleetId, plateKey) {
+      return data.keys().hasAll([
+          'plateKey', 'fleetId', 'data', 'mimeType', 'byteSize', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'plateKey', 'fleetId', 'data', 'mimeType', 'byteSize', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.plateKey is string && data.plateKey == plateKey && data.plateKey.size() <= 40 &&
+        data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
+        data.data is string && data.data.size() >= 1 && data.data.size() <= 200000 &&
+        data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 40 &&
+        data.byteSize is number && data.byteSize >= 0 && data.byteSize <= 200000 &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -492,7 +512,29 @@ service cloud.firestore {
           isAdmin() &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'vehicle', 'detectedNumber', 'rcStatus', 'vehicleClass', 'fuelType', 'vehicleAge',
-            'registrationDate', 'updatedDate', 'screenshot', 'items', 'updatedBy', 'updatedAt'
+            'registrationDate', 'updatedDate', 'screenshot', 'hasImage', 'imageByteSize', 'items', 'updatedBy', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isAdmin();
+      }
+
+      match /vehicleDocImages/{plateKey} {
+        allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && (isAdmin() || isFleetMember(fleetId));
+        allow list: if isVerifiedUser() && isAdmin() && existing().fleetId == fleetId;
+        allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) &&
+          isValidVehicleDocImage(incoming(), fleetId, plateKey) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
+          isAdmin();
+        allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) &&
+          isValidVehicleDocImage(incoming(), fleetId, plateKey) &&
+          incoming().plateKey == existing().plateKey &&
+          incoming().fleetId == existing().fleetId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isAdmin() &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'data', 'mimeType', 'byteSize', 'updatedBy', 'updatedAt'
           ]);
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isAdmin();
       }

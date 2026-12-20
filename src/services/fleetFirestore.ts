@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
+  deleteField,
   doc,
   getDoc,
   getDocFromCache,
@@ -48,6 +49,19 @@ import { getLocalDateStr, ikey } from '../data/seed';
 import { isSafeImageDataUrl } from '../utils/docStatus';
 import { normalizeSafeTrackingUrl, sanitizeLinkedGmail } from '../utils/trackingUrl';
 import { computeBackupSummary, compactStateForSnapshot } from './backupManager';
+import { measureUtf8Bytes, recordBackendUsage } from '../utils/usageTracker';
+
+function recordSnapshotChanges(
+  changes: Array<{ type: string; doc: { data: () => unknown } }>
+): void {
+  const active = changes.filter((c) => c.type === 'added' || c.type === 'modified');
+  if (active.length === 0) return;
+  let bytes = 0;
+  for (const c of active) {
+    bytes += measureUtf8Bytes(c.doc.data());
+  }
+  recordBackendUsage({ kind: 'read', bytes, count: active.length });
+}
 
 export function normalizeUserRole(rawRole: unknown, email?: string | null): UserRole {
   if (email && email.trim().toLowerCase() === ADMIN_EMAIL) {
@@ -224,11 +238,25 @@ function sanitizeVehicleDocPayload(
   if (record.registrationDate) {
     payload.registrationDate = String(record.registrationDate).trim().slice(0, 30);
   }
-  if (isSafeImageDataUrl(record.screenshot) && record.screenshot.length <= 195000) {
-    payload.screenshot = record.screenshot;
+  if (record.hasImage === true) {
+    payload.hasImage = true;
+  }
+  if (typeof record.imageByteSize === 'number' && Number.isFinite(record.imageByteSize) && record.imageByteSize >= 0) {
+    payload.imageByteSize = Math.min(200000, Math.round(record.imageByteSize));
   }
 
   return payload;
+}
+
+const docImageSessionCache = new Map<string, string>();
+
+export function clearDocImageSessionCache(): void {
+  docImageSessionCache.clear();
+}
+
+function extractImageMimeType(dataUrl: string): string {
+  const m = dataUrl.match(/^data:(image\/[a-zA-Z0-9.+-]+);base64,/i);
+  return (m?.[1] || 'image/webp').toLowerCase().slice(0, 40);
 }
 
 async function seedFleetCollections(uid: string, initialState: AppState): Promise<void> {
@@ -698,6 +726,7 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
           incMap[ym] = d.entries as Record<string, number>;
         }
       });
+      recordSnapshotChanges(snap.docChanges());
       callbacks.onIncome(incMap);
     },
     (err) => forwardError(err, OperationType.LIST, incPath)
@@ -734,6 +763,7 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
         if (dateCmp !== 0) return dateCmp;
         return a._ts - b._ts;
       });
+      recordSnapshotChanges(snap.docChanges());
       callbacks.onMaintenance(list.map(({ _ts: _ignored, ...rest }) => rest));
     },
     (err) => forwardError(err, OperationType.LIST, mtPath)
@@ -772,6 +802,7 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
         });
         out[driver] = rows.map(({ _ts: _ignored, ...rest }) => rest);
       }
+      recordSnapshotChanges(snap.docChanges());
       callbacks.onDueEntries(out);
     },
     (err) => forwardError(err, OperationType.LIST, duePath)
@@ -794,9 +825,17 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
           registrationDate: typeof d.registrationDate === 'string' ? d.registrationDate : undefined,
           updatedAt: String(d.updatedDate || ''),
           screenshot: typeof d.screenshot === 'string' ? d.screenshot : undefined,
+          hasImage: d.hasImage === true || (typeof d.screenshot === 'string' && d.screenshot.length > 0),
+          imageByteSize:
+            typeof d.imageByteSize === 'number'
+              ? d.imageByteSize
+              : typeof d.screenshot === 'string'
+                ? measureUtf8Bytes(d.screenshot)
+                : undefined,
           items: Array.isArray(d.items) ? d.items : [],
         };
       });
+      recordSnapshotChanges(snap.docChanges());
       callbacks.onVehicleDocs(out);
     },
     (err) => forwardError(err, OperationType.LIST, docsPath)
@@ -862,6 +901,10 @@ export async function saveIncomeCellCloud(
         updatedBy: uid,
       });
     }
+    recordBackendUsage({
+      kind: 'write',
+      bytes: measureUtf8Bytes({ ym, day, vehicle, amount }),
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -907,6 +950,10 @@ export async function saveDayIncomeEntriesCloud(
         updatedBy: uid,
       });
     }
+    recordBackendUsage({
+      kind: 'write',
+      bytes: measureUtf8Bytes({ ym, day, updates }),
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -917,12 +964,14 @@ export async function addMaintenanceCloud(entry: MaintenanceEntry): Promise<void
   const id = makeSafeDocId('mt');
   const path = `fleets/${FLEET_ID}/maintenance/${id}`;
   try {
+    const payload = sanitizeMaintenancePayload(id, entry);
     await setDoc(doc(db, 'fleets', FLEET_ID, 'maintenance', id), {
-      ...sanitizeMaintenancePayload(id, entry),
+      ...payload,
       createdBy: uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     });
+    recordBackendUsage({ kind: 'write', bytes: measureUtf8Bytes(payload) });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -946,6 +995,7 @@ export async function updateMaintenanceCloud(id: string, entry: MaintenanceEntry
       ph: payload.ph,
       updatedAt: serverTimestamp(),
     });
+    recordBackendUsage({ kind: 'write', bytes: measureUtf8Bytes(payload) });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -970,7 +1020,7 @@ export async function addDueEntryCloud(
   const id = makeSafeDocId('due');
   const path = `fleets/${FLEET_ID}/dueEntries/${id}`;
   try {
-    await setDoc(doc(db, 'fleets', FLEET_ID, 'dueEntries', id), {
+    const duePayload = {
       id,
       fleetId: FLEET_ID,
       driver: driver.trim().toUpperCase().slice(0, 60),
@@ -982,7 +1032,9 @@ export async function addDueEntryCloud(
       createdBy: uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
-    });
+    };
+    await setDoc(doc(db, 'fleets', FLEET_ID, 'dueEntries', id), duePayload);
+    recordBackendUsage({ kind: 'write', bytes: measureUtf8Bytes(duePayload) });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
   }
@@ -1011,6 +1063,33 @@ export async function deleteDueEntryCloud(id: string): Promise<void> {
   }
 }
 
+export async function fetchVehicleDocImageCloud(
+  plateKeyRaw: string
+): Promise<string | null> {
+  requireUid();
+  const plateKey = normalizeSafePlateId(plateKeyRaw);
+  const cached = docImageSessionCache.get(plateKey);
+  if (cached) return cached;
+
+  const imgRef = doc(db, 'fleets', FLEET_ID, 'vehicleDocImages', plateKey);
+  try {
+    const snap = await getDoc(imgRef);
+    if (!snap.exists()) return null;
+    const rawData = snap.data().data;
+    if (!isSafeImageDataUrl(rawData)) return null;
+    docImageSessionCache.set(plateKey, rawData);
+    recordBackendUsage({
+      kind: 'read',
+      bytes: measureUtf8Bytes(rawData),
+      count: 1,
+    });
+    return rawData;
+  } catch (err) {
+    handleFirestoreError(err, OperationType.GET, `fleets/${FLEET_ID}/vehicleDocImages/${plateKey}`);
+    return null;
+  }
+}
+
 export async function saveVehicleDocCloud(
   plateKeyRaw: string,
   record: VehicleDocRecord
@@ -1019,10 +1098,51 @@ export async function saveVehicleDocCloud(
   const plateKey = normalizeSafePlateId(plateKeyRaw);
   const path = `fleets/${FLEET_ID}/vehicleDocs/${plateKey}`;
   const docRef = doc(db, 'fleets', FLEET_ID, 'vehicleDocs', plateKey);
+  const imgRef = doc(db, 'fleets', FLEET_ID, 'vehicleDocImages', plateKey);
+
+  const inlineImage =
+    isSafeImageDataUrl(record.screenshot) && record.screenshot.length <= 195000
+      ? record.screenshot
+      : '';
+  const imageByteSize = inlineImage ? measureUtf8Bytes(inlineImage) : record.imageByteSize;
 
   try {
     const existingSnap = await getDoc(docRef);
-    const payload = sanitizeVehicleDocPayload(plateKey, record);
+    const hasImageFlag = Boolean(inlineImage) || record.hasImage === true;
+    const payload = sanitizeVehicleDocPayload(plateKey, {
+      ...record,
+      hasImage: hasImageFlag,
+      imageByteSize: hasImageFlag ? imageByteSize : undefined,
+    });
+
+    if (inlineImage) {
+      const existingImgSnap = await getDoc(imgRef);
+      const mimeType = extractImageMimeType(inlineImage);
+      const safeSize = Math.min(200000, imageByteSize || measureUtf8Bytes(inlineImage));
+      if (!existingImgSnap.exists()) {
+        await setDoc(imgRef, {
+          plateKey,
+          fleetId: FLEET_ID,
+          data: inlineImage,
+          mimeType,
+          byteSize: safeSize,
+          updatedBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(imgRef, {
+          data: inlineImage,
+          mimeType,
+          byteSize: safeSize,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+      docImageSessionCache.set(plateKey, inlineImage);
+      recordBackendUsage({ kind: 'write', bytes: safeSize });
+    }
+
     if (!existingSnap.exists()) {
       await setDoc(docRef, {
         ...payload,
@@ -1038,13 +1158,74 @@ export async function saveVehicleDocCloud(
       } = payload;
       await updateDoc(docRef, {
         ...mutableFields,
+        ...(inlineImage ? { screenshot: deleteField() } : {}),
         updatedBy: uid,
         updatedAt: serverTimestamp(),
       });
     }
+    recordBackendUsage({ kind: 'write', bytes: measureUtf8Bytes(payload) });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
+}
+
+export async function migrateLegacyDocImagesToLazyCloud(
+  docs: Record<string, VehicleDocRecord>
+): Promise<{ migrated: number; savedBytes: number }> {
+  const uid = requireUid();
+  let migrated = 0;
+  let savedBytes = 0;
+
+  for (const [key, rec] of Object.entries(docs || {})) {
+    if (!rec?.screenshot || !isSafeImageDataUrl(rec.screenshot)) continue;
+    const plateKey = normalizeSafePlateId(key || rec.detectedNumber || rec.vehicle);
+    const docRef = doc(db, 'fleets', FLEET_ID, 'vehicleDocs', plateKey);
+    const imgRef = doc(db, 'fleets', FLEET_ID, 'vehicleDocImages', plateKey);
+    const data = rec.screenshot.trim();
+    const byteSize = Math.min(200000, measureUtf8Bytes(data));
+    const mimeType = extractImageMimeType(data);
+
+    try {
+      const existingImgSnap = await getDoc(imgRef);
+      if (!existingImgSnap.exists()) {
+        await setDoc(imgRef, {
+          plateKey,
+          fleetId: FLEET_ID,
+          data,
+          mimeType,
+          byteSize,
+          updatedBy: uid,
+          createdAt: serverTimestamp(),
+          updatedAt: serverTimestamp(),
+        });
+      } else {
+        await updateDoc(imgRef, {
+          data,
+          mimeType,
+          byteSize,
+          updatedBy: uid,
+          updatedAt: serverTimestamp(),
+        });
+      }
+
+      await updateDoc(docRef, {
+        screenshot: deleteField(),
+        hasImage: true,
+        imageByteSize: byteSize,
+        updatedBy: uid,
+        updatedAt: serverTimestamp(),
+      });
+
+      docImageSessionCache.set(plateKey, data);
+      migrated += 1;
+      savedBytes += byteSize;
+      recordBackendUsage({ kind: 'write', bytes: byteSize });
+    } catch (err) {
+      handleFirestoreError(err, OperationType.WRITE, `fleets/${FLEET_ID}/vehicleDocs/${plateKey}`);
+    }
+  }
+
+  return { migrated, savedBytes };
 }
 
 export async function deleteVehicleDocCloud(plateKeyRaw: string): Promise<void> {
@@ -1053,6 +1234,12 @@ export async function deleteVehicleDocCloud(plateKeyRaw: string): Promise<void> 
   const path = `fleets/${FLEET_ID}/vehicleDocs/${plateKey}`;
   try {
     await deleteDoc(doc(db, 'fleets', FLEET_ID, 'vehicleDocs', plateKey));
+    docImageSessionCache.delete(plateKey);
+    try {
+      await deleteDoc(doc(db, 'fleets', FLEET_ID, 'vehicleDocImages', plateKey));
+    } catch {
+      // Ignore if no separate photo exists
+    }
   } catch (err) {
     handleFirestoreError(err, OperationType.DELETE, path);
   }
@@ -1092,6 +1279,7 @@ export async function updateFleetConfigCloud(partial: {
 
   try {
     await updateDoc(doc(db, 'fleets', FLEET_ID), updatePayload);
+    recordBackendUsage({ kind: 'write', bytes: measureUtf8Bytes(partial) });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }
@@ -1831,6 +2019,20 @@ export async function createCloudBackupSnapshot(
 
   try {
     await batch.commit();
+    recordBackendUsage({
+      kind: 'backup',
+      bytes: measureUtf8Bytes({
+        summary,
+        target: compact.target,
+        targetHistory: compact.targetHistory,
+        veh: compact.veh,
+        qf: compact.qf,
+        inc: cleanIncMap,
+        mt: compact.mt,
+        dr: cleanDrMap,
+        docs: cleanDocsMap,
+      }),
+    });
   } catch (err) {
     handleFirestoreError(err, OperationType.WRITE, path);
   }
@@ -2041,14 +2243,37 @@ export async function restoreBackupToCloud(nextState: AppState): Promise<void> {
       });
     });
 
+    const existingDocMeta = new Map<string, { hasImage?: boolean; imageByteSize?: number }>();
+    docsSnap.forEach((docSnap) => {
+      const d = docSnap.data();
+      const hasImg =
+        d.hasImage === true || (typeof d.screenshot === 'string' && d.screenshot.length > 0);
+      const size =
+        typeof d.imageByteSize === 'number' && Number.isFinite(d.imageByteSize)
+          ? d.imageByteSize
+          : typeof d.screenshot === 'string'
+            ? measureUtf8Bytes(d.screenshot)
+            : undefined;
+      existingDocMeta.set(docSnap.id, { hasImage: hasImg || undefined, imageByteSize: size });
+    });
+
     const nextPlateKeys = new Set<string>();
     for (const [key, rec] of Object.entries(nextState.docs || {})) {
       if (!rec?.items?.length) continue;
-      const plateKey = normalizeSafePlateId(rec.detectedNumber || rec.vehicle || key);
+      const candidateKey = normalizeSafePlateId(key || rec.detectedNumber || rec.vehicle);
+      const fallbackKey = normalizeSafePlateId(rec.detectedNumber || rec.vehicle || key);
+      const plateKey = existingDocMeta.has(candidateKey) ? candidateKey : fallbackKey;
+      const prevMeta = existingDocMeta.get(plateKey);
+      const mergedRec: VehicleDocRecord = {
+        ...rec,
+        hasImage: rec.hasImage === true ? true : prevMeta?.hasImage,
+        imageByteSize:
+          typeof rec.imageByteSize === 'number' ? rec.imageByteSize : prevMeta?.imageByteSize,
+      };
       nextPlateKeys.add(plateKey);
       ops.push((b) =>
         b.set(doc(db, 'fleets', FLEET_ID, 'vehicleDocs', plateKey), {
-          ...sanitizeVehicleDocPayload(plateKey, rec),
+          ...sanitizeVehicleDocPayload(plateKey, mergedRec),
           updatedBy: uid,
           createdAt: serverTimestamp(),
           updatedAt: serverTimestamp(),
