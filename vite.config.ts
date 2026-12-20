@@ -57,14 +57,48 @@ function resolveAppVersion(): string {
   return formatVersionFromCount(FALLBACK_CHANGE_COUNT);
 }
 
+function resolveSiteBaseUrl(): string {
+  const explicit = (process.env.SITE_URL || process.env.APP_URL || '').trim().replace(/\/+$/, '');
+  if (explicit && /^https?:\/\//i.test(explicit)) {
+    return explicit;
+  }
+
+  const vercelProd = process.env.VERCEL_PROJECT_PRODUCTION_URL?.trim();
+  if (vercelProd) {
+    return `https://${vercelProd.replace(/^https?:\/\//i, '').replace(/\/+$/, '')}`;
+  }
+
+  const ghRepo = process.env.GITHUB_REPOSITORY?.trim();
+  if (ghRepo && ghRepo.includes('/')) {
+    const [owner, repo] = ghRepo.split('/');
+    const lowerOwner = owner.toLowerCase();
+    if (repo.toLowerCase() === `${lowerOwner}.github.io`) {
+      return `https://${lowerOwner}.github.io`;
+    }
+    return `https://${lowerOwner}.github.io/${repo}`;
+  }
+
+  return 'https://ais-pre-7cf4dli7kqnzxxxbhnmzwo-1026309678005.asia-southeast1.run.app';
+}
+
 export default defineConfig(() => {
   const appVersion = resolveAppVersion();
+  const siteBaseUrl = resolveSiteBaseUrl();
+  const ogImageUrl = `${siteBaseUrl}/og-share-card.jpg`;
   return {
     base: './',
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),
     },
     plugins: [
+      {
+        name: 'inject-og-meta-urls',
+        transformIndexHtml(html: string) {
+          return html
+            .replaceAll('%OG_SITE_URL%', `${siteBaseUrl}/`)
+            .replaceAll('%OG_IMAGE_URL%', ogImageUrl);
+        },
+      },
       react(),
       tailwindcss(),
       VitePWA({

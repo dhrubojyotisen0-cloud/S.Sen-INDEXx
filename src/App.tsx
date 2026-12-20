@@ -3557,6 +3557,7 @@ export default function App() {
         lastAccountRole={lastAccountRole}
         onLogout={handleSignOut}
         onNavigate={navigate}
+        onNotice={setNoticeMsg}
       />
 
       <Modal

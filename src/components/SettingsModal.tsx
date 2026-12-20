@@ -1,4 +1,5 @@
 import type React from 'react';
+import { useEffect, useState } from 'react';
 import { Modal } from './Modal';
 import {
   Moon,
@@ -13,9 +14,38 @@ import {
   Eye,
   EyeOff,
   DatabaseBackup,
+  Share2,
+  Check,
 } from 'lucide-react';
 import type { AppSettings, BackupSource, PageView, UserRole } from '../types/fleet';
 import { PWAInstallButton } from './PWAInstallButton';
+
+async function copyShareUrlSafely(url: string): Promise<boolean> {
+  try {
+    if (navigator.clipboard && typeof navigator.clipboard.writeText === 'function') {
+      await navigator.clipboard.writeText(url);
+      return true;
+    }
+  } catch {
+    // Fallback below for restricted iframe or HTTP contexts
+  }
+  try {
+    const textarea = document.createElement('textarea');
+    textarea.value = url;
+    textarea.setAttribute('readonly', '');
+    textarea.style.position = 'fixed';
+    textarea.style.left = '-9999px';
+    textarea.style.top = '0';
+    document.body.appendChild(textarea);
+    textarea.select();
+    textarea.setSelectionRange(0, url.length);
+    const ok = document.execCommand('copy');
+    document.body.removeChild(textarea);
+    return ok;
+  } catch {
+    return false;
+  }
+}
 
 interface SettingsModalProps {
   open: boolean;
@@ -48,6 +78,7 @@ interface SettingsModalProps {
   lastAccountRole?: UserRole | null;
   onLogout: () => void;
   onNavigate: (page: PageView, options?: { event?: React.SyntheticEvent }) => void;
+  onNotice?: (msg: string) => void;
 }
 
 const ROLE_LABELS: Record<UserRole, { text: string; cls: string }> = {
@@ -116,8 +147,27 @@ export function SettingsModal({
   lastAccountRole = null,
   onLogout,
   onNavigate: _onNavigate,
+  onNotice,
 }: SettingsModalProps) {
   const badge = ROLE_LABELS[userRole];
+  const [linkCopied, setLinkCopied] = useState(false);
+
+  useEffect(() => {
+    if (!linkCopied) return undefined;
+    const t = window.setTimeout(() => setLinkCopied(false), 2200);
+    return () => window.clearTimeout(t);
+  }, [linkCopied]);
+
+  const handleShareCopyLink = async () => {
+    const shareUrl = `${window.location.origin}${window.location.pathname}`;
+    const copied = await copyShareUrlSafely(shareUrl);
+    if (copied) {
+      setLinkCopied(true);
+      onNotice?.('App link copied! Paste it on WhatsApp or anywhere to share.');
+    } else {
+      onNotice?.(`Copy link to share: ${shareUrl}`);
+    }
+  };
 
   return (
     <Modal open={open} onClose={onClose} title="Account & Settings" maxWidthClass="max-w-sm">
@@ -323,6 +373,23 @@ export function SettingsModal({
                 {ROLE_LABELS[lastAccountRole].text}
               </span>
             )}
+          </button>
+          <button
+            type="button"
+            onClick={() => void handleShareCopyLink()}
+            className="flex w-full items-center justify-between gap-2 rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3.5 py-2.5 text-sm font-medium text-slate-800 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 transition-colors cursor-pointer"
+          >
+            <span className="flex items-center gap-2.5">
+              {linkCopied ? (
+                <Check className="h-4 w-4 text-emerald-500" />
+              ) : (
+                <Share2 className="h-4 w-4 text-emerald-500" />
+              )}
+              <span>{linkCopied ? 'Link Copied' : 'Share App'}</span>
+            </span>
+            <span className="text-xs font-medium text-slate-500 dark:text-slate-400">
+              {linkCopied ? 'Ready to paste' : 'Copy Link'}
+            </span>
           </button>
           <PWAInstallButton variant="full" />
         </div>

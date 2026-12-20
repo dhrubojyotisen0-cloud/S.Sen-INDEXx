@@ -21,7 +21,7 @@
   ],
   "rewrites": [
     {
-      "source": "/((?!api/|service-worker\\.js|manifest\\.json|pwa-.*\\.png|apple-touch-icon\\.png|icon\\.svg).*)",
+      "source": "/((?!api/|service-worker\\.js|manifest\\.json|pwa-.*\\.png|aa-.*\\.(?:png|svg)|og-share-card\\.jpg|apple-touch-icon\\.png|icon\\.svg).*)",
       "destination": "/index.html"
     }
   ]
