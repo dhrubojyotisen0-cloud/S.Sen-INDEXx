@@ -1472,6 +1472,7 @@ export default function App() {
         setLastAccountRole(prevLastRole);
         saveLastAccountRole(prevLastRole);
       } else {
+        setMemberRole('viewer');
         setCloudReady(false);
         setBootDone(false);
         replacePageHistory('home');
@@ -2057,8 +2058,10 @@ export default function App() {
     if (nextPage === 'users' && !isAdmin) {
       if (options?.ym) setYm(options.ym);
       setMobileNavOpen(false);
-      if (!realIsAdmin) {
+      if (!effectiveUid) {
         setLoginOpen(true);
+      } else if (!realIsAdmin) {
+        setNoticeMsg('Access restricted.');
       } else {
         setNoticeMsg('Turn off Privacy Mode to open User Management.');
       }
@@ -2067,8 +2070,10 @@ export default function App() {
     if (nextPage === 'admin' && !canAccessAdminPanel) {
       if (options?.ym) setYm(options.ym);
       setMobileNavOpen(false);
-      if (!realIsAdmin) {
+      if (!effectiveUid) {
         setLoginOpen(true);
+      } else if (!realIsAdmin) {
+        setNoticeMsg('Access restricted.');
       } else {
         setNoticeMsg('Turn off Privacy Mode to open Admin Panel.');
       }
@@ -2167,8 +2172,10 @@ export default function App() {
     if ((nextPage === 'admin' || nextPage === 'users') && !isAdmin) {
       setPendingNavPage(null);
       setMobileNavOpen(false);
-      if (!realIsAdmin) {
+      if (!effectiveUid) {
         setLoginOpen(true);
+      } else if (!realIsAdmin) {
+        setNoticeMsg('Access restricted.');
       } else {
         setNoticeMsg('Turn off Privacy Mode to open Admin or User Management.');
       }
@@ -3279,7 +3286,7 @@ export default function App() {
               uid={effectiveUid}
               userName={user?.displayName || cachedProfile?.displayName}
               userEmail={user?.email || cachedProfile?.email}
-              roleLabel={realIsAdmin ? 'Owner' : 'Manager'}
+              roleLabel="Owner"
               onUnlock={handleUnlockAdmin}
               onBack={() => navigate('home')}
             />
@@ -3290,11 +3297,7 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 px-3.5 py-2">
                 <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
                   <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
-                  <span>
-                    {realIsAdmin
-                      ? 'Owner Admin Panel unlocked — changes save immediately'
-                      : 'Manager View — read-only (no edit access). Submit entries from Quick Entry or Due List for Owner approval.'}
-                  </span>
+                  <span>Owner Admin Panel unlocked — changes save immediately</span>
                 </span>
                 <button
                   type="button"
@@ -3805,7 +3808,7 @@ export default function App() {
 
       {/* Dialogs */}
       <LoginModal
-        open={loginOpen}
+        open={loginOpen && !effectiveUid}
         onClose={() => setLoginOpen(false)}
         onSuccess={() => {
           setLoginOpen(false);

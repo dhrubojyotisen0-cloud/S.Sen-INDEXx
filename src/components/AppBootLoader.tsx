@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { APP_VERSION } from '../version';
+import { APP_VERSION, compareAppVersions, fetchLiveAppVersion } from '../version';
 import type { PageTransitionOrigin } from '../utils/pageTransition';
 import { playUiTapSound } from '../utils/uiSound';
 
@@ -63,6 +63,25 @@ export function AppBootLoader({
   const [progress, setProgress] = useState(0);
   const [cycleTick, setCycleTick] = useState(0);
   const [phase, setPhase] = useState<BootPhase>('loading');
+  const [displayVersion, setDisplayVersion] = useState(APP_VERSION);
+
+  // Sync live deployed version without blocking frame-0 render; trigger SW update if newer
+  useEffect(() => {
+    const controller = new AbortController();
+    void fetchLiveAppVersion(controller.signal).then((liveVersion) => {
+      if (!liveVersion) return;
+      if (compareAppVersions(liveVersion, APP_VERSION) > 0) {
+        setDisplayVersion(liveVersion);
+        if (typeof navigator !== 'undefined' && 'serviceWorker' in navigator) {
+          void navigator.serviceWorker
+            .getRegistration()
+            .then((reg) => reg?.update())
+            .catch(() => {});
+        }
+      }
+    });
+    return () => controller.abort();
+  }, []);
 
   const readyRef = useRef(ready);
   readyRef.current = ready;
@@ -195,10 +214,9 @@ export function AppBootLoader({
       role="status"
       aria-live="polite"
       aria-label={`${cleanName} ${pctRounded}%`}
-      className="relative glass-canvas min-h-screen min-h-[100svh] min-h-[100dvh] w-full flex flex-col items-center justify-between px-6 pt-6 pb-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] text-slate-900 dark:text-slate-100 select-none overflow-hidden"
+      className="fixed inset-0 z-[100] glass-canvas w-full flex flex-col items-center justify-center px-6 pt-[max(1.5rem,env(safe-area-inset-top,0px))] pb-[max(4.5rem,calc(env(safe-area-inset-bottom,0px)+3.5rem))] text-slate-900 dark:text-slate-100 select-none overflow-hidden"
     >
-      <div className="h-4 shrink-0" aria-hidden="true" />
-      <div className="relative w-full max-w-sm flex items-center justify-center min-h-[180px] my-auto">
+      <div className="relative w-full max-w-sm flex items-center justify-center min-h-[180px]">
         {/* Stage 1 & 2: Calm A-Z Name Reveal + Centered Percentage Above Glowing Progress Line */}
         <div
           className={`w-full flex flex-col items-center justify-center transition-all duration-200 ${
@@ -289,17 +307,19 @@ export function AppBootLoader({
         )}
       </div>
 
-      <span
-        data-testid="boot-app-version"
-        aria-label={`Version ${APP_VERSION}`}
-        className={`relative z-20 shrink-0 pointer-events-none text-center font-mono text-[11px] font-medium tracking-[0.22em] tabular-nums whitespace-nowrap select-none transition-opacity duration-200 ${
-          paceMix >= 0.5
-            ? 'text-slate-500/55 dark:text-rose-100/50'
-            : 'text-slate-500/70 dark:text-white/60'
-        } ${phase === 'checkmark' ? 'opacity-0' : 'opacity-100'}`}
-      >
-        {APP_VERSION}
-      </span>
+      <div className="fixed inset-x-0 bottom-[max(22px,calc(env(safe-area-inset-bottom,0px)+18px))] z-[110] flex justify-center pointer-events-none select-none">
+        <span
+          data-testid="boot-app-version"
+          aria-label={`Version ${displayVersion}`}
+          className={`text-center font-mono text-[13px] font-semibold tracking-[0.22em] tabular-nums whitespace-nowrap transition-opacity duration-200 ${
+            paceMix >= 0.5
+              ? 'text-rose-950/90 dark:text-rose-50/95'
+              : 'text-slate-800/90 dark:text-white/90'
+          } ${phase === 'checkmark' ? 'opacity-75' : 'opacity-100'}`}
+        >
+          {displayVersion}
+        </span>
+      </div>
     </div>
   );
 }

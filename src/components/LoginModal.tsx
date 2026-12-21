@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { signInWithPopup } from 'firebase/auth';
 import { Modal } from './Modal';
 import { ShieldCheck } from 'lucide-react';
-import { ADMIN_EMAIL, auth, googleProvider, isVerifiedAdminUser } from '../firebase';
+import { auth, googleProvider, isVerifiedAdminUser } from '../firebase';
 
 interface LoginModalProps {
   open: boolean;
@@ -22,9 +22,7 @@ export function LoginModal({ open, onClose, onSuccess }: LoginModalProps) {
       if (isVerifiedAdminUser(cred.user)) {
         onSuccess();
       } else {
-        setError(
-          `Signed in as ${cred.user.email || 'operator'}. Owner Google account (${ADMIN_EMAIL}) is required for Admin Panel access.`
-        );
+        setError('This account does not have access.');
       }
     } catch (err) {
       const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
@@ -35,12 +33,12 @@ export function LoginModal({ open, onClose, onSuccess }: LoginModalProps) {
   };
 
   return (
-    <Modal open={open} onClose={onClose} title="Admin Sign-In" maxWidthClass="max-w-sm">
+    <Modal open={open} onClose={onClose} title="Sign In" maxWidthClass="max-w-sm">
       <div className="space-y-4">
         <div className="flex items-start gap-2.5 text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
           <ShieldCheck className="h-4 w-4 text-lime-600 dark:text-lime-400 shrink-0 mt-0.5" />
           <span>
-            Sign in with the verified owner Google account to edit locked entries, approve driver dues, delete mParivahan records, and manage fleet settings.
+            Sign in with your verified Google account to continue.
           </span>
         </div>
 
@@ -67,7 +65,7 @@ export function LoginModal({ open, onClose, onSuccess }: LoginModalProps) {
             onClick={handleGoogleAdminLogin}
             className="glass-btn-accent px-4 py-2 text-sm font-semibold rounded-lg text-[#0c1206] disabled:opacity-60 transition-colors"
           >
-            {loading ? 'Signing in…' : 'Switch to Owner Google'}
+            {loading ? 'Signing in…' : 'Sign in with Google'}
           </button>
         </div>
       </div>

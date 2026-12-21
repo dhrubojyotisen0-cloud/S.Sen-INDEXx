@@ -80,7 +80,8 @@ async function startServer() {
             filePath.endsWith('index.html') ||
             filePath.endsWith('service-worker.js') ||
             filePath.endsWith('sw-notifications.js') ||
-            filePath.endsWith('manifest.json')
+            filePath.endsWith('manifest.json') ||
+            filePath.endsWith('version.json')
           ) {
             res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
           }

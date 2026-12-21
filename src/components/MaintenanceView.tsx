@@ -411,7 +411,7 @@ export function MaintenanceView({
           </div>
         )}
         <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-          After saving, only an admin can edit or delete maintenance entries.
+          Changes are saved directly and notify the Owner automatically.
         </div>
       </div>
 

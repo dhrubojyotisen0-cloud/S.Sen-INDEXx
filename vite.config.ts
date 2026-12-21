@@ -30,14 +30,25 @@ function formatVersionFromCount(totalCount: number): string {
   return `${pad2(major)}.${pad3(minor)}.${pad2(patch)}`;
 }
 
-// Fallback count for environments without .git (e.g. preview sandbox)
-const FALLBACK_CHANGE_COUNT = 17;
-
-function resolveAppVersion(): string {
-  const envVersion = process.env.VITE_APP_VERSION?.trim();
-  if (envVersion && /^\d+(?:\.\d+){1,2}(?:[-+][0-9A-Za-z.-]+)?$/.test(envVersion)) {
-    return envVersion;
+// Read tracked version metadata (used when .git is absent, e.g. Google AI Studio sandbox)
+function readTrackedVersionCount(): number {
+  const versionFile = path.resolve(import.meta.dirname, 'version.json');
+  try {
+    const raw = fs.readFileSync(versionFile, 'utf8');
+    const parsed = JSON.parse(raw) as {updateCount?: unknown};
+    const count = Number(parsed?.updateCount);
+    if (Number.isFinite(count) && count > 0) {
+      return Math.floor(count);
+    }
+  } catch {
+    // Fallback below if version.json is missing or unreadable
   }
+  return 18;
+}
+
+function resolveAppVersionInfo(): {version: string; updateCount: number} {
+  const trackedCount = readTrackedVersionCount();
+  let effectiveCount = trackedCount;
 
   try {
     const totalRaw = execSync('git rev-list --count HEAD', {
@@ -48,13 +59,18 @@ function resolveAppVersion(): string {
       .trim();
     const totalCommits = Number(totalRaw);
     if (Number.isFinite(totalCommits) && totalCommits > 0) {
-      return formatVersionFromCount(Math.max(totalCommits, FALLBACK_CHANGE_COUNT));
+      effectiveCount = Math.max(Math.floor(totalCommits), trackedCount);
     }
   } catch {
-    // .git is not available in preview environments; use recorded change count fallback
+    // .git is not available in preview environments; use version.json count
   }
 
-  return formatVersionFromCount(FALLBACK_CHANGE_COUNT);
+  const envVersion = process.env.VITE_APP_VERSION?.trim();
+  if (envVersion && /^\d+(?:\.\d+){1,2}(?:[-+][0-9A-Za-z.-]+)?$/.test(envVersion)) {
+    return {version: envVersion, updateCount: effectiveCount};
+  }
+
+  return {version: formatVersionFromCount(effectiveCount), updateCount: effectiveCount};
 }
 
 function resolveSiteBaseUrl(): string {
@@ -82,7 +98,9 @@ function resolveSiteBaseUrl(): string {
 }
 
 export default defineConfig(() => {
-  const appVersion = resolveAppVersion();
+  const {version: appVersion, updateCount} = resolveAppVersionInfo();
+  const builtAt = new Date().toISOString();
+  const versionPayload = JSON.stringify({version: appVersion, updateCount, builtAt}, null, 2);
   const siteBaseUrl = resolveSiteBaseUrl();
   const ogImageUrl = `${siteBaseUrl}/og-share-card.jpg`;
   return {
@@ -99,6 +117,31 @@ export default defineConfig(() => {
             .replaceAll('%APP_VERSION%', appVersion)
             .replaceAll('%OG_SITE_URL%', `${siteBaseUrl}/`)
             .replaceAll('%OG_IMAGE_URL%', ogImageUrl);
+        },
+      },
+      {
+        name: 'app-version-manifest',
+        configureServer(server) {
+          server.middlewares.use((req, res, next) => {
+            const urlPath = (req.url || '').split('?')[0];
+            if (urlPath === '/version.json') {
+              res.statusCode = 200;
+              res.setHeader('Content-Type', 'application/json; charset=utf-8');
+              res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+              res.end(versionPayload);
+              return;
+            }
+            next();
+          });
+        },
+        closeBundle(error?: Error): void {
+          if (error) {
+            return;
+          }
+          const distDir = path.resolve(import.meta.dirname, 'dist');
+          if (fs.existsSync(distDir)) {
+            fs.writeFileSync(path.join(distDir, 'version.json'), `${versionPayload}\n`, 'utf8');
+          }
         },
       },
       react(),
@@ -159,7 +202,7 @@ export default defineConfig(() => {
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           importScripts: ['sw-notifications.js'],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/__/],
+          navigateFallbackDenylist: [/^\/api\//, /^\/__/, /^\/version\.json$/],
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
