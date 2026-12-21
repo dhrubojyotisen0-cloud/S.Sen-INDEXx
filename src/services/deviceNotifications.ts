@@ -129,33 +129,56 @@ export async function requestPhoneNotificationPermission(): Promise<
   }
 }
 
+function resolveAppUrl(relativeOrHashPath: string): string {
+  try {
+    const base = new URL('./', window.location.href);
+    base.hash = '';
+    base.search = '';
+    return new URL(relativeOrHashPath, base).href;
+  } catch {
+    return relativeOrHashPath;
+  }
+}
+
 export async function showDeviceNotification(params: {
   title: string;
   body: string;
   tag?: string;
   url?: string;
+  privacyMode?: boolean;
 }): Promise<boolean> {
   if (!isNotificationSupported() || window.Notification.permission !== 'granted') {
     return false;
   }
 
+  const isPrivate = Boolean(params.privacyMode);
+  const title = isPrivate ? 'APNA AUTO' : params.title.trim() || 'APNA AUTO';
+  const body = isPrivate ? '' : params.body.trim();
+  const logoUrl = resolveAppUrl('aa-icon-192.png');
+  const rawUrl = params.url || './';
+  const targetUrl = rawUrl.startsWith('#')
+    ? resolveAppUrl(`./${rawUrl}`)
+    : rawUrl.startsWith('/#')
+      ? resolveAppUrl(`.${rawUrl}`)
+      : resolveAppUrl(rawUrl);
+
   const options: NotificationOptions & { renotify?: boolean } = {
-    body: params.body,
-    icon: '/aa-icon-192.png',
-    badge: '/aa-icon-192.png',
+    body,
+    icon: logoUrl,
+    badge: logoUrl,
     tag: params.tag || `apna-auto-${Date.now()}`,
     renotify: true,
-    data: { url: params.url || '/' },
+    data: { url: targetUrl },
   };
 
   try {
-    if ('serviceWorker' in navigator && navigator.serviceWorker.controller) {
+    if ('serviceWorker' in navigator) {
       const reg = await Promise.race([
         navigator.serviceWorker.ready,
-        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+        new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1800)),
       ]);
       if (reg && 'showNotification' in reg) {
-        await reg.showNotification(params.title, options);
+        await reg.showNotification(title, options);
         return true;
       }
     }
@@ -164,7 +187,7 @@ export async function showDeviceNotification(params: {
   }
 
   try {
-    new window.Notification(params.title, options);
+    new window.Notification(title, options);
     return true;
   } catch {
     return false;

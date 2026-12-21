@@ -4,11 +4,13 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  documentId,
   getDoc,
   getDocFromCache,
   getDocs,
   limit,
   onSnapshot,
+  orderBy,
   query,
   serverTimestamp,
   setDoc,
@@ -34,6 +36,7 @@ import type {
   FleetBackupMeta,
   FleetBackupSnapshot,
   FleetMemberRecord,
+  FleetNotificationKind,
   FleetNotificationRecord,
   MaintenanceEntry,
   MemberActivityRecord,
@@ -1830,7 +1833,23 @@ export async function approveAllDueForDriverCloud(
   }
 }
 
+const VALID_NOTIFICATION_KINDS: FleetNotificationKind[] = [
+  'income',
+  'due',
+  'maintenance',
+  'docs',
+  'admin',
+];
+
+function normalizeNotificationKind(raw: unknown): FleetNotificationKind {
+  return typeof raw === 'string' &&
+    VALID_NOTIFICATION_KINDS.includes(raw as FleetNotificationKind)
+    ? (raw as FleetNotificationKind)
+    : 'income';
+}
+
 export async function publishFleetNotificationCloud(params: {
+  kind?: FleetNotificationKind;
   title: string;
   body: string;
   actorName: string;
@@ -1844,13 +1863,14 @@ export async function publishFleetNotificationCloud(params: {
   const invertedTs = String(Math.max(0, 9999999999999 - Date.now())).padStart(13, '0');
   const rand = Math.random().toString(36).slice(2, 8);
   const notifId = makeSafeDocId(`ntf_${invertedTs}_${rand}`);
+  const kind: FleetNotificationKind = normalizeNotificationKind(params.kind || 'income');
 
   const payload: Record<string, unknown> = {
     id: notifId,
     fleetId: FLEET_ID,
-    kind: 'income',
-    title: params.title.trim().slice(0, 120) || 'Income Updated',
-    body: params.body.trim().slice(0, 240) || 'New income entry recorded.',
+    kind,
+    title: params.title.trim().slice(0, 120) || 'APNA AUTO Update',
+    body: params.body.trim().slice(0, 240) || 'Fleet record updated.',
     actorUid: user.uid,
     actorName: params.actorName.trim().slice(0, 80) || 'Member',
     createdAt: serverTimestamp(),
@@ -1869,7 +1889,7 @@ export async function publishFleetNotificationCloud(params: {
   try {
     await setDoc(doc(db, 'fleets', FLEET_ID, 'notifications', notifId), payload);
   } catch {
-    // Keep income entry resilient if notification push write is blocked or offline
+    // Keep fleet write resilient if notification push write is blocked or offline
   }
 }
 
@@ -1879,7 +1899,12 @@ export function subscribeFleetNotificationsCloud(
 ): Unsubscribe {
   const path = `fleets/${FLEET_ID}/notifications`;
   return onSnapshot(
-    query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(40)),
+    query(
+      collection(db, path),
+      where('fleetId', '==', FLEET_ID),
+      orderBy(documentId(), 'asc'),
+      limit(40)
+    ),
     (snap) => {
       const items: FleetNotificationRecord[] = [];
       snap.forEach((docSnap) => {
@@ -1891,8 +1916,8 @@ export function subscribeFleetNotificationsCloud(
         items.push({
           id: docSnap.id,
           fleetId: String(d.fleetId || FLEET_ID),
-          kind: 'income',
-          title: String(d.title || 'Income Entry'),
+          kind: normalizeNotificationKind(d.kind),
+          title: String(d.title || 'APNA AUTO Update'),
           body: String(d.body || ''),
           actorUid: String(d.actorUid || ''),
           actorName: String(d.actorName || 'Member'),

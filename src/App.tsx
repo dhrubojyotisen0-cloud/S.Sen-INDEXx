@@ -25,7 +25,6 @@ import {
   Users,
   ShieldCheck,
   Lock,
-  Bell,
   MapPin,
   EyeOff,
 } from 'lucide-react';
@@ -38,6 +37,7 @@ import type {
   FleetBackupMeta,
   FleetBackupSnapshot,
   FleetMemberRecord,
+  FleetNotificationKind,
   FleetNotificationRecord,
   MaintenanceEntry,
   OfflineOutboxItem,
@@ -1111,7 +1111,23 @@ export default function App() {
     return () => window.clearTimeout(timer);
   }, [cloudReady]);
 
-  // Real-time incoming Income notification dispatcher (alerts all fleet members' devices)
+  const routeForNotificationKind = (kind: FleetNotificationKind): PageView => {
+    switch (kind) {
+      case 'due':
+        return 'due';
+      case 'maintenance':
+        return 'mt';
+      case 'docs':
+        return 'docs';
+      case 'admin':
+        return 'admin';
+      case 'income':
+      default:
+        return 'inc';
+    }
+  };
+
+  // Real-time incoming fleet notification dispatcher (alerts all fleet members' devices)
   useEffect(() => {
     if (!cloudReady) return;
 
@@ -1133,12 +1149,18 @@ export default function App() {
 
     const freshItems = notifications.filter((n) => !seenStreamIdsRef.current.has(n.id));
     freshItems.forEach((n) => seenStreamIdsRef.current.add(n.id));
+    const livePerm = getNotificationPermission();
 
     for (const n of freshItems) {
-      if (n.createdAt && n.createdAt < sessionStartRef.current - 5000) continue;
+      if (n.createdAt && n.createdAt < sessionStartRef.current - 60000) continue;
       if (hasDispatchedNotifId(n.id)) continue;
 
-      const fp = `${n.vehicle || ''}|${n.amount ?? ''}|${n.dateStr || ''}`;
+      if (uid && n.actorUid && n.actorUid === uid) {
+        markDispatchedNotifId(n.id);
+        continue;
+      }
+
+      const fp = `${n.kind}|${n.vehicle || ''}|${n.amount ?? ''}|${n.dateStr || ''}|${n.title}`;
       const selfTs = selfNotifRef.current.get(fp);
       if (selfTs && nowMs - selfTs < 15000) {
         selfNotifRef.current.delete(fp);
@@ -1149,27 +1171,35 @@ export default function App() {
       markDispatchedNotifId(n.id);
       if (!notifPrefs.enabled) continue;
 
+      const targetPage = routeForNotificationKind(n.kind);
+      const displayTitle = privacyMode ? 'APNA AUTO' : n.title;
+      const displayBody = privacyMode ? '' : n.body;
+
       setLiveToast({
         id: n.id,
-        title: n.title,
-        body: n.body,
-        page: 'inc',
-        ym: n.dateStr && /^\d{4}-\d{2}/.test(n.dateStr) ? n.dateStr.slice(0, 7) : undefined,
+        title: displayTitle,
+        body: displayBody,
+        page: privacyMode ? 'home' : targetPage,
+        ym:
+          !privacyMode && n.kind === 'income' && n.dateStr && /^\d{4}-\d{2}/.test(n.dateStr)
+            ? n.dateStr.slice(0, 7)
+            : undefined,
       });
 
       if (notifPrefs.sound) {
         playNotificationChime();
       }
-      if (notifPermission === 'granted') {
+      if (livePerm === 'granted') {
         void showDeviceNotification({
           title: n.title,
           body: n.body,
-          tag: `apna-inc-${n.id}`,
-          url: '/#inc',
+          tag: `apna-${n.kind}-${n.id}`,
+          url: privacyMode ? './#home' : `./#${targetPage}`,
+          privacyMode,
         });
       }
     }
-  }, [cloudReady, notifications, notifPrefs.enabled, notifPrefs.sound, notifPermission]);
+  }, [cloudReady, notifications, notifPrefs.enabled, notifPrefs.sound, privacyMode, uid]);
 
   // Auto-dismiss live in-app toast banner
   useEffect(() => {
@@ -1194,6 +1224,7 @@ export default function App() {
       return;
     }
 
+    const livePerm = getNotificationPermission();
     for (const item of pendingAdminChanges) {
       if (seenPendingAdminIdsRef.current.has(item.id)) continue;
       seenPendingAdminIdsRef.current.add(item.id);
@@ -1205,28 +1236,29 @@ export default function App() {
 
       setLiveToast({
         id: item.id,
-        title,
-        body,
-        page: 'admin',
+        title: privacyMode ? 'APNA AUTO' : title,
+        body: privacyMode ? '' : body,
+        page: privacyMode ? 'home' : 'admin',
       });
 
       if (notifPrefs.sound) {
         playNotificationChime();
       }
-      if (notifPermission === 'granted') {
+      if (livePerm === 'granted') {
         void showDeviceNotification({
           title,
           body,
           tag: `apna-adm-${item.id}`,
-          url: '/#admin',
+          url: privacyMode ? './#home' : './#admin',
+          privacyMode,
         });
       }
     }
-  }, [cloudReady, realIsAdmin, pendingAdminChanges, uid, notifPrefs.enabled, notifPrefs.sound, notifPermission]);
+  }, [cloudReady, realIsAdmin, pendingAdminChanges, uid, notifPrefs.enabled, notifPrefs.sound, privacyMode]);
 
   // Daily phone reminder for Slow Revenue Pace and mParivahan Expired/Expiring docs
   useEffect(() => {
-    if (!cloudReady || !notifPrefs.enabled || notifPermission !== 'granted') return;
+    if (!cloudReady || !notifPrefs.enabled || getNotificationPermission() !== 'granted') return;
 
     if (revenuePace.isSlow && shouldSendDailyReminder('rev-pace', todayStatus.todayStr)) {
       markDailyReminderSent('rev-pace', todayStatus.todayStr);
@@ -1234,7 +1266,8 @@ export default function App() {
         title: revenuePace.headline,
         body: revenuePace.detail,
         tag: 'apna-auto-rev-pace',
-        url: '/#rev',
+        url: privacyMode ? './#home' : './#rev',
+        privacyMode,
       });
     }
 
@@ -1251,13 +1284,15 @@ export default function App() {
         title: `mParivahan Alert · ${docAlerts.expiredCount} expired, ${docAlerts.expiringCount} expiring`,
         body: topList || 'Check vehicle document expiry dates in APNA AUTO.',
         tag: 'apna-auto-doc-alert',
-        url: '/#docs',
+        url: privacyMode ? './#home' : './#docs',
+        privacyMode,
       });
     }
   }, [
     cloudReady,
     notifPrefs.enabled,
     notifPermission,
+    privacyMode,
     revenuePace.isSlow,
     revenuePace.headline,
     revenuePace.detail,
@@ -1413,27 +1448,49 @@ export default function App() {
     void recordMemberActivityCloud(uid, action, category, detail);
   };
 
+  const getActorName = () => {
+    const activeUser = userRef.current;
+    return (
+      activeUser?.displayName?.trim() ||
+      (activeUser?.email ? activeUser.email.split('@')[0] : cachedProfile?.displayName || 'Member')
+    );
+  };
+
+  const pushFleetNotification = (
+    kind: FleetNotificationKind,
+    title: string,
+    body: string,
+    meta?: { vehicle?: string; amount?: number; dateStr?: string }
+  ) => {
+    if (!isOnline) return;
+    const actorName = getActorName();
+    const cleanTitle = title.trim().slice(0, 120) || 'APNA AUTO Update';
+    const fp = `${kind}|${meta?.vehicle || ''}|${meta?.amount !== undefined ? Math.round(meta.amount) : ''}|${meta?.dateStr || ''}|${cleanTitle}`;
+    selfNotifRef.current.set(fp, Date.now());
+    void publishFleetNotificationCloud({
+      kind,
+      title: cleanTitle,
+      body,
+      actorName,
+      vehicle: meta?.vehicle,
+      amount: meta?.amount,
+      dateStr: meta?.dateStr,
+    });
+  };
+
   const pushIncomeNotification = (
     vehicle: string,
     amount: number,
     dateStr: string,
     sourceLabel: string
   ) => {
-    if (!isOnline) return;
-    const activeUser = userRef.current;
-    const actorName =
-      activeUser?.displayName?.trim() ||
-      (activeUser?.email ? activeUser.email.split('@')[0] : cachedProfile?.displayName || 'Member');
-    const fp = `${vehicle}|${Math.round(amount)}|${dateStr}`;
-    selfNotifRef.current.set(fp, Date.now());
-    void publishFleetNotificationCloud({
-      title: `${vehicle} · Rs ${formatCurrency(amount)}`,
-      body: `${actorName} entered Income for ${formatEntryDateShort(dateStr)} (${sourceLabel})`,
-      actorName,
-      vehicle,
-      amount,
-      dateStr,
-    });
+    const actorName = getActorName();
+    pushFleetNotification(
+      'income',
+      `₹${formatCurrency(amount)} added · ${vehicle}`,
+      `${actorName} entered on ${formatEntryDateShort(dateStr)} (${sourceLabel})`,
+      { vehicle, amount, dateStr }
+    );
   };
 
   const accountDisplayName = user
@@ -1524,12 +1581,13 @@ export default function App() {
           const total = syncedCount + heldForApprovalCount;
           setLiveToast({
             id: `sync_${Date.now()}`,
-            title: `Offline Sync Complete (${total})`,
-            body:
-              heldForApprovalCount > 0
+            title: privacyMode ? 'APNA AUTO' : `Offline Sync Complete (${total})`,
+            body: privacyMode
+              ? ''
+              : heldForApprovalCount > 0
                 ? `${syncedCount} synced directly · ${heldForApprovalCount} awaiting Owner approval.`
                 : `${syncedCount} offline ${syncedCount === 1 ? 'entry' : 'entries'} synced to cloud.`,
-            page: heldForApprovalCount > 0 ? 'home' : 'inc',
+            page: privacyMode ? 'home' : heldForApprovalCount > 0 ? 'home' : 'inc',
           });
         }
       } catch (err) {
@@ -2197,21 +2255,16 @@ export default function App() {
           );
         } else if (changedIncome.length > 1) {
           const totalAmt = changedIncome.reduce((s, item) => s + item.amount, 0);
-          const activeUser = userRef.current;
-          const actorName =
-            activeUser?.displayName?.trim() ||
-            (activeUser?.email ? activeUser.email.split('@')[0] : 'Member');
+          const actorName = getActorName();
           const listStr = changedIncome
-            .map((item) => `${item.vehicle} Rs ${formatCurrency(item.amount)}`)
+            .map((item) => `${item.vehicle} ₹${formatCurrency(item.amount)}`)
             .join(', ');
-          selfNotifRef.current.set(`|${Math.round(totalAmt)}|${dateStr}`, Date.now());
-          void publishFleetNotificationCloud({
-            title: `Day Income · Rs ${formatCurrency(totalAmt)}`,
-            body: `${actorName} (${formatEntryDateShort(dateStr)}): ${listStr}`,
-            actorName,
-            amount: totalAmt,
-            dateStr,
-          });
+          pushFleetNotification(
+            'income',
+            `Day Income · ₹${formatCurrency(totalAmt)}`,
+            `${actorName} (${formatEntryDateShort(dateStr)}): ${listStr}`,
+            { amount: totalAmt, dateStr }
+          );
         }
         logActivity(
           `Updated day Income (${dateStr})`,
@@ -2300,6 +2353,12 @@ export default function App() {
       async () => {
         await addMaintenanceCloud(entry);
         touchLocalUpdatedAt();
+        pushFleetNotification(
+          'maintenance',
+          `Maintenance · ${entry.v}`,
+          `${getActorName()} added ₹${formatCurrency(entry.k || 0)} (${formatEntryDateShort(entry.d)})${entry.b ? ` · ${entry.b}` : ''}`,
+          { vehicle: entry.v, amount: entry.k || 0, dateStr: entry.d }
+        );
         logActivity(
           `Added Maintenance: ${entry.v} · Rs ${entry.k || 0}`,
           'entry',
@@ -2319,6 +2378,12 @@ export default function App() {
     runCloudWrite(async () => {
       await updateMaintenanceCloud(id, entry);
       touchLocalUpdatedAt();
+      pushFleetNotification(
+        'maintenance',
+        `Maintenance Updated · ${entry.v}`,
+        `${getActorName()} updated ₹${formatCurrency(entry.k || 0)} (${formatEntryDateShort(entry.d)})`,
+        { vehicle: entry.v, amount: entry.k || 0, dateStr: entry.d }
+      );
       logActivity(`Updated Maintenance: ${entry.v}`, 'entry', `Date: ${entry.d}`);
     });
   };
@@ -2334,6 +2399,12 @@ export default function App() {
     runCloudWrite(async () => {
       await deleteMaintenanceCloud(id);
       touchLocalUpdatedAt();
+      pushFleetNotification(
+        'maintenance',
+        `Maintenance Removed · ${row.v}`,
+        `${getActorName()} deleted entry from ${formatEntryDateShort(row.d)}`,
+        { vehicle: row.v, dateStr: row.d }
+      );
       logActivity(`Deleted Maintenance: ${row.v}`, 'entry', `Date: ${row.d}`);
     });
   };
@@ -2364,9 +2435,15 @@ export default function App() {
         await addDueEntryCloud(driver, entry, realIsAdmin);
         touchLocalUpdatedAt();
         const parts = [
-          entry.du > 0 ? `Due Rs ${entry.du}` : '',
-          entry.re > 0 ? `Rec Rs ${entry.re}` : '',
+          entry.du > 0 ? `Due ₹${formatCurrency(entry.du)}` : '',
+          entry.re > 0 ? `Rec ₹${formatCurrency(entry.re)}` : '',
         ].filter(Boolean);
+        pushFleetNotification(
+          'due',
+          `Due List · ${driver}`,
+          `${getActorName()}: ${parts.join(', ') || 'Updated'} (${formatEntryDateShort(entry.d)})${entry.r ? ` · ${entry.r}` : ''}`,
+          { amount: entry.du > 0 ? entry.du : entry.re || 0, dateStr: entry.d }
+        );
         logActivity(
           `Added Due entry: ${driver}${parts.length > 0 ? ` · ${parts.join(', ')}` : ''}`,
           'entry',
@@ -2378,17 +2455,29 @@ export default function App() {
   };
 
   const handleApproveDueEntry = (driver: string, index: number) => {
-    const id = state.dr[driver]?.[index]?.id;
+    const row = state.dr[driver]?.[index];
+    const id = row?.id;
     if (!id || id.startsWith('off_')) return;
     runCloudWrite(async () => {
       await approveDueEntryCloud(id);
       touchLocalUpdatedAt();
+      const parts = [
+        row.du > 0 ? `Due ₹${formatCurrency(row.du)}` : '',
+        row.re > 0 ? `Rec ₹${formatCurrency(row.re)}` : '',
+      ].filter(Boolean);
+      pushFleetNotification(
+        'due',
+        `Due Approved · ${driver}`,
+        `${getActorName()} approved ${parts.join(', ') || 'entry'}`,
+        { amount: row.du > 0 ? row.du : row.re || 0, dateStr: row.d }
+      );
       logActivity(`Approved Due entry: ${driver}`, 'entry');
     });
   };
 
   const handleDeleteDueEntry = (driver: string, index: number) => {
-    const id = state.dr[driver]?.[index]?.id;
+    const row = state.dr[driver]?.[index];
+    const id = row?.id;
     if (!id) return;
     if (id.startsWith('off_') && effectiveUid) {
       setOfflineOutbox(removeOfflineOutboxItem(effectiveUid, id.slice(4)));
@@ -2397,6 +2486,12 @@ export default function App() {
     runCloudWrite(async () => {
       await deleteDueEntryCloud(id);
       touchLocalUpdatedAt();
+      pushFleetNotification(
+        'due',
+        `Due Entry Deleted · ${driver}`,
+        `${getActorName()} removed entry from ${formatEntryDateShort(row.d)}`,
+        { dateStr: row.d }
+      );
       logActivity(`Deleted Due entry: ${driver}`, 'entry');
     });
   };
@@ -2440,8 +2535,15 @@ export default function App() {
       async () => {
         await saveVehicleDocCloud(vehicleKey, record);
         touchLocalUpdatedAt();
+        const label = record.vehicle || vehicleKey;
+        pushFleetNotification(
+          'docs',
+          `mParivahan ${actionKind === 'edit' ? 'Updated' : 'Scanned'} · ${label}`,
+          `${getActorName()} saved ${record.items?.length || 0} document(s)`,
+          { vehicle: label, dateStr: record.updatedAt }
+        );
         logActivity(
-          `${actionKind === 'edit' ? 'Edited' : 'Scanned'} mParivahan: ${record.vehicle || vehicleKey}`,
+          `${actionKind === 'edit' ? 'Edited' : 'Scanned'} mParivahan: ${label}`,
           'doc',
           fullDetail || undefined
         );
@@ -2454,6 +2556,12 @@ export default function App() {
     runCloudWrite(async () => {
       await deleteVehicleDocCloud(vehicleKey);
       touchLocalUpdatedAt();
+      pushFleetNotification(
+        'docs',
+        `mParivahan Removed · ${vehicleKey}`,
+        `${getActorName()} deleted document record`,
+        { vehicle: vehicleKey }
+      );
       logActivity(`Deleted mParivahan: ${vehicleKey}`, 'doc');
     });
   };
@@ -2889,6 +2997,16 @@ export default function App() {
                 runCloudWrite(async () => {
                   await updateDueEntryCloud(id, driver, entry);
                   touchLocalUpdatedAt();
+                  const parts = [
+                    entry.du > 0 ? `Due ₹${formatCurrency(entry.du)}` : '',
+                    entry.re > 0 ? `Rec ₹${formatCurrency(entry.re)}` : '',
+                  ].filter(Boolean);
+                  pushFleetNotification(
+                    'due',
+                    `Due Updated · ${driver}`,
+                    `${getActorName()}: ${parts.join(', ') || 'Updated'} (${formatEntryDateShort(entry.d)})`,
+                    { amount: entry.du > 0 ? entry.du : entry.re || 0, dateStr: entry.d }
+                  );
                   logActivity(
                     `Updated Due entry: ${driver}`,
                     'entry',
@@ -2901,6 +3019,11 @@ export default function App() {
                 runCloudWrite(async () => {
                   await approveAllDueForDriverCloud(state.dr[driver] || []);
                   touchLocalUpdatedAt();
+                  pushFleetNotification(
+                    'due',
+                    `All Dues Approved · ${driver}`,
+                    `${getActorName()} approved pending entries`
+                  );
                   logActivity(`Approved all Due entries: ${driver}`, 'entry');
                 })
               }
@@ -2912,6 +3035,11 @@ export default function App() {
                     currentState: state,
                   });
                   touchLocalUpdatedAt();
+                  pushFleetNotification(
+                    'due',
+                    `Due Person Added · ${input.name}`,
+                    `${getActorName()} registered ${input.name} in Due List`
+                  );
                   logActivity(`Registered Due person: ${input.name}`, 'entry');
                 })
               }
@@ -2919,6 +3047,11 @@ export default function App() {
                 runCloudWrite(async () => {
                   await renameDriverCloud(oldName, newName, state);
                   touchLocalUpdatedAt();
+                  pushFleetNotification(
+                    'due',
+                    `Due Person Renamed`,
+                    `${getActorName()} renamed ${oldName} → ${newName}`
+                  );
                   logActivity(`Renamed Due person: ${oldName} → ${newName}`, 'entry');
                 })
               }
@@ -2926,6 +3059,11 @@ export default function App() {
                 runCloudWrite(async () => {
                   await deleteDriverCloud(name, state);
                   touchLocalUpdatedAt();
+                  pushFleetNotification(
+                    'due',
+                    `Due Person Removed`,
+                    `${getActorName()} deleted ${name} from Due List`
+                  );
                   logActivity(`Deleted Due person: ${name}`, 'entry');
                 })
               }
@@ -2974,6 +3112,11 @@ export default function App() {
                       ? 'Manager'
                       : 'General (View Only)';
                   logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
+                  pushFleetNotification(
+                    'admin',
+                    `Role Updated · ${displayName}`,
+                    `${getActorName()} set ${displayName} to ${label}`
+                  );
                   setNoticeMsg(`Approved ${displayName} as ${label}.`);
                 })
               }
@@ -3240,6 +3383,11 @@ export default function App() {
                     }
                     await resolvePendingAdminChangeCloud(item.id, 'approved');
                     touchLocalUpdatedAt();
+                    pushFleetNotification(
+                      'admin',
+                      'Admin Change Applied',
+                      `${getActorName()} approved: ${item.summary}`
+                    );
                     logActivity(`Approved Manager change: ${item.summary}`, 'admin');
                     setNoticeMsg(`Approved and applied: ${item.summary}`);
                   } catch (err) {
@@ -3281,6 +3429,11 @@ export default function App() {
                       ? 'Manager'
                       : 'General (View Only)';
                   logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
+                  pushFleetNotification(
+                    'admin',
+                    `Role Updated · ${displayName}`,
+                    `${getActorName()} set ${displayName} to ${label}`
+                  );
                   setNoticeMsg(`Approved ${displayName} as ${label}.`);
                 })
               }
@@ -3360,6 +3513,12 @@ export default function App() {
                     targetHistory: nextHistory,
                   });
                   touchLocalUpdatedAt();
+                  pushFleetNotification(
+                    'admin',
+                    `Target Updated · ₹${formatCurrency(nextTarget)}`,
+                    `${getActorName()} set target from ${cleanYm}`,
+                    { amount: nextTarget }
+                  );
                   logActivity(
                     `Updated Monthly Target: Rs ${nextTarget} from ${cleanYm}`,
                     'admin',
@@ -3398,6 +3557,11 @@ export default function App() {
                     targetHistory: nextHistory,
                   });
                   touchLocalUpdatedAt();
+                  pushFleetNotification(
+                    'admin',
+                    `Target Milestone Removed`,
+                    `${getActorName()} removed milestone for ${ymKey}`
+                  );
                   logActivity(`Removed Monthly Target milestone (${ymKey})`, 'admin');
                 });
               }}
@@ -3422,6 +3586,12 @@ export default function App() {
                     trackingUrl
                   );
                   touchLocalUpdatedAt();
+                  pushFleetNotification(
+                    'admin',
+                    `Live Tracking · ${vehicleName}`,
+                    `${getActorName()} updated tracking link`,
+                    { vehicle: vehicleName }
+                  );
                   logActivity(
                     `Updated Live Tracking: ${vehicleName}`,
                     'admin',
@@ -3462,7 +3632,14 @@ export default function App() {
                   });
                   return;
                 }
-                runCloudWrite(() => clearIncomeMonthCloud(targetYm));
+                runCloudWrite(async () => {
+                  await clearIncomeMonthCloud(targetYm);
+                  pushFleetNotification(
+                    'admin',
+                    `Income Cleared · ${targetYm}`,
+                    `${getActorName()} cleared income entries for ${targetYm}`
+                  );
+                });
               }}
               onUpdateQuickEntry={(nextQf: QuickEntryConfig) => {
                 if (!realIsAdmin) {
@@ -3478,7 +3655,14 @@ export default function App() {
                   });
                   return;
                 }
-                runCloudWrite(() => updateFleetConfigCloud({ qf: nextQf }));
+                runCloudWrite(async () => {
+                  await updateFleetConfigCloud({ qf: nextQf });
+                  pushFleetNotification(
+                    'admin',
+                    'Quick Entry Updated',
+                    `${getActorName()} updated presets (${nextQf.v.length} vehicles, ${nextQf.a.length} amounts)`
+                  );
+                });
               }}
               onConfirm={(message, action) => setConfirmState({ message, action })}
               onNotice={setNoticeMsg}
@@ -3594,10 +3778,8 @@ export default function App() {
 
       {liveToast && (
         <div className="fixed bottom-4 right-4 z-50 max-w-sm w-[calc(100vw-2rem)] modal-panel-in">
-          <div className="glass-panel rounded-xl p-3.5 shadow-xl flex items-start gap-3">
-            <div className="pace-tile-mini flex h-8 w-8 shrink-0 items-center justify-center rounded-lg text-amber-500 dark:text-amber-300">
-              <Bell className="h-4 w-4" />
-            </div>
+          <div className="glass-panel rounded-xl p-3.5 shadow-xl flex items-center gap-3">
+            <ApnaAutoLogo size="sm" paceMix={paceMetrics.mix} className="shrink-0" />
             <button
               type="button"
               onClick={(e) => {
@@ -3607,12 +3789,14 @@ export default function App() {
               }}
               className="flex-1 text-left min-w-0 cursor-pointer"
             >
-              <p className="text-xs font-bold text-slate-900 dark:text-slate-100 truncate">
-                {liveToast.title}
+              <p className="text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100 truncate">
+                {privacyMode ? 'APNA AUTO' : liveToast.title}
               </p>
-              <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
-                {liveToast.body}
-              </p>
+              {!privacyMode && liveToast.body && (
+                <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">
+                  {liveToast.body}
+                </p>
+              )}
             </button>
             <button
               type="button"

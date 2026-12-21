@@ -156,12 +156,12 @@
     },
     "FleetNotification": {
       "title": "FleetNotification",
-      "description": "Shared real-time fleet notification emitted when a member logs or updates an Income entry.",
+      "description": "Shared real-time fleet notification emitted when an Admin or Manager records or changes Income, Due List, Maintenance, mParivahan, or Admin settings.",
       "type": "object",
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "fleetId": { "type": "string", "maxLength": 64 },
-        "kind": { "type": "string", "enum": ["income"] },
+        "kind": { "type": "string", "enum": ["income", "due", "maintenance", "docs", "admin"] },
         "title": { "type": "string", "maxLength": 120 },
         "body": { "type": "string", "maxLength": 240 },
         "actorUid": { "type": "string", "maxLength": 128 },

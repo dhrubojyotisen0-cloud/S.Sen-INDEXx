@@ -4,10 +4,12 @@ export type UserRole = 'viewer' | 'manager' | 'owner';
 
 export type ActivityCategory = 'entry' | 'doc' | 'visit' | 'auth' | 'admin';
 
+export type FleetNotificationKind = 'income' | 'due' | 'maintenance' | 'docs' | 'admin';
+
 export interface FleetNotificationRecord {
   id: string;
   fleetId: string;
-  kind: 'income';
+  kind: FleetNotificationKind;
   title: string;
   body: string;
   actorUid: string;

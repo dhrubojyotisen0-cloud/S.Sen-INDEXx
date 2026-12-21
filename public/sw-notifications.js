@@ -1,11 +1,21 @@
+function resolveSwUrl(path) {
+  try {
+    const scope = (self.registration && self.registration.scope) || self.location.origin + '/';
+    return new URL(path || './', scope).href;
+  } catch {
+    return path || '/';
+  }
+}
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
-  const targetUrl =
+  const rawTarget =
     (event.notification &&
       event.notification.data &&
       typeof event.notification.data.url === 'string' &&
       event.notification.data.url) ||
-    '/';
+    './';
+  const targetUrl = resolveSwUrl(rawTarget);
 
   event.waitUntil(
     self.clients
@@ -39,15 +49,24 @@ self.addEventListener('push', (event) => {
   } catch {
     payload = { title: 'APNA AUTO', body: event.data.text() };
   }
-  const title = typeof payload.title === 'string' && payload.title ? payload.title : 'APNA AUTO';
-  const body = typeof payload.body === 'string' ? payload.body : '';
-  const url = typeof payload.url === 'string' ? payload.url : '/';
+  const privacyMode = Boolean(payload && payload.privacyMode);
+  const title = privacyMode
+    ? 'APNA AUTO'
+    : typeof payload.title === 'string' && payload.title
+      ? payload.title
+      : 'APNA AUTO';
+  const body = privacyMode ? '' : typeof payload.body === 'string' ? payload.body : '';
+  const url = typeof payload.url === 'string' ? payload.url : './';
+  const logoUrl = resolveSwUrl('aa-icon-192.png');
+
   event.waitUntil(
     self.registration.showNotification(title, {
       body,
-      icon: '/aa-icon-192.png',
-      badge: '/aa-icon-192.png',
-      data: { url },
+      icon: logoUrl,
+      badge: logoUrl,
+      renotify: true,
+      tag: typeof payload.tag === 'string' && payload.tag ? payload.tag : `apna-auto-${Date.now()}`,
+      data: { url: resolveSwUrl(url) },
     })
   );
 });
