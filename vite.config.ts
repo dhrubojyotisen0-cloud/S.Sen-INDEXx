@@ -123,8 +123,12 @@ export default defineConfig(() => {
         name: 'app-version-manifest',
         configureServer(server) {
           server.middlewares.use((req, res, next) => {
-            const urlPath = (req.url || '').split('?')[0];
-            if (urlPath === '/version.json') {
+            const rawUrl = req.url || '';
+            const qIndex = rawUrl.indexOf('?');
+            const urlPath = qIndex >= 0 ? rawUrl.slice(0, qIndex) : rawUrl;
+            const query = qIndex >= 0 ? rawUrl.slice(qIndex + 1) : '';
+            const params = new URLSearchParams(query);
+            if (urlPath === '/version.json' && !params.has('import') && !params.has('url')) {
               res.statusCode = 200;
               res.setHeader('Content-Type', 'application/json; charset=utf-8');
               res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');

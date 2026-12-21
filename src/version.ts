@@ -1,11 +1,6 @@
-import versionMeta from '../version.json';
-
 declare const __APP_VERSION__: string | undefined;
 
-const FALLBACK_APP_VERSION =
-  typeof versionMeta?.version === 'string' && versionMeta.version.trim()
-    ? versionMeta.version.trim()
-    : '01.001.08';
+const FALLBACK_APP_VERSION = '01.001.08';
 const VERSION_PATTERN = /^\d+(?:\.\d+){1,2}(?:[-+][0-9A-Za-z.-]+)?$/;
 
 function normalizeVersion(raw: unknown): string | null {
