@@ -31,11 +31,11 @@ function formatVersionFromCount(totalCount: number): string {
 }
 
 // Fallback count for environments without .git (e.g. preview sandbox)
-const FALLBACK_CHANGE_COUNT = 16;
+const FALLBACK_CHANGE_COUNT = 17;
 
 function resolveAppVersion(): string {
   const envVersion = process.env.VITE_APP_VERSION?.trim();
-  if (envVersion && /^\d{2,}\.\d{3}\.\d{2}$/.test(envVersion)) {
+  if (envVersion && /^\d+(?:\.\d+){1,2}(?:[-+][0-9A-Za-z.-]+)?$/.test(envVersion)) {
     return envVersion;
   }
 
@@ -48,7 +48,7 @@ function resolveAppVersion(): string {
       .trim();
     const totalCommits = Number(totalRaw);
     if (Number.isFinite(totalCommits) && totalCommits > 0) {
-      return formatVersionFromCount(totalCommits);
+      return formatVersionFromCount(Math.max(totalCommits, FALLBACK_CHANGE_COUNT));
     }
   } catch {
     // .git is not available in preview environments; use recorded change count fallback
@@ -89,12 +89,14 @@ export default defineConfig(() => {
     base: './',
     define: {
       __APP_VERSION__: JSON.stringify(appVersion),
+      'import.meta.env.VITE_APP_VERSION': JSON.stringify(appVersion),
     },
     plugins: [
       {
         name: 'inject-og-meta-urls',
         transformIndexHtml(html: string) {
           return html
+            .replaceAll('%APP_VERSION%', appVersion)
             .replaceAll('%OG_SITE_URL%', `${siteBaseUrl}/`)
             .replaceAll('%OG_IMAGE_URL%', ogImageUrl);
         },

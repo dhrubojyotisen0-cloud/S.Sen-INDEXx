@@ -9,7 +9,6 @@ import {
   type RefObject,
   type SyntheticEvent,
 } from 'react';
-import { APP_VERSION } from './version';
 import {
   onAuthStateChanged,
   signInWithPopup,
@@ -2677,7 +2676,7 @@ export default function App() {
   // Google Sign-In Gate (only once auth resolves with no active or offline-cached session)
   if (authReady && !effectiveUid) {
     return (
-      <div className="relative glass-canvas min-h-[100dvh] w-full flex flex-col items-center justify-between px-4 pt-6 pb-[max(1.1rem,calc(env(safe-area-inset-bottom)+0.75rem))] text-slate-900 dark:text-slate-100 overflow-x-hidden">
+      <div className="relative glass-canvas min-h-screen min-h-[100svh] min-h-[100dvh] w-full flex flex-col items-center justify-between px-4 pt-6 pb-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] text-slate-900 dark:text-slate-100 overflow-x-hidden">
         <div className="h-4 shrink-0" aria-hidden="true" />
         <div className="glass-panel max-w-md w-full rounded-2xl p-6 sm:p-7 space-y-5 text-center my-auto">
           <ApnaAutoLogo size="xl" paceMix={paceMetrics.mix} className="mx-auto" />
@@ -2722,15 +2721,6 @@ export default function App() {
           <PWAInstallButton variant="full" />
         </div>
         <OfflineIndicator pendingSyncCount={offlineOutbox.length} syncing={syncingOutbox} />
-        <span
-          className={`relative z-20 shrink-0 mt-6 pointer-events-none text-center font-mono text-[11px] font-medium tracking-[0.24em] tabular-nums select-none ${
-            paceMetrics.mix >= 0.5
-              ? 'text-slate-500/50 dark:text-rose-100/45'
-              : 'text-slate-500/65 dark:text-white/55'
-          }`}
-        >
-          {APP_VERSION}
-        </span>
       </div>
     );
   }

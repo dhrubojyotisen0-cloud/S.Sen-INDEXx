@@ -195,7 +195,7 @@ export function AppBootLoader({
       role="status"
       aria-live="polite"
       aria-label={`${cleanName} ${pctRounded}%`}
-      className="relative glass-canvas min-h-[100dvh] w-full flex flex-col items-center justify-between px-6 pt-6 pb-[max(1.1rem,calc(env(safe-area-inset-bottom)+0.75rem))] text-slate-900 dark:text-slate-100 select-none overflow-hidden"
+      className="relative glass-canvas min-h-screen min-h-[100svh] min-h-[100dvh] w-full flex flex-col items-center justify-between px-6 pt-6 pb-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] text-slate-900 dark:text-slate-100 select-none overflow-hidden"
     >
       <div className="h-4 shrink-0" aria-hidden="true" />
       <div className="relative w-full max-w-sm flex items-center justify-center min-h-[180px] my-auto">
@@ -290,10 +290,12 @@ export function AppBootLoader({
       </div>
 
       <span
-        className={`relative z-20 shrink-0 pointer-events-none text-center font-mono text-[11px] font-medium tracking-[0.24em] tabular-nums select-none transition-opacity duration-200 ${
+        data-testid="boot-app-version"
+        aria-label={`Version ${APP_VERSION}`}
+        className={`relative z-20 shrink-0 pointer-events-none text-center font-mono text-[11px] font-medium tracking-[0.22em] tabular-nums whitespace-nowrap select-none transition-opacity duration-200 ${
           paceMix >= 0.5
-            ? 'text-slate-500/50 dark:text-rose-100/45'
-            : 'text-slate-500/65 dark:text-white/55'
+            ? 'text-slate-500/55 dark:text-rose-100/50'
+            : 'text-slate-500/70 dark:text-white/60'
         } ${phase === 'checkmark' ? 'opacity-0' : 'opacity-100'}`}
       >
         {APP_VERSION}
