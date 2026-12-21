@@ -7,6 +7,8 @@ import {
   ArrowLeft,
   AlertCircle,
   Loader2,
+  Eye,
+  EyeOff,
 } from 'lucide-react';
 import {
   getAdminLockPreference,
@@ -31,7 +33,7 @@ interface AdminLockGateProps {
 
 type GateMode = 'biometric' | 'pin_verify' | 'pin_setup' | 'pin_confirm';
 
-const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', '', '0', 'del'] as const;
+const KEYPAD_KEYS = ['1', '2', '3', '4', '5', '6', '7', '8', '9', 'eye', '0', 'del'] as const;
 const BIO_FAILS_BEFORE_PIN_FALLBACK = 2;
 
 export function AdminLockGate({
@@ -55,6 +57,7 @@ export function AdminLockGate({
   const [infoNote, setInfoNote] = useState<string | null>(null);
   const [lockoutSecs, setLockoutSecs] = useState(0);
   const [verifyingPin, setVerifyingPin] = useState(false);
+  const [showPin, setShowPin] = useState(false);
 
   const autoTriggeredUidRef = useRef<string | null>(null);
   const bioBusyRef = useRef(false);
@@ -255,7 +258,7 @@ export function AdminLockGate({
       : mode === 'pin_confirm'
       ? 'Re-enter your 4-digit PIN for this device to confirm.'
       : mode === 'pin_verify'
-      ? 'Enter this device’s 4-digit Admin PIN to continue.'
+      ? ''
       : bioBusy
       ? 'Verifying with this device’s fingerprint or screen lock…'
       : bioRegistered
@@ -279,9 +282,11 @@ export function AdminLockGate({
             <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
               {heading}
             </h2>
-            <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-[280px] mx-auto">
-              {subtitle}
-            </p>
+            {subtitle && (
+              <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-[280px] mx-auto">
+                {subtitle}
+              </p>
+            )}
           </div>
           <span className="inline-flex items-center rounded-md bg-emerald-500/15 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
             {roleLabel} Access
@@ -352,10 +357,27 @@ export function AdminLockGate({
           </div>
         ) : (
           <div className="space-y-4">
-            {/* 4-Digit PIN Dots */}
-            <div className="flex items-center justify-center gap-4 py-1" aria-label={`${pin.length} of 4 digits entered`}>
+            {/* 4-Digit PIN Dots / Revealed Digits */}
+            <div
+              className="flex h-9 items-center justify-center gap-4"
+              aria-label={`${pin.length} of 4 digits entered`}
+            >
               {[0, 1, 2, 3].map((idx) => {
                 const filled = idx < pin.length;
+                if (showPin) {
+                  return (
+                    <span
+                      key={idx}
+                      className={`flex h-9 w-9 items-center justify-center rounded-lg border font-mono text-lg font-bold tabular-nums transition-all duration-150 ${
+                        filled
+                          ? 'border-emerald-400/80 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shadow-[0_0_8px_rgba(52,211,153,0.3)]'
+                          : 'border-slate-300/80 dark:border-slate-700 bg-transparent text-slate-400 dark:text-slate-600'
+                      }`}
+                    >
+                      {filled ? pin[idx] : ''}
+                    </span>
+                  );
+                }
                 return (
                   <span
                     key={idx}
@@ -377,9 +399,25 @@ export function AdminLockGate({
 
             {/* Numeric Keypad */}
             <div className="grid grid-cols-3 gap-2.5 max-w-[240px] mx-auto">
-              {KEYPAD_KEYS.map((key, i) => {
-                if (key === '') {
-                  return <div key={`empty-${i}`} />;
+              {KEYPAD_KEYS.map((key) => {
+                if (key === 'eye') {
+                  return (
+                    <button
+                      key="eye"
+                      type="button"
+                      onClick={() => setShowPin((prev) => !prev)}
+                      aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
+                      aria-pressed={showPin}
+                      title={showPin ? 'Hide PIN' : 'Show PIN'}
+                      className={`flex h-12 items-center justify-center rounded-xl border transition-colors cursor-pointer ${
+                        showPin
+                          ? 'border-emerald-500/50 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                          : 'border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800'
+                      }`}
+                    >
+                      {showPin ? <EyeOff className="h-4 w-4" /> : <Eye className="h-4 w-4" />}
+                    </button>
+                  );
                 }
                 if (key === 'del') {
                   return (
@@ -416,6 +454,7 @@ export function AdminLockGate({
                   setErrorMsg(null);
                   setPin('');
                   setSetupPinFirst('');
+                  setShowPin(false);
                   setMode('biometric');
                 }}
                 className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
