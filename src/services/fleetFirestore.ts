@@ -2624,5 +2624,123 @@ export async function resolvePendingAdminChangeCloud(
   }
 }
 
+// ---------- Background Web Push Subscriptions ----------
+
+export interface PushSubscriptionRecord {
+  id: string;
+  fleetId: string;
+  uid: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  enabled: boolean;
+  privacyMode: boolean;
+  platform?: string;
+}
+
+export async function upsertPushSubscriptionCloud(params: {
+  id: string;
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+  enabled: boolean;
+  privacyMode: boolean;
+  platform?: string;
+}): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return;
+
+  const subId = makeSafeDocId(params.id);
+  const path = `fleets/${FLEET_ID}/pushSubscriptions/${subId}`;
+  const docRef = doc(db, 'fleets', FLEET_ID, 'pushSubscriptions', subId);
+
+  try {
+    const existing = await getDoc(docRef);
+    const baseFields: Record<string, unknown> = {
+      endpoint: params.endpoint.trim().slice(0, 1000),
+      p256dh: params.p256dh.trim().slice(0, 200),
+      auth: params.auth.trim().slice(0, 100),
+      enabled: Boolean(params.enabled),
+      privacyMode: Boolean(params.privacyMode),
+      updatedAt: serverTimestamp(),
+    };
+    if (params.platform && params.platform.trim()) {
+      baseFields.platform = params.platform.trim().slice(0, 40);
+    }
+
+    if (existing.exists()) {
+      await updateDoc(docRef, baseFields);
+    } else {
+      await setDoc(docRef, {
+        id: subId,
+        fleetId: FLEET_ID,
+        uid: user.uid,
+        ...baseFields,
+        createdAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
+
+export async function disablePushSubscriptionCloud(subId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified || !subId) return;
+  try {
+    await updateDoc(doc(db, 'fleets', FLEET_ID, 'pushSubscriptions', makeSafeDocId(subId)), {
+      enabled: false,
+      updatedAt: serverTimestamp(),
+    });
+  } catch {
+    // Ignore missing doc or offline errors during sign-out
+  }
+}
+
+export async function listPushSubscriptionsCloud(): Promise<PushSubscriptionRecord[]> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified) return [];
+  const path = `fleets/${FLEET_ID}/pushSubscriptions`;
+  try {
+    const snap = await getDocs(
+      query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(100))
+    );
+    const list: PushSubscriptionRecord[] = [];
+    snap.forEach((docSnap) => {
+      const d = docSnap.data();
+      if (d.enabled !== true) return;
+      const endpoint = typeof d.endpoint === 'string' ? d.endpoint : '';
+      const p256dh = typeof d.p256dh === 'string' ? d.p256dh : '';
+      const authKey = typeof d.auth === 'string' ? d.auth : '';
+      if (!endpoint || !p256dh || !authKey) return;
+      list.push({
+        id: docSnap.id,
+        fleetId: String(d.fleetId || FLEET_ID),
+        uid: String(d.uid || ''),
+        endpoint,
+        p256dh,
+        auth: authKey,
+        enabled: true,
+        privacyMode: Boolean(d.privacyMode),
+        platform: typeof d.platform === 'string' ? d.platform : undefined,
+      });
+    });
+    return list;
+  } catch {
+    return [];
+  }
+}
+
+export async function deletePushSubscriptionCloud(subId: string): Promise<void> {
+  const user = auth.currentUser;
+  if (!user || !user.emailVerified || !subId) return;
+  try {
+    await deleteDoc(doc(db, 'fleets', FLEET_ID, 'pushSubscriptions', makeSafeDocId(subId)));
+  } catch {
+    // Ignore cleanup errors for dead push tokens
+  }
+}
+
+
 
 

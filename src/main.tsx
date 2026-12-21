@@ -7,10 +7,8 @@ import './index.css';
 if (import.meta.env.PROD) {
   registerSW({ immediate: true });
 } else if ('serviceWorker' in navigator) {
-  navigator.serviceWorker.getRegistrations().then((registrations) => {
-    registrations.forEach((registration) => {
-      void registration.unregister();
-    });
+  void navigator.serviceWorker.register('./sw-notifications.js').catch(() => {
+    // Ignore registration errors in restricted browser contexts
   });
 }
 

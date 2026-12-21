@@ -269,6 +269,25 @@
         "reviewedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "fleetId", "actionType", "summary", "payload", "submittedBy", "submittedByName", "submittedRole", "status", "createdAtMs", "createdAt"]
+    },
+    "PushSubscription": {
+      "title": "PushSubscription",
+      "description": "Device-bound W3C Web Push subscription allowing encrypted background notifications even when the app is closed.",
+      "type": "object",
+      "properties": {
+        "id": { "type": "string", "maxLength": 128 },
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "uid": { "type": "string", "maxLength": 128 },
+        "endpoint": { "type": "string", "maxLength": 1000 },
+        "p256dh": { "type": "string", "maxLength": 200 },
+        "auth": { "type": "string", "maxLength": 100 },
+        "enabled": { "type": "boolean" },
+        "privacyMode": { "type": "boolean" },
+        "platform": { "type": "string", "maxLength": 40 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["id", "fleetId", "uid", "endpoint", "p256dh", "auth", "enabled", "privacyMode", "createdAt", "updatedAt"]
     }
   },
   "firestore": {
@@ -319,6 +338,10 @@
     "/fleets/{fleetId}/pendingAdminChanges/{changeId}": {
       "schema": { "$ref": "#/entities/PendingAdminChange" },
       "description": "Manager-submitted Admin Panel changes awaiting explicit Owner approval before modifying live fleet records."
+    },
+    "/fleets/{fleetId}/pushSubscriptions/{subId}": {
+      "schema": { "$ref": "#/entities/PushSubscription" },
+      "description": "Per-user device Web Push subscriptions for background closed-app alerts."
     }
   }
 }

@@ -249,6 +249,29 @@ service cloud.firestore {
         data.createdAt is timestamp;
     }
 
+    function isValidPushSubscription(data, fleetId, subId) {
+      return data.keys().hasAll([
+          'id', 'fleetId', 'uid', 'endpoint', 'p256dh', 'auth',
+          'enabled', 'privacyMode', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'id', 'fleetId', 'uid', 'endpoint', 'p256dh', 'auth',
+          'enabled', 'privacyMode', 'platform', 'createdAt', 'updatedAt'
+        ]) &&
+        data.id is string && data.id == subId && data.id.size() <= 128 &&
+        data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
+        data.uid is string && data.uid.size() >= 1 && data.uid.size() <= 128 &&
+        data.endpoint is string && data.endpoint.size() >= 10 && data.endpoint.size() <= 1000 &&
+        data.endpoint.matches('^https://.+') &&
+        data.p256dh is string && data.p256dh.size() >= 1 && data.p256dh.size() <= 200 &&
+        data.auth is string && data.auth.size() >= 1 && data.auth.size() <= 100 &&
+        data.enabled is bool &&
+        data.privacyMode is bool &&
+        (!('platform' in data) || (data.platform is string && data.platform.size() <= 40)) &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidFleetBackup(data, fleetId, backupId) {
       return data.keys().hasAll([
           'id', 'fleetId', 'version', 'label', 'trigger', 'scheduleSlot',
@@ -627,6 +650,34 @@ service cloud.firestore {
           incoming().reviewedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly(['status', 'reviewedBy', 'reviewedAt']);
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(changeId) && isAdmin();
+      }
+
+      match /pushSubscriptions/{subId} {
+        allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(subId) && (
+          isAdmin() || isManagerOrAdmin(fleetId) || existing().uid == request.auth.uid
+        );
+        allow list: if isVerifiedUser() && isManagerOrAdmin(fleetId) && existing().fleetId == fleetId;
+        allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(subId) &&
+          isValidPushSubscription(incoming(), fleetId, subId) &&
+          incoming().uid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
+          (isAdmin() || isFleetMember(fleetId));
+        allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(subId) &&
+          isValidPushSubscription(incoming(), fleetId, subId) &&
+          incoming().id == existing().id &&
+          incoming().fleetId == existing().fleetId &&
+          incoming().uid == existing().uid &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          (existing().uid == request.auth.uid || isAdmin()) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'endpoint', 'p256dh', 'auth', 'enabled', 'privacyMode', 'platform', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(subId) && (
+          existing().uid == request.auth.uid || isAdmin()
+        );
       }
     }
   }

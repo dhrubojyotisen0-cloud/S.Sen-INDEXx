@@ -31,7 +31,7 @@ function formatVersionFromCount(totalCount: number): string {
 }
 
 // Fallback count for environments without .git (e.g. preview sandbox)
-const FALLBACK_CHANGE_COUNT = 15;
+const FALLBACK_CHANGE_COUNT = 16;
 
 function resolveAppVersion(): string {
   const envVersion = process.env.VITE_APP_VERSION?.trim();

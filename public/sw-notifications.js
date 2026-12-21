@@ -7,6 +7,18 @@ function resolveSwUrl(path) {
   }
 }
 
+self.addEventListener('install', () => {
+  if (typeof self.skipWaiting === 'function') {
+    self.skipWaiting();
+  }
+});
+
+self.addEventListener('activate', (event) => {
+  if (self.clients && typeof self.clients.claim === 'function') {
+    event.waitUntil(self.clients.claim());
+  }
+});
+
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   const rawTarget =
@@ -42,12 +54,13 @@ self.addEventListener('notificationclick', (event) => {
 });
 
 self.addEventListener('push', (event) => {
-  if (!event.data) return;
   let payload = {};
-  try {
-    payload = event.data.json();
-  } catch {
-    payload = { title: 'APNA AUTO', body: event.data.text() };
+  if (event.data) {
+    try {
+      payload = event.data.json();
+    } catch {
+      payload = { title: 'APNA AUTO', body: event.data.text() };
+    }
   }
   const privacyMode = Boolean(payload && payload.privacyMode);
   const title = privacyMode
@@ -65,6 +78,7 @@ self.addEventListener('push', (event) => {
       icon: logoUrl,
       badge: logoUrl,
       renotify: true,
+      vibrate: [120, 60, 120],
       tag: typeof payload.tag === 'string' && payload.tag ? payload.tag : `apna-auto-${Date.now()}`,
       data: { url: resolveSwUrl(url) },
     })

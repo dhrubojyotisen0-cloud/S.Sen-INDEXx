@@ -108,6 +108,10 @@ import {
   updateFleetMemberRoleCloud,
   updateMaintenanceCloud,
   clearDocImageSessionCache,
+  deletePushSubscriptionCloud,
+  disablePushSubscriptionCloud,
+  listPushSubscriptionsCloud,
+  upsertPushSubscriptionCloud,
 } from './services/fleetFirestore';
 import {
   clearSheetsAccessToken,
@@ -193,6 +197,11 @@ import {
   saveUiTapSoundEnabled,
 } from './utils/uiSound';
 import {
+  computePushSubId,
+  detectDevicePlatformLabel,
+  ensureBrowserPushSubscription,
+  fetchPushConfig,
+  getActiveBrowserPushEndpoint,
   getNotificationPermission,
   hasDispatchedNotifId,
   isIOSDevice,
@@ -203,6 +212,7 @@ import {
   playNotificationChime,
   requestPhoneNotificationPermission,
   saveDeviceNotificationPrefs,
+  sendBackgroundWebPush,
   shouldSendDailyReminder,
   showDeviceNotification,
   type DeviceNotificationPrefs,
@@ -1302,13 +1312,64 @@ export default function App() {
     todayStatus.todayStr,
   ]);
 
+  // Automatically register & sync W3C Web Push subscription so closed apps still receive notifications
+  useEffect(() => {
+    if (!cloudReady || !uid || !emailVerified || !isOnline) return;
+    let cancelled = false;
+
+    const syncPushSub = async () => {
+      const livePerm = getNotificationPermission();
+      if (livePerm !== 'granted' || !notifPrefs.enabled) {
+        const existingEndpoint = await getActiveBrowserPushEndpoint();
+        if (existingEndpoint && !cancelled) {
+          const subId = await computePushSubId(uid, existingEndpoint);
+          await disablePushSubscriptionCloud(subId);
+        }
+        return;
+      }
+
+      const cfg = await fetchPushConfig();
+      if (cancelled || !cfg.configured || !cfg.publicKey) return;
+
+      const keys = await ensureBrowserPushSubscription(cfg.publicKey);
+      if (cancelled || !keys) return;
+
+      const subId = await computePushSubId(uid, keys.endpoint);
+      if (cancelled) return;
+
+      await upsertPushSubscriptionCloud({
+        id: subId,
+        endpoint: keys.endpoint,
+        p256dh: keys.p256dh,
+        auth: keys.auth,
+        enabled: notifPrefs.enabled,
+        privacyMode,
+        platform: detectDevicePlatformLabel(),
+      }).catch(() => {
+        // Keep app usable if push subscription sync fails temporarily
+      });
+    };
+
+    void syncPushSub();
+    return () => {
+      cancelled = true;
+    };
+  }, [cloudReady, uid, emailVerified, isOnline, notifPrefs.enabled, notifPermission, privacyMode]);
+
   const handleToggleNotifEnabled = () => {
+    const livePerm = getNotificationPermission();
     setNotifPrefs((prev) => {
       const next = { ...prev, enabled: !prev.enabled };
       saveDeviceNotificationPrefs(next);
-      if (next.enabled && getNotificationPermission() === 'default') {
-        if (!(isIOSDevice() && !isStandalonePWA())) {
-          void requestPhoneNotificationPermission().then(setNotifPermission);
+      if (next.enabled) {
+        if (livePerm === 'denied') {
+          setNoticeMsg('Notifications are blocked in your browser/phone settings. Please allow them to receive alerts.');
+        } else if (livePerm === 'default') {
+          if (isIOSDevice() && !isStandalonePWA()) {
+            setNoticeMsg('On iPhone, add APNA AUTO to your Home Screen first to enable background notifications.');
+          } else {
+            void requestPhoneNotificationPermission().then(setNotifPermission);
+          }
         }
       }
       return next;
@@ -1388,6 +1449,13 @@ export default function App() {
       setCachedProfile(null);
       setCloudReady(false);
       setBootDone(false);
+      if (targetUid && isOnline) {
+        const activeEndpoint = await getActiveBrowserPushEndpoint();
+        if (activeEndpoint) {
+          const subId = await computePushSubId(targetUid, activeEndpoint);
+          await disablePushSubscriptionCloud(subId);
+        }
+      }
       await signOut(auth).catch(() => {});
       try {
         localStorage.removeItem(ACTIVE_ACCOUNT_SNAPSHOT_KEY);
@@ -1456,6 +1524,45 @@ export default function App() {
     );
   };
 
+  const dispatchBackgroundWebPush = async (
+    kind: FleetNotificationKind,
+    title: string,
+    body: string
+  ) => {
+    const activeUser = userRef.current;
+    if (!activeUser || !isOnline) return;
+    try {
+      const [idToken, subs] = await Promise.all([
+        activeUser.getIdToken(),
+        listPushSubscriptionsCloud(),
+      ]);
+      const targets = subs.filter((s) => s.uid && s.uid !== activeUser.uid);
+      if (!idToken || targets.length === 0) return;
+
+      const targetPage = routeForNotificationKind(kind);
+      const res = await sendBackgroundWebPush({
+        idToken,
+        subscriptions: targets.map((s) => ({
+          id: s.id,
+          uid: s.uid,
+          endpoint: s.endpoint,
+          p256dh: s.p256dh,
+          auth: s.auth,
+          privacyMode: s.privacyMode,
+        })),
+        title,
+        body,
+        url: `./#${targetPage}`,
+        tag: `apna-${kind}-${Date.now()}`,
+      });
+      if (res.expiredIds.length > 0 && realIsAdmin) {
+        await Promise.allSettled(res.expiredIds.map((id) => deletePushSubscriptionCloud(id)));
+      }
+    } catch {
+      // Keep fleet mutations resilient if background push endpoint is unavailable
+    }
+  };
+
   const pushFleetNotification = (
     kind: FleetNotificationKind,
     title: string,
@@ -1476,6 +1583,7 @@ export default function App() {
       amount: meta?.amount,
       dateStr: meta?.dateStr,
     });
+    void dispatchBackgroundWebPush(kind, cleanTitle, body);
   };
 
   const pushIncomeNotification = (
@@ -2569,8 +2677,9 @@ export default function App() {
   // Google Sign-In Gate (only once auth resolves with no active or offline-cached session)
   if (authReady && !effectiveUid) {
     return (
-      <div className="relative glass-canvas min-h-screen flex items-center justify-center p-4 text-slate-900 dark:text-slate-100">
-        <div className="glass-panel max-w-md w-full rounded-2xl p-6 sm:p-7 space-y-5 text-center">
+      <div className="relative glass-canvas min-h-[100dvh] w-full flex flex-col items-center justify-between px-4 pt-6 pb-[max(1.1rem,calc(env(safe-area-inset-bottom)+0.75rem))] text-slate-900 dark:text-slate-100 overflow-x-hidden">
+        <div className="h-4 shrink-0" aria-hidden="true" />
+        <div className="glass-panel max-w-md w-full rounded-2xl p-6 sm:p-7 space-y-5 text-center my-auto">
           <ApnaAutoLogo size="xl" paceMix={paceMetrics.mix} className="mx-auto" />
           <div className="space-y-1.5">
             <h1 className="flex justify-center">
@@ -2614,10 +2723,10 @@ export default function App() {
         </div>
         <OfflineIndicator pendingSyncCount={offlineOutbox.length} syncing={syncingOutbox} />
         <span
-          className={`pointer-events-none fixed inset-x-0 bottom-0 pb-[max(0.875rem,env(safe-area-inset-bottom))] text-center font-mono text-[10px] font-normal tracking-[0.24em] tabular-nums select-none ${
+          className={`relative z-20 shrink-0 mt-6 pointer-events-none text-center font-mono text-[11px] font-medium tracking-[0.24em] tabular-nums select-none ${
             paceMetrics.mix >= 0.5
-              ? 'text-slate-500/30 dark:text-rose-100/24'
-              : 'text-slate-500/42 dark:text-slate-100/38'
+              ? 'text-slate-500/50 dark:text-rose-100/45'
+              : 'text-slate-500/65 dark:text-white/55'
           }`}
         >
           {APP_VERSION}

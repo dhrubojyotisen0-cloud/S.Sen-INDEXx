@@ -221,3 +221,185 @@ export function playNotificationChime(): void {
     // Ignore audio context restrictions before user gesture
   }
 }
+
+export interface BrowserPushKeys {
+  endpoint: string;
+  p256dh: string;
+  auth: string;
+}
+
+export interface PushPublicConfig {
+  configured: boolean;
+  publicKey: string | null;
+}
+
+let cachedPushConfig: PushPublicConfig | null = null;
+
+export function isPushSupported(): boolean {
+  return (
+    typeof window !== 'undefined' &&
+    'serviceWorker' in navigator &&
+    'PushManager' in window &&
+    'Notification' in window
+  );
+}
+
+export function detectDevicePlatformLabel(): string {
+  if (typeof navigator === 'undefined') return 'Web';
+  if (isIOSDevice()) return isStandalonePWA() ? 'iOS PWA' : 'iOS';
+  if (/android/i.test(navigator.userAgent)) return 'Android';
+  return 'Desktop';
+}
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array<ArrayBuffer> {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = window.atob(base64);
+  const buffer = new ArrayBuffer(rawData.length);
+  const outputArray = new Uint8Array(buffer);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
+
+function arrayBufferToBase64(buf: ArrayBuffer | null): string {
+  if (!buf) return '';
+  const bytes = new Uint8Array(buf);
+  let binary = '';
+  for (let i = 0; i < bytes.byteLength; i++) {
+    binary += String.fromCharCode(bytes[i]);
+  }
+  return window.btoa(binary);
+}
+
+export async function fetchPushConfig(): Promise<PushPublicConfig> {
+  if (cachedPushConfig?.configured) return cachedPushConfig;
+  try {
+    const res = await fetch('/api/push-config', { method: 'GET', cache: 'no-store' });
+    if (!res.ok) return { configured: false, publicKey: null };
+    const data = (await res.json()) as { configured?: unknown; publicKey?: unknown };
+    const parsed: PushPublicConfig = {
+      configured: Boolean(data.configured && typeof data.publicKey === 'string' && data.publicKey),
+      publicKey: typeof data.publicKey === 'string' && data.publicKey ? data.publicKey : null,
+    };
+    if (parsed.configured) {
+      cachedPushConfig = parsed;
+    }
+    return parsed;
+  } catch {
+    return { configured: false, publicKey: null };
+  }
+}
+
+export async function computePushSubId(uid: string, endpoint: string): Promise<string> {
+  const raw = `${uid}|${endpoint}`;
+  try {
+    if (window.crypto?.subtle) {
+      const digest = await window.crypto.subtle.digest('SHA-256', new TextEncoder().encode(raw));
+      const hex = Array.from(new Uint8Array(digest))
+        .map((b) => b.toString(16).padStart(2, '0'))
+        .join('')
+        .slice(0, 24);
+      return `sub_${hex}`;
+    }
+  } catch {
+    // Fallback below
+  }
+  let hash = 2166136261;
+  for (let i = 0; i < raw.length; i++) {
+    hash ^= raw.charCodeAt(i);
+    hash = Math.imul(hash, 16777619);
+  }
+  return `sub_${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
+export async function ensureBrowserPushSubscription(
+  vapidPublicKey: string
+): Promise<BrowserPushKeys | null> {
+  if (!isPushSupported() || window.Notification.permission !== 'granted') return null;
+  try {
+    const reg = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 5000)),
+    ]);
+    if (!reg || !('pushManager' in reg)) return null;
+
+    let subscription = await reg.pushManager.getSubscription();
+    if (!subscription) {
+      subscription = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(vapidPublicKey),
+      });
+    }
+
+    const endpoint = subscription.endpoint;
+    const p256dh = arrayBufferToBase64(subscription.getKey('p256dh'));
+    const auth = arrayBufferToBase64(subscription.getKey('auth'));
+    if (!endpoint || !p256dh || !auth) return null;
+    return { endpoint, p256dh, auth };
+  } catch {
+    return null;
+  }
+}
+
+export async function getActiveBrowserPushEndpoint(): Promise<string | null> {
+  if (!isPushSupported()) return null;
+  try {
+    const reg = await Promise.race([
+      navigator.serviceWorker.ready,
+      new Promise<null>((resolve) => window.setTimeout(() => resolve(null), 1500)),
+    ]);
+    if (!reg || !('pushManager' in reg)) return null;
+    const sub = await reg.pushManager.getSubscription();
+    return sub?.endpoint || null;
+  } catch {
+    return null;
+  }
+}
+
+export async function sendBackgroundWebPush(params: {
+  idToken: string;
+  subscriptions: Array<{
+    id: string;
+    uid: string;
+    endpoint: string;
+    p256dh: string;
+    auth: string;
+    privacyMode: boolean;
+  }>;
+  title: string;
+  body: string;
+  url: string;
+  tag?: string;
+}): Promise<{ configured: boolean; expiredIds: string[] }> {
+  if (!params.idToken || params.subscriptions.length === 0) {
+    return { configured: true, expiredIds: [] };
+  }
+  try {
+    const res = await fetch('/api/send-push', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Authorization: `Bearer ${params.idToken}`,
+      },
+      body: JSON.stringify({
+        subscriptions: params.subscriptions,
+        title: params.title,
+        body: params.body,
+        url: params.url,
+        tag: params.tag,
+      }),
+    });
+    if (!res.ok) return { configured: false, expiredIds: [] };
+    const data = (await res.json()) as { configured?: unknown; expiredIds?: unknown };
+    return {
+      configured: Boolean(data.configured),
+      expiredIds: Array.isArray(data.expiredIds)
+        ? data.expiredIds.filter((id): id is string => typeof id === 'string')
+        : [],
+    };
+  } catch {
+    return { configured: false, expiredIds: [] };
+  }
+}

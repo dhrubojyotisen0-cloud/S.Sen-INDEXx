@@ -7,6 +7,7 @@ import {
   analyzeVehicleDocImage,
   verifyFirebaseBearerToken,
 } from './lib/analyzeVehicleDoc.ts';
+import { getPushPublicConfig, sendWebPushBatch } from './lib/pushNotifications.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -16,6 +17,33 @@ const PORT = Number(process.env.PORT) || 3000;
 async function startServer() {
   const app = express();
   app.use(express.json({ limit: '12mb' }));
+
+  app.get('/api/push-config', (_req, res) => {
+    res.json(getPushPublicConfig());
+  });
+
+  app.post('/api/send-push', async (req, res) => {
+    try {
+      const caller = await verifyFirebaseBearerToken(req.headers.authorization);
+      const body = (req.body || {}) as Record<string, unknown>;
+      const result = await sendWebPushBatch({
+        senderUid: caller.uid,
+        subscriptions: body.subscriptions,
+        title: body.title,
+        body: body.body,
+        url: body.url,
+        tag: body.tag,
+      });
+      res.json(result);
+    } catch (err: unknown) {
+      if (err instanceof AnalyzeDocError) {
+        res.status(err.status).json({ error: err.message });
+        return;
+      }
+      console.error('[send-push]', err);
+      res.status(500).json({ error: 'Failed to dispatch push notifications.' });
+    }
+  });
 
   app.post('/api/analyze-vehicle-doc', async (req, res) => {
     try {

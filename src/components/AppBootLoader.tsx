@@ -195,9 +195,10 @@ export function AppBootLoader({
       role="status"
       aria-live="polite"
       aria-label={`${cleanName} ${pctRounded}%`}
-      className="relative glass-canvas min-h-screen flex items-center justify-center p-6 text-slate-900 dark:text-slate-100 select-none overflow-hidden"
+      className="relative glass-canvas min-h-[100dvh] w-full flex flex-col items-center justify-between px-6 pt-6 pb-[max(1.1rem,calc(env(safe-area-inset-bottom)+0.75rem))] text-slate-900 dark:text-slate-100 select-none overflow-hidden"
     >
-      <div className="relative w-full max-w-sm flex items-center justify-center min-h-[180px]">
+      <div className="h-4 shrink-0" aria-hidden="true" />
+      <div className="relative w-full max-w-sm flex items-center justify-center min-h-[180px] my-auto">
         {/* Stage 1 & 2: Calm A-Z Name Reveal + Centered Percentage Above Glowing Progress Line */}
         <div
           className={`w-full flex flex-col items-center justify-center transition-all duration-200 ${
@@ -289,10 +290,10 @@ export function AppBootLoader({
       </div>
 
       <span
-        className={`pointer-events-none fixed inset-x-0 bottom-0 pb-[max(0.875rem,env(safe-area-inset-bottom))] text-center font-mono text-[10px] font-normal tracking-[0.24em] tabular-nums select-none transition-opacity duration-200 ${
+        className={`relative z-20 shrink-0 pointer-events-none text-center font-mono text-[11px] font-medium tracking-[0.24em] tabular-nums select-none transition-opacity duration-200 ${
           paceMix >= 0.5
-            ? 'text-slate-500/30 dark:text-rose-100/24'
-            : 'text-slate-500/42 dark:text-slate-100/38'
+            ? 'text-slate-500/50 dark:text-rose-100/45'
+            : 'text-slate-500/65 dark:text-white/55'
         } ${phase === 'checkmark' ? 'opacity-0' : 'opacity-100'}`}
       >
         {APP_VERSION}
