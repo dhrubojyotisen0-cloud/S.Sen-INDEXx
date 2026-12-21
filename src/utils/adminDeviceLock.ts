@@ -5,8 +5,8 @@ const LOCK_PREF_PREFIX = 'va_admin_lock_pref_v1_';
 
 export type AdminLockPreference = 'biometric' | 'pin';
 
-const MAX_PIN_ATTEMPTS = 5;
-const LOCKOUT_DURATION_MS = 30_000;
+const MAX_PIN_ATTEMPTS = 3;
+const LOCKOUT_DURATION_MS = 60_000;
 const PBKDF2_ITERATIONS = 100_000;
 
 interface StoredPinRecord {

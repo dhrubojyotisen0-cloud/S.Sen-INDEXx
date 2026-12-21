@@ -190,7 +190,12 @@ export function AdminLockGate({
     if (lockoutSecs <= 0) return;
     const t = window.setInterval(() => {
       const rem = getPinLockoutRemainingMs(uid);
-      setLockoutSecs(rem > 0 ? Math.ceil(rem / 1000) : 0);
+      if (rem > 0) {
+        setLockoutSecs(Math.ceil(rem / 1000));
+      } else {
+        setLockoutSecs(0);
+        setErrorMsg(null);
+      }
     }, 500);
     return () => window.clearInterval(t);
   }, [lockoutSecs, uid]);
