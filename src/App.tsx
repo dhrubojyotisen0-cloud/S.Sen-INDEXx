@@ -522,9 +522,11 @@ export default function App() {
   const canAccessAdminPanel = realIsAdmin && !privacyMode;
   const canQuickEntry = isManager || realIsAdmin;
   const canEditDocs = canManageOps;
+  const ADMIN_IDLE_TIMEOUT_MS = 30_000;
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const adminGraceUntilRef = useRef<number>(0);
   const adminGraceTimerRef = useRef<number | null>(null);
+  const lastAdminActivityRef = useRef<number>(0);
   const wasOnAdminRef = useRef(false);
 
   const lockAdminImmediately = useCallback(() => {
@@ -533,7 +535,20 @@ export default function App() {
       adminGraceTimerRef.current = null;
     }
     adminGraceUntilRef.current = 0;
+    lastAdminActivityRef.current = 0;
     setAdminUnlocked(false);
+  }, []);
+
+  const handleUnlockAdmin = useCallback(() => {
+    if (adminGraceTimerRef.current !== null) {
+      window.clearTimeout(adminGraceTimerRef.current);
+      adminGraceTimerRef.current = null;
+    }
+    const now = Date.now();
+    wasOnAdminRef.current = true;
+    lastAdminActivityRef.current = now;
+    adminGraceUntilRef.current = now + ADMIN_IDLE_TIMEOUT_MS;
+    setAdminUnlocked(true);
   }, []);
 
   const togglePrivacyMode = () => {
@@ -724,7 +739,7 @@ export default function App() {
     }
   }, [authReady, effectiveUid, cloudReady, isAdmin, isViewer, canAccessAdminPanel, canQuickEntry, page]);
 
-  // Keep Admin Panel unlocked for 30s after leaving; lock immediately on account switch or Privacy Mode
+  // Keep Admin Panel unlocked for 30s of activity; auto-lock & return to Dashboard after 30s idle
   useEffect(() => {
     if (!canAccessAdminPanel || !effectiveUid) {
       wasOnAdminRef.current = false;
@@ -733,46 +748,89 @@ export default function App() {
     }
 
     if (page === 'admin') {
-      const wasAway = !wasOnAdminRef.current;
       wasOnAdminRef.current = true;
+    } else if (wasOnAdminRef.current) {
+      wasOnAdminRef.current = false;
+    }
+
+    if (!adminUnlocked) {
       if (adminGraceTimerRef.current !== null) {
         window.clearTimeout(adminGraceTimerRef.current);
         adminGraceTimerRef.current = null;
       }
-      // If returning after the 30s grace window expired (even if tab timer was throttled), require unlock
-      if (wasAway && adminUnlocked && Date.now() >= adminGraceUntilRef.current) {
-        adminGraceUntilRef.current = 0;
-        setAdminUnlocked(false);
-      } else if (wasAway && adminUnlocked) {
-        adminGraceUntilRef.current = 0;
-      }
       return;
     }
 
-    if (wasOnAdminRef.current) {
-      wasOnAdminRef.current = false;
-      if (adminUnlocked) {
-        adminGraceUntilRef.current = Date.now() + 30_000;
-        if (adminGraceTimerRef.current !== null) {
-          window.clearTimeout(adminGraceTimerRef.current);
-        }
-        adminGraceTimerRef.current = window.setTimeout(() => {
-          adminGraceTimerRef.current = null;
-          adminGraceUntilRef.current = 0;
-          setAdminUnlocked(false);
-        }, 30_000);
+    const expireAdminSession = () => {
+      if (adminGraceTimerRef.current !== null) {
+        window.clearTimeout(adminGraceTimerRef.current);
+        adminGraceTimerRef.current = null;
       }
-    }
-  }, [page, canAccessAdminPanel, effectiveUid, adminUnlocked, lockAdminImmediately]);
+      adminGraceUntilRef.current = 0;
+      lastAdminActivityRef.current = 0;
+      wasOnAdminRef.current = false;
+      setAdminUnlocked(false);
+      if (pageRef.current === 'admin') {
+        replacePageHistory('home');
+        setPage('home');
+      }
+    };
 
-  useEffect(() => {
+    // Guard against throttled background timers when returning after >30s
+    if (adminGraceUntilRef.current > 0 && Date.now() >= adminGraceUntilRef.current) {
+      expireAdminSession();
+      return;
+    }
+
+    const scheduleIdleTimer = () => {
+      if (adminGraceTimerRef.current !== null) {
+        window.clearTimeout(adminGraceTimerRef.current);
+      }
+      const now = Date.now();
+      adminGraceUntilRef.current = now + ADMIN_IDLE_TIMEOUT_MS;
+      lastAdminActivityRef.current = now;
+      adminGraceTimerRef.current = window.setTimeout(
+        expireAdminSession,
+        ADMIN_IDLE_TIMEOUT_MS
+      );
+    };
+
+    scheduleIdleTimer();
+
+    const handleActivity = () => {
+      if (Date.now() - lastAdminActivityRef.current < 1_000) return;
+      scheduleIdleTimer();
+    };
+
+    const handleVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        if (adminGraceUntilRef.current > 0 && Date.now() >= adminGraceUntilRef.current) {
+          expireAdminSession();
+        }
+      }
+    };
+
+    const activityEvents: (keyof WindowEventMap)[] = [
+      'pointerdown',
+      'keydown',
+      'touchstart',
+      'scroll',
+      'mousemove',
+    ];
+    activityEvents.forEach((evt) =>
+      window.addEventListener(evt, handleActivity, { passive: true })
+    );
+    document.addEventListener('visibilitychange', handleVisibility);
+
     return () => {
+      activityEvents.forEach((evt) => window.removeEventListener(evt, handleActivity));
+      document.removeEventListener('visibilitychange', handleVisibility);
       if (adminGraceTimerRef.current !== null) {
         window.clearTimeout(adminGraceTimerRef.current);
         adminGraceTimerRef.current = null;
       }
     };
-  }, []);
+  }, [page, canAccessAdminPanel, effectiveUid, adminUnlocked, lockAdminImmediately]);
 
   useEffect(() => {
     wasOnAdminRef.current = false;
@@ -3222,14 +3280,7 @@ export default function App() {
               userName={user?.displayName || cachedProfile?.displayName}
               userEmail={user?.email || cachedProfile?.email}
               roleLabel={realIsAdmin ? 'Owner' : 'Manager'}
-              onUnlock={() => {
-                if (adminGraceTimerRef.current !== null) {
-                  window.clearTimeout(adminGraceTimerRef.current);
-                  adminGraceTimerRef.current = null;
-                }
-                adminGraceUntilRef.current = 0;
-                setAdminUnlocked(true);
-              }}
+              onUnlock={handleUnlockAdmin}
               onBack={() => navigate('home')}
             />
           )}

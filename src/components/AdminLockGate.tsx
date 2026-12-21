@@ -58,6 +58,21 @@ export function AdminLockGate({
 
   const autoTriggeredUidRef = useRef<string | null>(null);
   const bioBusyRef = useRef(false);
+  const mountedRef = useRef(true);
+  const onUnlockRef = useRef(onUnlock);
+  const userNameRef = useRef(userName);
+  const userEmailRef = useRef(userEmail);
+  onUnlockRef.current = onUnlock;
+  userNameRef.current = userName;
+  userEmailRef.current = userEmail;
+
+  useEffect(() => {
+    mountedRef.current = true;
+    return () => {
+      mountedRef.current = false;
+    };
+  }, []);
+
   const hasPin = hasStoredAdminPin(uid);
 
   const triggerBiometric = useCallback(async () => {
@@ -68,15 +83,16 @@ export function AdminLockGate({
     try {
       const res = await verifyWithDeviceBiometric({
         uid,
-        userName: userName || 'Admin',
-        userEmail: userEmail || '',
+        userName: userNameRef.current || 'Admin',
+        userEmail: userEmailRef.current || '',
       });
+      if (!mountedRef.current) return;
       if (res.ok) {
         saveAdminLockPreference(uid, 'biometric');
         setHasPreferredBio(true);
         setBioRegistered(true);
         setBioFailCount(0);
-        onUnlock();
+        onUnlockRef.current();
         return;
       }
       setErrorMsg(res.message);
@@ -91,9 +107,11 @@ export function AdminLockGate({
       }
     } finally {
       bioBusyRef.current = false;
-      setBioBusy(false);
+      if (mountedRef.current) {
+        setBioBusy(false);
+      }
     }
-  }, [uid, userName, userEmail, onUnlock]);
+  }, [uid]);
 
   useEffect(() => {
     let active = true;
@@ -124,7 +142,7 @@ export function AdminLockGate({
         return;
       }
 
-      // Otherwise stay on biometric mode and auto-launch prompt when biometric is their saved preference
+      // Otherwise stay on biometric mode and auto-launch prompt once per mount when biometric is preferred
       setMode('biometric');
       setInfoNote(null);
       setCheckingSupport(false);
@@ -185,7 +203,7 @@ export function AdminLockGate({
           .then(() => {
             saveAdminLockPreference(uid, 'pin');
             setHasPreferredBio(false);
-            onUnlock();
+            onUnlockRef.current();
           })
           .catch(() => {
             setErrorMsg('Could not save PIN on this device.');
@@ -199,7 +217,7 @@ export function AdminLockGate({
             if (res.ok) {
               saveAdminLockPreference(uid, 'pin');
               setHasPreferredBio(false);
-              onUnlock();
+              onUnlockRef.current();
               return;
             }
             if (res.lockedMs && res.lockedMs > 0) {

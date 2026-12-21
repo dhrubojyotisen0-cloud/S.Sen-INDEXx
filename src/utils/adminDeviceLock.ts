@@ -171,7 +171,24 @@ function classifyWebAuthnError(err: unknown): DeviceLockOutcome {
   };
 }
 
-export async function verifyWithDeviceBiometric(params: {
+let activeBiometricPromise: Promise<DeviceLockOutcome> | null = null;
+
+export function verifyWithDeviceBiometric(params: {
+  uid: string;
+  userName: string;
+  userEmail: string;
+}): Promise<DeviceLockOutcome> {
+  if (activeBiometricPromise) {
+    return activeBiometricPromise;
+  }
+  const run = runVerifyWithDeviceBiometric(params).finally(() => {
+    activeBiometricPromise = null;
+  });
+  activeBiometricPromise = run;
+  return run;
+}
+
+async function runVerifyWithDeviceBiometric(params: {
   uid: string;
   userName: string;
   userEmail: string;

@@ -219,17 +219,7 @@ export function DashboardView({
     spanFull?: boolean;
     locked?: boolean;
   }[] = [
-    ...(isViewer || isManager
-      ? [
-          {
-            id: 'admin' as const,
-            title: 'Admin',
-            stat: '',
-            spanFull: true,
-            locked: true,
-          },
-        ]
-      : canAccessAdmin ?? isAdmin
+    ...(!(isViewer || isManager) && (canAccessAdmin ?? isAdmin)
       ? [
           {
             id: 'admin' as const,
@@ -298,6 +288,17 @@ export function DashboardView({
             id: 'tracking' as const,
             title: 'Live Tracking',
             stat: `${linkedTrackingCount} Vehicle${linkedTrackingCount === 1 ? '' : 's'} Linked`,
+          },
+        ]
+      : []),
+    ...(isViewer || isManager
+      ? [
+          {
+            id: 'admin' as const,
+            title: 'Admin',
+            stat: '',
+            spanFull: true,
+            locked: true,
           },
         ]
       : []),
