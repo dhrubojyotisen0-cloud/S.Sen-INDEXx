@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   Fingerprint,
   KeyRound,
-  Lock,
   Delete,
   ArrowLeft,
   AlertCircle,
@@ -10,6 +9,7 @@ import {
   Eye,
   EyeOff,
 } from 'lucide-react';
+import { playUiTapSound } from '../utils/uiSound';
 import {
   getAdminLockPreference,
   getPinLockoutRemainingMs,
@@ -58,9 +58,12 @@ export function AdminLockGate({
   const [lockoutSecs, setLockoutSecs] = useState(0);
   const [verifyingPin, setVerifyingPin] = useState(false);
   const [showPin, setShowPin] = useState(false);
+  const [unlocking, setUnlocking] = useState(false);
 
   const autoTriggeredUidRef = useRef<string | null>(null);
   const bioBusyRef = useRef(false);
+  const unlockingRef = useRef(false);
+  const unlockTimerRef = useRef<number | null>(null);
   const mountedRef = useRef(true);
   const onUnlockRef = useRef(onUnlock);
   const userNameRef = useRef(userName);
@@ -73,7 +76,29 @@ export function AdminLockGate({
     mountedRef.current = true;
     return () => {
       mountedRef.current = false;
+      if (unlockTimerRef.current !== null) {
+        window.clearTimeout(unlockTimerRef.current);
+        unlockTimerRef.current = null;
+      }
     };
+  }, []);
+
+  const beginUnlockAnimation = useCallback(() => {
+    if (unlockingRef.current) return;
+    unlockingRef.current = true;
+    setErrorMsg(null);
+    setUnlocking(true);
+    playUiTapSound('complete');
+    const reduced =
+      typeof window !== 'undefined' &&
+      window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
+    const delayMs = reduced ? 180 : 600;
+    unlockTimerRef.current = window.setTimeout(() => {
+      unlockTimerRef.current = null;
+      if (mountedRef.current) {
+        onUnlockRef.current();
+      }
+    }, delayMs);
   }, []);
 
   const hasPin = hasStoredAdminPin(uid);
@@ -95,7 +120,7 @@ export function AdminLockGate({
         setHasPreferredBio(true);
         setBioRegistered(true);
         setBioFailCount(0);
-        onUnlockRef.current();
+        beginUnlockAnimation();
         return;
       }
       setErrorMsg(res.message);
@@ -114,7 +139,7 @@ export function AdminLockGate({
         setBioBusy(false);
       }
     }
-  }, [uid]);
+  }, [uid, beginUnlockAnimation]);
 
   useEffect(() => {
     let active = true;
@@ -178,7 +203,7 @@ export function AdminLockGate({
   };
 
   const handleDigit = (digit: string) => {
-    if (verifyingPin || lockoutSecs > 0) return;
+    if (verifyingPin || unlocking || lockoutSecs > 0) return;
     setErrorMsg(null);
     if (pin.length >= 4) return;
     const nextPin = pin + digit;
@@ -206,7 +231,7 @@ export function AdminLockGate({
           .then(() => {
             saveAdminLockPreference(uid, 'pin');
             setHasPreferredBio(false);
-            onUnlockRef.current();
+            beginUnlockAnimation();
           })
           .catch(() => {
             setErrorMsg('Could not save PIN on this device.');
@@ -220,7 +245,7 @@ export function AdminLockGate({
             if (res.ok) {
               saveAdminLockPreference(uid, 'pin');
               setHasPreferredBio(false);
-              onUnlockRef.current();
+              beginUnlockAnimation();
               return;
             }
             if (res.lockedMs && res.lockedMs > 0) {
@@ -235,7 +260,7 @@ export function AdminLockGate({
   };
 
   const handleBackspace = () => {
-    if (verifyingPin || lockoutSecs > 0) return;
+    if (verifyingPin || unlocking || lockoutSecs > 0) return;
     setErrorMsg(null);
     setPin((prev) => prev.slice(0, -1));
   };
@@ -243,14 +268,15 @@ export function AdminLockGate({
   const showPinFallbackButton =
     !hasPreferredBio || bioFailCount >= BIO_FAILS_BEFORE_PIN_FALLBACK;
 
-  const heading =
-    mode === 'pin_setup'
-      ? 'Set 4-Digit Admin PIN'
-      : mode === 'pin_confirm'
-      ? 'Confirm 4-Digit PIN'
-      : mode === 'pin_verify'
-      ? 'Enter 4-Digit PIN'
-      : 'Admin Panel Locked';
+  const heading = unlocking
+    ? 'Unlocked'
+    : mode === 'pin_setup'
+    ? 'Set 4-Digit Admin PIN'
+    : mode === 'pin_confirm'
+    ? 'Confirm 4-Digit PIN'
+    : mode === 'pin_verify'
+    ? 'Enter 4-Digit PIN'
+    : 'Admin Panel Locked';
 
   const subtitle =
     mode === 'pin_setup'
@@ -269,20 +295,98 @@ export function AdminLockGate({
     <div className="min-h-[65vh] flex items-center justify-center py-6 px-2">
       <div className="glass-panel w-full max-w-sm rounded-2xl p-6 text-center space-y-5">
         <div className="flex flex-col items-center gap-3">
-          <div className="pace-tile-surface flex h-14 w-14 items-center justify-center rounded-2xl text-lime-700 dark:text-lime-300">
-            {mode === 'biometric' ? (
-              <Fingerprint className="h-7 w-7" />
-            ) : mode === 'pin_verify' ? (
-              <Lock className="h-6 w-6" />
-            ) : (
-              <KeyRound className="h-6 w-6" />
+          <div className="relative flex h-16 w-16 items-center justify-center">
+            {unlocking && (
+              <>
+                <span
+                  aria-hidden="true"
+                  className="admin-unlock-halo pointer-events-none absolute -inset-4 rounded-full"
+                />
+                <span
+                  aria-hidden="true"
+                  className="admin-unlock-ring pointer-events-none absolute inset-0 rounded-2xl"
+                />
+                <span
+                  aria-hidden="true"
+                  className="admin-unlock-ring-delayed pointer-events-none absolute inset-0 rounded-2xl"
+                />
+                <span
+                  aria-hidden="true"
+                  className="admin-unlock-spark pointer-events-none absolute -top-2 -right-2 h-2 w-2 rounded-full"
+                  style={{ backgroundColor: 'var(--pace-bar-to)', boxShadow: '0 0 10px var(--pace-bar-glow)' }}
+                />
+                <span
+                  aria-hidden="true"
+                  className="admin-unlock-spark pointer-events-none absolute -bottom-1.5 -left-2 h-1.5 w-1.5 rounded-full"
+                  style={{ backgroundColor: 'var(--pace-bar-via)', boxShadow: '0 0 8px var(--pace-bar-glow)' }}
+                />
+              </>
             )}
+            <div
+              className={`pace-tile-surface relative z-10 flex h-14 w-14 items-center justify-center rounded-2xl transition-all duration-300 ${
+                unlocking
+                  ? 'admin-lock-tile-glow'
+                  : 'text-lime-700 dark:text-lime-300'
+              }`}
+              style={
+                unlocking
+                  ? undefined
+                  : { color: 'var(--pace-profile-icon)' }
+              }
+            >
+              {mode === 'biometric' && !unlocking ? (
+                <Fingerprint className="h-7 w-7" />
+              ) : mode === 'pin_verify' || unlocking ? (
+                <svg
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  xmlns="http://www.w3.org/2000/svg"
+                  className="h-6 w-6 overflow-visible"
+                  aria-hidden="true"
+                >
+                  <path
+                    d="M8 11V7a4 4 0 0 1 8 0v4"
+                    stroke={unlocking ? 'var(--pace-bar-to)' : 'currentColor'}
+                    strokeWidth="2.1"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    className={unlocking ? 'admin-lock-shackle-open' : undefined}
+                  />
+                  <rect
+                    x="4.5"
+                    y="11"
+                    width="15"
+                    height="9.5"
+                    rx="2.6"
+                    fill={unlocking ? 'var(--pace-bar-glow)' : 'none'}
+                    fillOpacity={unlocking ? '0.28' : undefined}
+                    stroke={unlocking ? 'var(--pace-bar-via)' : 'currentColor'}
+                    strokeWidth="2.1"
+                  />
+                  <circle
+                    cx="12"
+                    cy="15.75"
+                    r="1.35"
+                    fill={unlocking ? 'var(--pace-bar-to)' : 'currentColor'}
+                  />
+                </svg>
+              ) : (
+                <KeyRound className="h-6 w-6" />
+              )}
+            </div>
           </div>
           <div className="space-y-1">
-            <h2 className="text-lg font-bold tracking-tight text-slate-900 dark:text-slate-100">
+            <h2
+              className={`text-lg font-bold tracking-tight transition-colors duration-200 ${
+                unlocking
+                  ? 'text-slate-900 dark:text-white'
+                  : 'text-slate-900 dark:text-slate-100'
+              }`}
+              style={unlocking ? { color: 'var(--pace-bar-via)' } : undefined}
+            >
               {heading}
             </h2>
-            {subtitle && (
+            {subtitle && !unlocking && (
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed max-w-[280px] mx-auto">
                 {subtitle}
               </p>
@@ -370,9 +474,20 @@ export function AdminLockGate({
                       key={idx}
                       className={`flex h-9 w-9 items-center justify-center rounded-lg border font-mono text-lg font-bold tabular-nums transition-all duration-150 ${
                         filled
-                          ? 'border-emerald-400/80 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shadow-[0_0_8px_rgba(52,211,153,0.3)]'
+                          ? unlocking
+                            ? 'scale-105 text-slate-900 dark:text-white'
+                            : 'border-emerald-400/80 bg-emerald-500/15 text-emerald-700 dark:text-emerald-300 shadow-[0_0_8px_rgba(52,211,153,0.3)]'
                           : 'border-slate-300/80 dark:border-slate-700 bg-transparent text-slate-400 dark:text-slate-600'
                       }`}
+                      style={
+                        filled && unlocking
+                          ? {
+                              borderColor: 'var(--pace-bar-via)',
+                              backgroundColor: 'var(--pace-tile-bg-1)',
+                              boxShadow: '0 0 14px var(--pace-bar-glow)',
+                            }
+                          : undefined
+                      }
                     >
                       {filled ? pin[idx] : ''}
                     </span>
@@ -383,9 +498,20 @@ export function AdminLockGate({
                     key={idx}
                     className={`h-3.5 w-3.5 rounded-full border transition-all duration-150 ${
                       filled
-                        ? 'scale-110 border-emerald-400 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]'
+                        ? unlocking
+                          ? 'scale-125'
+                          : 'scale-110 border-emerald-400 bg-emerald-400 shadow-[0_0_8px_rgba(52,211,153,0.65)]'
                         : 'border-slate-400/60 dark:border-slate-600 bg-transparent'
                     }`}
+                    style={
+                      filled && unlocking
+                        ? {
+                            borderColor: 'var(--pace-bar-to)',
+                            backgroundColor: 'var(--pace-bar-via)',
+                            boxShadow: '0 0 14px var(--pace-bar-glow)',
+                          }
+                        : undefined
+                    }
                   />
                 );
               })}
@@ -406,6 +532,7 @@ export function AdminLockGate({
                       key="eye"
                       type="button"
                       onClick={() => setShowPin((prev) => !prev)}
+                      disabled={unlocking}
                       aria-label={showPin ? 'Hide PIN' : 'Show PIN'}
                       aria-pressed={showPin}
                       title={showPin ? 'Hide PIN' : 'Show PIN'}
@@ -425,7 +552,7 @@ export function AdminLockGate({
                       key="del"
                       type="button"
                       onClick={handleBackspace}
-                      disabled={verifyingPin || lockoutSecs > 0 || pin.length === 0}
+                      disabled={verifyingPin || unlocking || lockoutSecs > 0 || pin.length === 0}
                       aria-label="Delete digit"
                       className="flex h-12 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors cursor-pointer"
                     >
@@ -438,7 +565,7 @@ export function AdminLockGate({
                     key={key}
                     type="button"
                     onClick={() => handleDigit(key)}
-                    disabled={verifyingPin || lockoutSecs > 0}
+                    disabled={verifyingPin || unlocking || lockoutSecs > 0}
                     className="flex h-12 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 text-lg font-semibold font-mono text-slate-900 dark:text-slate-100 hover:bg-slate-100 dark:hover:bg-slate-800 disabled:opacity-40 transition-colors cursor-pointer"
                   >
                     {key}
@@ -450,14 +577,16 @@ export function AdminLockGate({
             {bioAvailable && (
               <button
                 type="button"
+                disabled={unlocking}
                 onClick={() => {
+                  if (unlocking) return;
                   setErrorMsg(null);
                   setPin('');
                   setSetupPinFirst('');
                   setShowPin(false);
                   setMode('biometric');
                 }}
-                className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:underline cursor-pointer"
+                className="inline-flex items-center justify-center gap-1.5 text-xs font-semibold text-emerald-700 dark:text-emerald-300 hover:underline disabled:opacity-50 cursor-pointer"
               >
                 <Fingerprint className="h-3.5 w-3.5" />
                 <span>Use Fingerprint / Screen Lock</span>

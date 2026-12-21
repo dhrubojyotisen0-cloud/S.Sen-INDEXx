@@ -474,6 +474,119 @@
     animation: bootBarShimmer 1.05s cubic-bezier(0.4, 0, 0.2, 1) infinite;
   }
 
+  @keyframes adminLockShackleOpen {
+    0% {
+      transform: translateY(0) rotate(0deg);
+    }
+    38% {
+      transform: translateY(-2.8px) rotate(0deg);
+    }
+    76% {
+      transform: translateY(-3.2px) rotate(-32deg);
+    }
+    100% {
+      transform: translateY(-2.8px) rotate(-26deg);
+    }
+  }
+
+  @keyframes adminLockTileGlow {
+    0% {
+      transform: scale(1);
+      box-shadow:
+        0 6px 18px -6px var(--pace-tile-shadow),
+        inset 0 1px 0 rgba(255, 255, 255, 0.35);
+    }
+    40% {
+      transform: scale(1.13);
+      box-shadow:
+        0 0 28px 6px var(--pace-bar-glow),
+        0 0 56px 12px var(--pace-accent-glow),
+        inset 0 1px 0 rgba(255, 255, 255, 0.65);
+    }
+    100% {
+      transform: scale(1.07);
+      box-shadow:
+        0 0 22px 4px var(--pace-bar-glow),
+        0 0 42px 8px var(--pace-accent-glow),
+        inset 0 1px 0 rgba(255, 255, 255, 0.55);
+    }
+  }
+
+  @keyframes adminUnlockRingPulse {
+    0% {
+      opacity: 0.9;
+      transform: scale(0.88);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(2.05);
+    }
+  }
+
+  @keyframes adminUnlockHalo {
+    0% {
+      opacity: 0;
+      transform: scale(0.7);
+    }
+    45% {
+      opacity: 0.95;
+      transform: scale(1.3);
+    }
+    100% {
+      opacity: 0.65;
+      transform: scale(1.45);
+    }
+  }
+
+  @keyframes adminUnlockSpark {
+    0% {
+      opacity: 0;
+      transform: scale(0.4);
+    }
+    40% {
+      opacity: 1;
+      transform: scale(1.2);
+    }
+    100% {
+      opacity: 0;
+      transform: scale(0.7);
+    }
+  }
+
+  .admin-lock-shackle-open {
+    transform-box: view-box;
+    transform-origin: 8px 11px;
+    animation: adminLockShackleOpen 420ms cubic-bezier(0.34, 1.56, 0.64, 1) forwards;
+  }
+
+  .admin-lock-tile-glow {
+    border-color: var(--pace-bar-via) !important;
+    background-image: linear-gradient(135deg, var(--pace-tile-bg-1) 0%, var(--pace-bar-via) 130%) !important;
+    color: var(--pace-pct-text) !important;
+    animation: adminLockTileGlow 540ms cubic-bezier(0.22, 1.28, 0.36, 1) forwards;
+  }
+
+  .admin-unlock-ring {
+    border: 2px solid var(--pace-bar-via);
+    box-shadow: 0 0 18px var(--pace-bar-glow);
+    animation: adminUnlockRingPulse 560ms cubic-bezier(0.18, 0.92, 0.3, 1) both;
+  }
+
+  .admin-unlock-ring-delayed {
+    border: 1.5px solid var(--pace-bar-to);
+    box-shadow: 0 0 14px var(--pace-accent-glow);
+    animation: adminUnlockRingPulse 560ms cubic-bezier(0.18, 0.92, 0.3, 1) 120ms both;
+  }
+
+  .admin-unlock-halo {
+    background: radial-gradient(circle, var(--pace-bar-glow) 0%, var(--pace-accent-glow) 42%, transparent 72%);
+    animation: adminUnlockHalo 560ms ease-out forwards;
+  }
+
+  .admin-unlock-spark {
+    animation: adminUnlockSpark 480ms ease-out 100ms both;
+  }
+
   @keyframes liveDotBlink {
     0%, 100% {
       opacity: 1;
@@ -525,7 +638,13 @@
   .boot-check-draw,
   .boot-ring-ripple,
   .boot-bar-shimmer,
-  .live-dot-blink {
+  .live-dot-blink,
+  .admin-lock-shackle-open,
+  .admin-lock-tile-glow,
+  .admin-unlock-ring,
+  .admin-unlock-ring-delayed,
+  .admin-unlock-halo,
+  .admin-unlock-spark {
     animation: none;
   }
   button,
