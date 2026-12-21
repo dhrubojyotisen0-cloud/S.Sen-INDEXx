@@ -455,13 +455,13 @@ service cloud.firestore {
           isValidIncomeMonth(incoming(), fleetId, ym) &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          isAdmin();
+          isManagerOrAdmin(fleetId);
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidYm(ym) &&
           isValidIncomeMonth(incoming(), fleetId, ym) &&
           incoming().fleetId == existing().fleetId &&
           incoming().ym == existing().ym &&
           incoming().updatedAt == request.time &&
-          isAdmin();
+          isManagerOrAdmin(fleetId);
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidYm(ym) && isAdmin();
       }
 
@@ -474,10 +474,10 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          isAdmin();
+          isManagerOrAdmin(fleetId);
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(entryId) &&
           isValidMaintenance(incoming(), fleetId, entryId) &&
-          isAdmin() &&
+          isManagerOrAdmin(fleetId) &&
           incoming().id == existing().id &&
           incoming().fleetId == existing().fleetId &&
           incoming().createdBy == existing().createdBy &&
@@ -486,7 +486,7 @@ service cloud.firestore {
           incoming().diff(existing()).affectedKeys().hasOnly([
             'v', 'd', 'p', 'c', 'b', 'l', 'g', 'k', 'y', 'ph', 'updatedAt'
           ]);
-        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(entryId) && isAdmin();
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(entryId) && isManagerOrAdmin(fleetId);
       }
 
       match /dueEntries/{entryId} {
@@ -525,19 +525,19 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          isAdmin();
+          isManagerOrAdmin(fleetId);
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) &&
           isValidVehicleDoc(incoming(), fleetId, plateKey) &&
           incoming().plateKey == existing().plateKey &&
           incoming().fleetId == existing().fleetId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          isAdmin() &&
+          isManagerOrAdmin(fleetId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'vehicle', 'detectedNumber', 'rcStatus', 'vehicleClass', 'fuelType', 'vehicleAge',
             'registrationDate', 'updatedDate', 'screenshot', 'hasImage', 'imageByteSize', 'items', 'updatedBy', 'updatedAt'
           ]);
-        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isAdmin();
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isManagerOrAdmin(fleetId);
       }
 
       match /vehicleDocImages/{plateKey} {
@@ -548,18 +548,18 @@ service cloud.firestore {
           incoming().createdAt == request.time &&
           incoming().updatedAt == request.time &&
           exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          isAdmin();
+          isManagerOrAdmin(fleetId);
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) &&
           isValidVehicleDocImage(incoming(), fleetId, plateKey) &&
           incoming().plateKey == existing().plateKey &&
           incoming().fleetId == existing().fleetId &&
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
-          isAdmin() &&
+          isManagerOrAdmin(fleetId) &&
           incoming().diff(existing()).affectedKeys().hasOnly([
             'data', 'mimeType', 'byteSize', 'updatedBy', 'updatedAt'
           ]);
-        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isAdmin();
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isManagerOrAdmin(fleetId);
       }
 
       match /notifications/{notifId} {

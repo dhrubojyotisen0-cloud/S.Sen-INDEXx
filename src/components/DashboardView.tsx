@@ -11,6 +11,7 @@ import {
   X,
   AlertTriangle,
   WifiOff,
+  Lock,
 } from 'lucide-react';
 import type { AppState, PageView, PendingIncomeSubmission } from '../types/fleet';
 import {
@@ -32,6 +33,8 @@ interface DashboardViewProps {
   state: AppState;
   currentYm: string;
   isAdmin?: boolean;
+  isViewer?: boolean;
+  isManager?: boolean;
   canAccessAdmin?: boolean;
   canQuickEntry: boolean;
   pace?: TargetPaceMetrics;
@@ -59,6 +62,8 @@ export function DashboardView({
   state,
   currentYm: _currentYm,
   isAdmin = false,
+  isViewer = false,
+  isManager = false,
   canAccessAdmin,
   canQuickEntry,
   pace: paceProp,
@@ -92,6 +97,7 @@ export function DashboardView({
   const targetPctRaw = activeTarget > 0 ? (currentMonthTotal / activeTarget) * 100 : 0;
   const targetProgressWidth = Math.min(100, Math.max(0, targetPctRaw));
   const targetPctLabel = `${targetPctRaw.toFixed(1)}%`;
+  const viewerCompleteLabel = `${Math.round(targetProgressWidth)}% complete`;
 
   // Month-to-date pace comparison vs previous month (falls back to target pace if prev month is empty)
   const cutDay = Math.max(1, now.getDate());
@@ -211,8 +217,19 @@ export function DashboardView({
     stat: string;
     statAlert?: 'danger' | 'warn';
     spanFull?: boolean;
+    locked?: boolean;
   }[] = [
-    ...(canAccessAdmin ?? isAdmin
+    ...(isViewer || isManager
+      ? [
+          {
+            id: 'admin' as const,
+            title: 'Admin',
+            stat: '',
+            spanFull: true,
+            locked: true,
+          },
+        ]
+      : canAccessAdmin ?? isAdmin
       ? [
           {
             id: 'admin' as const,
@@ -229,16 +246,22 @@ export function DashboardView({
     {
       id: 'inc',
       title: 'Income',
-      stat: privacyMode
+      stat: isViewer
+        ? ''
+        : privacyMode
         ? `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: ${maskCurrency(currentMonthTotal)}`
         : `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: Rs ${formatCurrency(currentMonthTotal)}`,
+      locked: isViewer,
     },
     {
       id: 'rev',
       title: 'Revenue',
-      stat: privacyMode
+      stat: isViewer
+        ? ''
+        : privacyMode
         ? `Monthly target: ${maskCurrency(activeTarget)}`
         : `Monthly target: Rs ${formatCurrency(activeTarget)}`,
+      locked: isViewer,
     },
     {
       id: 'mt',
@@ -267,12 +290,17 @@ export function DashboardView({
           : docSummary.expiringCount > 0
           ? 'warn'
           : undefined,
+      spanFull: isViewer,
     },
-    {
-      id: 'tracking',
-      title: 'Live Tracking',
-      stat: `${linkedTrackingCount} Vehicle${linkedTrackingCount === 1 ? '' : 's'} Linked`,
-    },
+    ...(!isViewer
+      ? [
+          {
+            id: 'tracking' as const,
+            title: 'Live Tracking',
+            stat: `${linkedTrackingCount} Vehicle${linkedTrackingCount === 1 ? '' : 's'} Linked`,
+          },
+        ]
+      : []),
   ];
 
   // Count how many pending submissions share the same (ym, day, vehicle)
@@ -335,7 +363,7 @@ export function DashboardView({
               <span className="text-xs sm:text-sm font-medium text-white/75">
                 Current Month
               </span>
-              {normalizedGrowthPct !== null && (
+              {!isViewer && normalizedGrowthPct !== null && (
                 <span
                   title={combinedBadgeTitle}
                   className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums transition-colors duration-300 ${badgeToneCls}`}
@@ -374,21 +402,33 @@ export function DashboardView({
             )}
           </div>
 
-          <div className="flex items-end justify-between gap-3">
-            <span className="font-mono text-3xl sm:text-4xl font-bold tracking-tight tabular-nums text-white leading-none">
-              {privacyMode ? maskCurrency(currentMonthTotal) : <OdometerNumber value={currentMonthTotal} />}
-            </span>
-            <span className="pace-pct-label font-mono text-xs sm:text-sm font-semibold tabular-nums leading-none pb-0.5">
-              {targetPctLabel}
-            </span>
-          </div>
+          {!isViewer ? (
+            <div className="flex items-end justify-between gap-3">
+              <span className="font-mono text-3xl sm:text-4xl font-bold tracking-tight tabular-nums text-white leading-none">
+                {privacyMode ? maskCurrency(currentMonthTotal) : <OdometerNumber value={currentMonthTotal} />}
+              </span>
+              <span className="pace-pct-label font-mono text-xs sm:text-sm font-semibold tabular-nums leading-none pb-0.5">
+                {targetPctLabel}
+              </span>
+            </div>
+          ) : (
+            <div className="flex items-center justify-between gap-3">
+              <span className="pace-pct-label font-mono text-sm sm:text-base font-semibold tabular-nums leading-none">
+                {viewerCompleteLabel}
+              </span>
+            </div>
+          )}
 
           <div
             role="progressbar"
             aria-valuenow={Math.round(targetProgressWidth)}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-label={`Monthly target completion ${targetPctLabel}`}
+            aria-label={
+              isViewer
+                ? `Monthly progress ${viewerCompleteLabel}`
+                : `Monthly target completion ${targetPctLabel}`
+            }
             className="h-2.5 w-full overflow-hidden rounded-full bg-white/12"
           >
             <div
@@ -508,32 +548,47 @@ export function DashboardView({
                   mod.id === 'inc' ? { ym: activeYm, event: e } : { event: e }
                 )
               }
-              onMouseEnter={() => onPrefetchPage?.(mod.id)}
-              onFocus={() => onPrefetchPage?.(mod.id)}
-              onTouchStart={() => onPrefetchPage?.(mod.id)}
+              onMouseEnter={() => !mod.locked && onPrefetchPage?.(mod.id)}
+              onFocus={() => !mod.locked && onPrefetchPage?.(mod.id)}
+              onTouchStart={() => !mod.locked && onPrefetchPage?.(mod.id)}
               className={`glass-panel glass-card-interactive card-stagger-in group text-left rounded-2xl p-5 flex flex-col justify-between gap-4 cursor-pointer ${
                 mod.spanFull ? 'sm:col-span-2' : ''
-              }`}
+              } ${mod.locked ? 'opacity-80' : ''}`}
             >
               <div className="flex items-start justify-between gap-4">
                 <ModuleLogo
                   variant={mod.id}
                   size="lg"
                   paceMix={pace.mix}
-                  className="transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-2"
+                  className={
+                    mod.locked
+                      ? 'opacity-80'
+                      : 'transition-transform duration-200 group-hover:scale-105 group-hover:-rotate-2'
+                  }
                 />
-                <ArrowRight className="h-4 w-4 text-slate-500 dark:text-slate-400 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-0.5 transition-all" />
+                {mod.locked ? (
+                  <span
+                    aria-label="Restricted"
+                    className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-slate-300/70 dark:border-white/15 bg-slate-200/60 dark:bg-white/5 text-slate-600 dark:text-slate-300"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                  </span>
+                ) : (
+                  <ArrowRight className="h-4 w-4 text-slate-500 dark:text-slate-400 group-hover:text-slate-900 dark:group-hover:text-white group-hover:translate-x-0.5 transition-all" />
+                )}
               </div>
               <div>
                 <h3 className="text-base font-bold text-slate-950 dark:text-white">
                   {mod.title}
                 </h3>
               </div>
-              <div
-                className={`border-t border-slate-200/80 dark:border-slate-700/70 pt-3 text-xs font-mono font-medium tabular-nums ${statClass}`}
-              >
-                {mod.stat}
-              </div>
+              {mod.stat && (
+                <div
+                  className={`border-t border-slate-200/80 dark:border-slate-700/70 pt-3 text-xs font-mono font-medium tabular-nums ${statClass}`}
+                >
+                  {mod.stat}
+                </div>
+              )}
             </button>
           );
         })}

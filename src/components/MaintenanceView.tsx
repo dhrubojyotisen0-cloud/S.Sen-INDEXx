@@ -51,6 +51,7 @@ export function MaintenanceView({
   });
 
   const openNewForm = () => {
+    if (!isAdmin) return;
     const defaultVeh = vehicles[0] || '';
     const lastForVeh = [...state.mt].reverse().find((r) => r.v === defaultVeh);
     setEditIndex(null);
@@ -70,6 +71,7 @@ export function MaintenanceView({
   };
 
   const openEditForm = (idx: number) => {
+    if (!isAdmin) return;
     setEditIndex(idx);
     setFormState({ ...state.mt[idx] });
     setFormOpen(true);
@@ -124,6 +126,7 @@ export function MaintenanceView({
   };
 
   const handlePhotoUpload = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAdmin) return;
     const inputEl = e.currentTarget;
     const file = inputEl.files?.[0];
     if (!file) return;
@@ -134,6 +137,7 @@ export function MaintenanceView({
   };
 
   const handleQuickRowAttach = (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!isAdmin) return;
     const inputEl = e.currentTarget;
     const file = inputEl.files?.[0];
     const targetIdx = attachRowIdx;
@@ -150,6 +154,7 @@ export function MaintenanceView({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) return;
     if (!formState.v) {
       onNotice('Select a vehicle first.');
       return;
@@ -412,7 +417,7 @@ export function MaintenanceView({
 
       {/* Entry Form Modal */}
       <Modal
-        open={formOpen}
+        open={isAdmin && formOpen}
         onClose={() => setFormOpen(false)}
         title={editIndex !== null ? 'Edit Engine Oil Entry' : 'Engine Oil Entry'}
         maxWidthClass="max-w-md"
@@ -621,13 +626,15 @@ export function MaintenanceView({
         )}
       </Modal>
       {/* Hidden Gallery Input for 1-Tap Row Attach */}
-      <input
-        ref={quickAttachInputRef}
-        type="file"
-        accept="image/*"
-        onChange={handleQuickRowAttach}
-        className="sr-only"
-      />
+      {isAdmin && (
+        <input
+          ref={quickAttachInputRef}
+          type="file"
+          accept="image/*"
+          onChange={handleQuickRowAttach}
+          className="sr-only"
+        />
+      )}
     </div>
   );
 }

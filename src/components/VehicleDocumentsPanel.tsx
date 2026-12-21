@@ -315,11 +315,13 @@ export function VehicleDocumentsPanel({
   };
 
   const handleUploadClick = () => {
+    if (!canEdit) return;
     setErrorMsg(null);
     fileInputRef.current?.click();
   };
 
   const handleFileChange = async (e: React.ChangeEvent<HTMLInputElement>) => {
+    if (!canEdit) return;
     const file = e.target.files?.[0];
     if (!file) return;
 
@@ -587,13 +589,15 @@ export function VehicleDocumentsPanel({
           </div>
         </div>
 
-        <input
-          ref={fileInputRef}
-          type="file"
-          accept="image/*"
-          onChange={handleFileChange}
-          className="sr-only"
-        />
+        {canEdit && (
+          <input
+            ref={fileInputRef}
+            type="file"
+            accept="image/*"
+            onChange={handleFileChange}
+            className="sr-only"
+          />
+        )}
 
         {canEdit ? (
           <button
@@ -1122,7 +1126,7 @@ export function VehicleDocumentsPanel({
 
       {/* Edit Vehicle Documents & Virtual RC Modal */}
       <Modal
-        open={Boolean(editRecordModal)}
+        open={canEdit && Boolean(editRecordModal)}
         onClose={() => setEditRecordModal(null)}
         title={editRecordModal ? `Edit Virtual RC — ${editRecordModal.vehicle}` : ''}
         maxWidthClass="max-w-lg"

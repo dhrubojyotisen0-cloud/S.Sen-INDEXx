@@ -237,6 +237,7 @@ export function DueListView({
   });
 
   const openNewEntryModal = () => {
+    if (!allowAdd) return;
     setEntryDriver(currentDriver);
     setEntryDate(todayStr);
     setEntryType('du');
@@ -261,6 +262,7 @@ export function DueListView({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!allowAdd) return;
     const targetDriver = entryDriver || currentDriver;
     if (!targetDriver) {
       onNotice('Register or select a person first.');
@@ -299,7 +301,7 @@ export function DueListView({
 
   const handleSaveEditEntry = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!editModal) return;
+    if (!isAdmin || !editModal) return;
     if (!editModal.d) {
       onNotice('Select a valid date.');
       return;
@@ -325,6 +327,7 @@ export function DueListView({
 
   const handleRegisterPersonSubmit = (e: React.FormEvent) => {
     e.preventDefault();
+    if (!isAdmin) return;
     const clean = regName.trim().toUpperCase();
     if (!clean) {
       onNotice('Enter a valid person / driver name.');
@@ -360,7 +363,7 @@ export function DueListView({
 
   const handleRenameSubmit = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!renameModal) return;
+    if (!isAdmin || !renameModal) return;
     const clean = renameModal.newName.trim().toUpperCase();
     if (!clean) {
       onNotice('Enter a valid name.');

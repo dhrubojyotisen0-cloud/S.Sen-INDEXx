@@ -515,10 +515,13 @@ export default function App() {
     : 'viewer';
   const userRole = realRole;
   const realIsAdmin = realRole === 'owner';
+  const isManager = realRole === 'manager';
+  const isViewer = realRole === 'viewer';
   const isAdmin = realIsAdmin && !privacyMode;
-  const canAccessAdminPanel = (realIsAdmin || realRole === 'manager') && !privacyMode;
-  const canQuickEntry = realRole === 'manager' || realIsAdmin;
-  const canEditDocs = isAdmin;
+  const canManageOps = (realIsAdmin || isManager) && !privacyMode;
+  const canAccessAdminPanel = realIsAdmin && !privacyMode;
+  const canQuickEntry = isManager || realIsAdmin;
+  const canEditDocs = canManageOps;
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const adminGraceUntilRef = useRef<number>(0);
   const adminGraceTimerRef = useRef<number | null>(null);
@@ -703,7 +706,7 @@ export default function App() {
     }
   }, [activeDriver]);
 
-  // Redirect away from admin-only or quick-entry views if user lacks access or turns on Privacy Mode
+  // Redirect away from admin-only, restricted viewer, or quick-entry views if user lacks access or turns on Privacy Mode
   useEffect(() => {
     if (!authReady) return;
     if ((!effectiveUid || (cloudReady && !isAdmin)) && page === 'users') {
@@ -715,8 +718,11 @@ export default function App() {
     } else if (cloudReady && !canQuickEntry && page === 'quick') {
       replacePageHistory('home');
       setPage('home');
+    } else if (cloudReady && isViewer && (page === 'inc' || page === 'rev' || page === 'tracking')) {
+      replacePageHistory('home');
+      setPage('home');
     }
-  }, [authReady, effectiveUid, cloudReady, isAdmin, canAccessAdminPanel, canQuickEntry, page]);
+  }, [authReady, effectiveUid, cloudReady, isAdmin, isViewer, canAccessAdminPanel, canQuickEntry, page]);
 
   // Keep Admin Panel unlocked for 30s after leaving; lock immediately on account switch or Privacy Mode
   useEffect(() => {
@@ -1180,7 +1186,11 @@ export default function App() {
       markDispatchedNotifId(n.id);
       if (!notifPrefs.enabled) continue;
 
-      const targetPage = routeForNotificationKind(n.kind);
+      const rawTargetPage = routeForNotificationKind(n.kind);
+      const targetPage: PageView =
+        isViewer && (rawTargetPage === 'inc' || rawTargetPage === 'rev' || rawTargetPage === 'admin' || rawTargetPage === 'users' || rawTargetPage === 'quick')
+          ? 'home'
+          : rawTargetPage;
       const displayTitle = privacyMode ? 'APNA AUTO' : n.title;
       const displayBody = privacyMode ? '' : n.body;
 
@@ -1190,7 +1200,7 @@ export default function App() {
         body: displayBody,
         page: privacyMode ? 'home' : targetPage,
         ym:
-          !privacyMode && n.kind === 'income' && n.dateStr && /^\d{4}-\d{2}/.test(n.dateStr)
+          !privacyMode && !isViewer && n.kind === 'income' && n.dateStr && /^\d{4}-\d{2}/.test(n.dateStr)
             ? n.dateStr.slice(0, 7)
             : undefined,
       });
@@ -1208,7 +1218,7 @@ export default function App() {
         });
       }
     }
-  }, [cloudReady, notifications, notifPrefs.enabled, notifPrefs.sound, privacyMode, uid]);
+  }, [cloudReady, notifications, notifPrefs.enabled, notifPrefs.sound, privacyMode, uid, isViewer]);
 
   // Auto-dismiss live in-app toast banner
   useEffect(() => {
@@ -1623,7 +1633,7 @@ export default function App() {
           if (item.kind === 'income') {
             const dateStr = `${item.ym}-${String(item.day).padStart(2, '0')}`;
             if (item.amount === null || item.amount <= 0) {
-              if (realIsAdmin) {
+              if (realIsAdmin || isManager) {
                 await saveIncomeCellCloud(
                   item.ym,
                   item.day,
@@ -1639,18 +1649,34 @@ export default function App() {
                 item.day,
                 item.vehicle
               );
-              if (realIsAdmin && !hasExisting) {
-                await saveIncomeCellCloud(
-                  item.ym,
-                  item.day,
-                  item.vehicle,
-                  item.amount,
-                  workspaceCore.inc[item.ym]
-                );
-                pushIncomeNotification(item.vehicle, item.amount, dateStr, item.source);
-                syncedCount += 1;
+              if (realIsAdmin || isManager) {
+                if (realIsAdmin && hasExisting) {
+                  // Offline Owner collision routes safely to Approval Queue
+                  await submitPendingIncomeCloud({
+                    id: item.id,
+                    ym: item.ym,
+                    day: item.day,
+                    vehicle: item.vehicle,
+                    amount: item.amount,
+                    source: item.source,
+                    submittedByName: item.submittedByName,
+                    submittedRole: item.submittedRole,
+                    submittedOffline: true,
+                    createdAtMs: item.createdAtMs,
+                  });
+                  heldForApprovalCount += 1;
+                } else {
+                  await saveIncomeCellCloud(
+                    item.ym,
+                    item.day,
+                    item.vehicle,
+                    item.amount,
+                    workspaceCore.inc[item.ym]
+                  );
+                  pushIncomeNotification(item.vehicle, item.amount, dateStr, item.source);
+                  syncedCount += 1;
+                }
               } else {
-                // Manager submission OR offline Owner collision routes safely to Approval Queue
                 await submitPendingIncomeCloud({
                   id: item.id,
                   ym: item.ym,
@@ -1717,7 +1743,7 @@ export default function App() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOnline, uid, emailVerified, cloudReady, offlineOutbox.length, realIsAdmin]);
+  }, [isOnline, uid, emailVerified, cloudReady, offlineOutbox.length, realIsAdmin, isManager]);
 
   // Backup snapshot helper (Cloud + Local or Local-only fallback)
   const createBackupSnapshot = async (
@@ -1954,6 +1980,22 @@ export default function App() {
     nextPage: PageView,
     options?: { ym?: string; event?: SyntheticEvent; origin?: PageTransitionOrigin }
   ) => {
+    if (isViewer && (nextPage === 'admin' || nextPage === 'users' || nextPage === 'inc' || nextPage === 'rev' || nextPage === 'quick' || nextPage === 'tracking')) {
+      setMobileNavOpen(false);
+      setPendingNavPage(null);
+      if (!effectiveUid) {
+        setLoginOpen(true);
+      } else {
+        setNoticeMsg('Access restricted.');
+      }
+      return;
+    }
+    if (isManager && (nextPage === 'admin' || nextPage === 'users')) {
+      setMobileNavOpen(false);
+      setPendingNavPage(null);
+      setNoticeMsg('Access restricted.');
+      return;
+    }
     if (nextPage === 'users' && !isAdmin) {
       if (options?.ym) setYm(options.ym);
       setMobileNavOpen(false);
@@ -1967,7 +2009,7 @@ export default function App() {
     if (nextPage === 'admin' && !canAccessAdminPanel) {
       if (options?.ym) setYm(options.ym);
       setMobileNavOpen(false);
-      if (!(realIsAdmin || realRole === 'manager')) {
+      if (!realIsAdmin) {
         setLoginOpen(true);
       } else {
         setNoticeMsg('Turn off Privacy Mode to open Admin Panel.');
@@ -2027,7 +2069,7 @@ export default function App() {
     };
     syncNavPill(desktopNavRef.current);
     syncNavPill(mobileNavListRef.current);
-  }, [highlightedNavPage, isAdmin, mobileNavOpen, bootDone]);
+  }, [highlightedNavPage, isAdmin, isManager, isViewer, mobileNavOpen, bootDone]);
 
   useEffect(() => {
     return () => {
@@ -2044,6 +2086,24 @@ export default function App() {
     if (navSlideTimerRef.current !== null) {
       window.clearTimeout(navSlideTimerRef.current);
       navSlideTimerRef.current = null;
+    }
+
+    if (isViewer && (nextPage === 'admin' || nextPage === 'users' || nextPage === 'inc' || nextPage === 'rev' || nextPage === 'quick' || nextPage === 'tracking')) {
+      setPendingNavPage(null);
+      setMobileNavOpen(false);
+      if (!effectiveUid) {
+        setLoginOpen(true);
+      } else {
+        setNoticeMsg('Access restricted.');
+      }
+      return;
+    }
+
+    if (isManager && (nextPage === 'admin' || nextPage === 'users')) {
+      setPendingNavPage(null);
+      setMobileNavOpen(false);
+      setNoticeMsg('Access restricted.');
+      return;
     }
 
     if ((nextPage === 'admin' || nextPage === 'users') && !isAdmin) {
@@ -2124,41 +2184,7 @@ export default function App() {
       return true;
     }
 
-    // Online Manager path: route into Pending Income approval queue so Dashboard waits for Owner
-    if (!realIsAdmin) {
-      runCloudWrite(
-        async () => {
-          await submitPendingIncomeCloud({
-            ym: targetYm,
-            day: dayNum,
-            vehicle,
-            amount,
-            source: 'Quick Entry',
-            submittedByName: accountDisplayName,
-            submittedRole: 'manager',
-            submittedOffline: false,
-          });
-          touchLocalUpdatedAt();
-          logActivity(
-            `Submitted Pending Quick Entry: ${vehicle} · Rs ${amount}`,
-            'entry',
-            `Entry date: ${dateStr} · Awaiting Owner approval`
-          );
-        },
-        () =>
-          queueOfflineIncome({
-            ym: targetYm,
-            day: dayNum,
-            vehicle,
-            amount,
-            source: 'Quick Entry',
-          })
-      );
-      setYm(targetYm);
-      return true;
-    }
-
-    // Online Owner path: direct approved entry
+    // Online Owner & Manager path: direct entry with real-time notification to Owner & fleet
     runCloudWrite(
       async () => {
         await saveIncomeCellCloud(targetYm, dayNum, vehicle, amount, workspaceCore.inc[targetYm]);
@@ -2211,7 +2237,7 @@ export default function App() {
           source: 'Income',
         });
         setNoticeMsg('Entry OK · Held on this phone and will sync automatically when online.');
-      } else if (realIsAdmin) {
+      } else if (realIsAdmin || isManager) {
         queueOfflineIncome({
           ym: targetYm,
           day,
@@ -2221,40 +2247,6 @@ export default function App() {
         });
         setNoticeMsg('Saved offline · Cell clear queued for next reconnect.');
       }
-      return;
-    }
-
-    if (!realIsAdmin) {
-      if (amount === null || amount <= 0) return;
-      runCloudWrite(
-        async () => {
-          await submitPendingIncomeCloud({
-            ym: targetYm,
-            day,
-            vehicle,
-            amount,
-            source: 'Income',
-            submittedByName: accountDisplayName,
-            submittedRole: 'manager',
-            submittedOffline: false,
-          });
-          touchLocalUpdatedAt();
-          setNoticeMsg('Entry OK · Sent to Owner for approval before showing on Dashboard.');
-          logActivity(
-            `Submitted Pending Income: ${vehicle} · Rs ${amount}`,
-            'entry',
-            `Date: ${dateStr}`
-          );
-        },
-        () =>
-          queueOfflineIncome({
-            ym: targetYm,
-            day,
-            vehicle,
-            amount,
-            source: 'Income',
-          })
-      );
       return;
     }
 
@@ -2308,7 +2300,7 @@ export default function App() {
     if (!isOnline || !uid || !emailVerified) {
       let queuedCount = 0;
       Object.entries(updates).forEach(([v, amt]) => {
-        if ((amt !== null && amt > 0) || realIsAdmin) {
+        if ((amt !== null && amt > 0) || realIsAdmin || isManager) {
           queueOfflineIncome({
             ym: targetYm,
             day,
@@ -2322,30 +2314,6 @@ export default function App() {
       if (queuedCount > 0) {
         setNoticeMsg('Entry OK · Saved offline on this phone. Syncs automatically when online.');
       }
-      return;
-    }
-
-    if (!realIsAdmin) {
-      const positiveEntries = Object.entries(updates).filter(
-        ([, amt]) => amt !== null && amt > 0
-      );
-      if (positiveEntries.length === 0) return;
-      runCloudWrite(async () => {
-        for (const [v, amt] of positiveEntries) {
-          await submitPendingIncomeCloud({
-            ym: targetYm,
-            day,
-            vehicle: v,
-            amount: Number(amt),
-            source: 'Income',
-            submittedByName: accountDisplayName,
-            submittedRole: 'manager',
-            submittedOffline: false,
-          });
-        }
-        touchLocalUpdatedAt();
-        setNoticeMsg('Entry OK · Sent to Owner for approval.');
-      });
       return;
     }
 
@@ -2749,24 +2717,28 @@ export default function App() {
     label: string;
     icon: typeof LayoutDashboard;
     logoVariant?: ModuleLogoVariant;
+    locked?: boolean;
   }[] = [
     { id: 'home', label: 'Dashboard', icon: LayoutDashboard, logoVariant: 'home' },
-    { id: 'inc', label: 'Income', icon: LayoutDashboard, logoVariant: 'inc' },
-    { id: 'rev', label: 'Revenue', icon: LayoutDashboard, logoVariant: 'rev' },
+    { id: 'inc', label: 'Income', icon: LayoutDashboard, logoVariant: 'inc', locked: isViewer },
+    { id: 'rev', label: 'Revenue', icon: LayoutDashboard, logoVariant: 'rev', locked: isViewer },
     { id: 'mt', label: 'Maintenance', icon: LayoutDashboard, logoVariant: 'mt' },
     { id: 'due', label: 'Due List', icon: LayoutDashboard, logoVariant: 'due' },
     { id: 'docs', label: 'mParivahan', icon: LayoutDashboard, logoVariant: 'docs' },
-    { id: 'tracking', label: 'Live Tracking', icon: MapPin, logoVariant: 'tracking' },
+    ...(!isViewer
+      ? [{ id: 'tracking' as const, label: 'Live Tracking', icon: MapPin, logoVariant: 'tracking' as const }]
+      : []),
     ...(isAdmin
       ? [{ id: 'users' as const, label: 'Users', icon: Users, logoVariant: 'users' as const }]
       : []),
-    ...(canAccessAdminPanel
+    ...(canAccessAdminPanel || isViewer || isManager
       ? [
           {
             id: 'admin' as const,
             label: 'Admin Panel',
             icon: ShieldCheck,
             logoVariant: 'admin' as const,
+            locked: isViewer || isManager,
           },
         ]
       : []),
@@ -2832,6 +2804,9 @@ export default function App() {
               )}
               <span>{item.label}</span>
             </span>
+            {item.locked && (
+              <Lock className="h-3.5 w-3.5 shrink-0 opacity-65" aria-label="Restricted" />
+            )}
             {item.id === 'due' && isAdmin && pendingDueTotal > 0 && (
               <span
                 className={`rounded-full px-1.5 py-0.5 text-[11px] font-mono leading-none ${
@@ -2997,11 +2972,16 @@ export default function App() {
           className="flex-1 w-full max-w-[1200px] mx-auto p-4 sm:p-6 overflow-x-clip"
         >
           <div key={page} className="view-enter">
-          {(page === 'home' || (page === 'users' && !isAdmin) || (page === 'admin' && !canAccessAdminPanel)) && (
+          {(page === 'home' ||
+            (page === 'users' && !isAdmin) ||
+            (page === 'admin' && !canAccessAdminPanel) ||
+            (isViewer && (page === 'inc' || page === 'rev' || page === 'quick' || page === 'tracking'))) && (
             <DashboardView
               state={state}
               currentYm={ym}
               isAdmin={isAdmin}
+              isViewer={isViewer}
+              isManager={isManager}
               canAccessAdmin={canAccessAdminPanel}
               canQuickEntry={canQuickEntry}
               pace={paceMetrics}
@@ -3015,10 +2995,10 @@ export default function App() {
             />
           )}
 
-          {page === 'quick' && (
+          {page === 'quick' && !isViewer && (
             <QuickEntryView
               state={state}
-              isAdmin={isAdmin}
+              isAdmin={canQuickEntry}
               canQuickEntry={canQuickEntry}
               isOnline={isOnline}
               privacyMode={privacyMode}
@@ -3030,11 +3010,11 @@ export default function App() {
             />
           )}
 
-          {page === 'inc' && (
+          {page === 'inc' && !isViewer && (
             <IncomeView
               state={state}
               ym={ym}
-              isAdmin={isAdmin}
+              isAdmin={canManageOps}
               privacyMode={privacyMode}
               pendingSubmissions={pendingIncome}
               offlineIncomeItems={offlineIncomeItems}
@@ -3050,7 +3030,7 @@ export default function App() {
             />
           )}
 
-          {page === 'rev' && (
+          {page === 'rev' && !isViewer && (
             <RevenueView
               state={state}
               year={fiscalYear}
@@ -3070,7 +3050,7 @@ export default function App() {
           {page === 'mt' && (
             <MaintenanceView
               state={state}
-              isAdmin={isAdmin}
+              isAdmin={canManageOps}
               privacyMode={privacyMode}
               onAddEntry={handleAddMaintenance}
               onUpdateEntry={handleUpdateMaintenance}
@@ -3190,7 +3170,7 @@ export default function App() {
             />
           )}
 
-          {page === 'tracking' && (
+          {page === 'tracking' && !isViewer && (
             <LiveTrackingView state={state} paceMix={paceMetrics.mix} />
           )}
 
