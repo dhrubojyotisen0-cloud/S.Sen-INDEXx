@@ -187,16 +187,19 @@ export function computeRevenuePaceAlert(
   if (behindLastMonth && pctDiffFromPrev !== null) {
     const absDiff = Math.abs(diffFromPrev);
     const absPct = Math.abs(pctDiffFromPrev);
-    headline = `Slow Revenue Pace · ${absPct}% behind ${prevMonthShort}`;
+    const pctLabel = absPct === 0 ? '<1%' : `${absPct}%`;
+    headline = `Slow Revenue Pace · ${pctLabel} behind ${prevMonthShort}`;
     detail = `Till ${ord} ${currentMonthShort}: Rs ${formatCurrency(currentToDate)} vs Rs ${formatCurrency(prevToDate)} till ${ord} ${prevMonthShort} (Rs ${formatCurrency(absDiff)} behind).`;
   } else if (behindTargetPace) {
     const gap = Math.max(0, expectedTargetToDate - currentToDate);
     headline = `Slow Revenue Pace · Behind Monthly Target`;
     detail = `Till ${ord} ${currentMonthShort}: Rs ${formatCurrency(currentToDate)} vs expected Rs ${formatCurrency(expectedTargetToDate)} (Rs ${formatCurrency(gap)} behind target pace).`;
   } else if (prevToDate > 0) {
+    const aheadLabel =
+      pctDiffFromPrev === null || pctDiffFromPrev === 0 ? '<1%' : `${pctDiffFromPrev}%`;
     headline =
       diffFromPrev > 0
-        ? `Revenue ahead of ${prevMonthShort} (+${pctDiffFromPrev}%)`
+        ? `Revenue ahead of ${prevMonthShort} (+${aheadLabel})`
         : `Revenue matching ${prevMonthShort} pace`;
     detail = `Till ${ord} ${currentMonthShort}: Rs ${formatCurrency(currentToDate)} vs Rs ${formatCurrency(prevToDate)} till ${ord} ${prevMonthShort}.`;
   }

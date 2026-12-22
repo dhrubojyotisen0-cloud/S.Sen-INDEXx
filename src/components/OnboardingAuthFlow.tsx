@@ -80,15 +80,15 @@ function mapFirebaseAuthError(err: unknown, provider: AuthMethod): string {
   }
   if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
     if (provider === 'phone') {
-      return 'Phone SMS login is not enabled yet in Firebase settings. Please enable Phone Sign-In in Firebase Console or continue with Gmail.';
+      return 'SMS OTP is currently turned OFF in Firebase Console (precise-conduit-68spf → Authentication → Sign-in method → Phone → Enable). Please turn it ON or use Gmail to sign in now.';
     }
     if (provider === 'apple') {
-      return 'Apple Sign-In is not enabled yet in Firebase settings. Please enable Apple Sign-In in Firebase Console or continue with Gmail.';
+      return 'Apple Sign-In is currently turned OFF in Firebase Console (Authentication → Sign-in method → Apple → Enable). Please turn it ON or use Gmail to sign in now.';
     }
     return 'Google Sign-In is not enabled yet in Firebase settings.';
   }
   if (code === 'auth/billing-not-enabled' || code === 'auth/quota-exceeded') {
-    return 'SMS OTP quota is currently unavailable on this Firebase plan. Please continue with Gmail.';
+    return 'Real SMS OTP requires billing enabled (Blaze plan) in Firebase project precise-conduit-68spf, or add test phone numbers in Firebase Console. Please use Gmail for now.';
   }
   if (code === 'auth/invalid-phone-number') {
     return 'Please enter a valid 10-digit Indian mobile number.';
@@ -249,29 +249,42 @@ export function OnboardingAuthFlow({
     };
   }, []);
 
-  const ensureRecaptcha = (): RecaptchaVerifier => {
-    if (recaptchaVerifierRef.current) {
-      return recaptchaVerifierRef.current;
-    }
-    if (!recaptchaContainerRef.current) {
-      throw new Error('Verification container is not ready. Please try again.');
-    }
-    const verifier = new RecaptchaVerifier(auth, recaptchaContainerRef.current, {
-      size: 'invisible',
-    });
-    recaptchaVerifierRef.current = verifier;
-    return verifier;
-  };
-
   const resetRecaptcha = () => {
     if (recaptchaVerifierRef.current) {
       try {
         recaptchaVerifierRef.current.clear();
       } catch {
-        // Ignore
+        // Ignore cleanup errors
       }
       recaptchaVerifierRef.current = null;
     }
+    if (recaptchaContainerRef.current) {
+      recaptchaContainerRef.current.innerHTML = '';
+    }
+  };
+
+  const createFreshRecaptcha = async (): Promise<RecaptchaVerifier> => {
+    resetRecaptcha();
+    if (!recaptchaContainerRef.current) {
+      throw new Error('Verification container is not ready. Please try again.');
+    }
+    // Mount inside a fresh child element so repeat/resend attempts never reuse a spent widget
+    const mountNode = document.createElement('div');
+    recaptchaContainerRef.current.appendChild(mountNode);
+    try {
+      auth.useDeviceLanguage();
+    } catch {
+      // Ignore if device language cannot be applied
+    }
+    const verifier = new RecaptchaVerifier(auth, mountNode, {
+      size: 'invisible',
+      'expired-callback': () => {
+        resetRecaptcha();
+      },
+    });
+    recaptchaVerifierRef.current = verifier;
+    await verifier.render();
+    return verifier;
   };
 
   const handleGoogleLogin = async () => {
@@ -312,7 +325,7 @@ export function OnboardingAuthFlow({
     setBusyProvider('phone');
     onAuthStarted?.();
     try {
-      const verifier = ensureRecaptcha();
+      const verifier = await createFreshRecaptcha();
       const result = await signInWithPhoneNumber(auth, `+91${clean}`, verifier);
       confirmationResultRef.current = result;
       setOtpDigits('');
@@ -583,8 +596,8 @@ export function OnboardingAuthFlow({
 
   return (
     <div className="relative glass-canvas min-h-screen min-h-[100svh] min-h-[100dvh] w-full flex flex-col items-center justify-between px-4 pt-5 pb-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] text-slate-900 dark:text-slate-100 overflow-x-hidden">
-      {/* Hidden container required by Firebase invisible reCAPTCHA */}
-      <div ref={recaptchaContainerRef} className="sr-only" aria-hidden="true" />
+      {/* Unclipped container required so Firebase invisible reCAPTCHA challenges render properly on mobile */}
+      <div ref={recaptchaContainerRef} className="fixed bottom-0 right-0 z-[120]" />
 
       <div className="w-full max-w-md flex items-center justify-between pt-1 pb-2 min-h-[32px]">
         {mode === 'signin' && signinStep === 'otp' ? (

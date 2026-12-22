@@ -389,6 +389,9 @@ export async function ensureWorkspaceAndJoin(
   const initialRole: UserRole = isPrimaryAdmin ? 'owner' : 'viewer';
 
   const syncExistingMemberInBackground = (existingData: Record<string, unknown>) => {
+    if (!isPrimaryAdmin && existingData.approvalStatus === 'blocked') {
+      return;
+    }
     const currentRole = existingData.role;
     const existingName =
       typeof existingData.displayName === 'string' ? existingData.displayName.trim() : '';

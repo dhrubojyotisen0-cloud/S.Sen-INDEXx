@@ -54,7 +54,6 @@ import {
   formatCurrency,
   getLocalYm,
   getTargetForMonth,
-  ikey,
   loadInitialState,
 } from './data/seed';
 import {
@@ -397,8 +396,6 @@ export default function App() {
   const [user, setUser] = useState<FirebaseUser | null>(null);
   const [cloudReady, setCloudReady] = useState(false);
   const [syncError, setSyncError] = useState<Error | null>(null);
-  const [authLoading, setAuthLoading] = useState(false);
-  const [authMsg, setAuthMsg] = useState<string | null>(null);
 
   const [uiSettings, setUiSettings] = useState<AppSettings>(() => loadLocalSettings());
 
@@ -520,7 +517,6 @@ export default function App() {
 
   const offlineBypassSession = !user && !isOnline && Boolean(cachedProfile);
   const effectiveUid = user?.uid || (offlineBypassSession ? cachedProfile?.uid || null : null);
-  const effectiveEmailVerified = user ? isVerifiedAccount(user) : offlineBypassSession;
 
   const isSuperAdmin = user
     ? isVerifiedAdminUser(user)
@@ -945,7 +941,6 @@ export default function App() {
     const activeUser = userRef.current;
     if (!authReady || !uid || !activeUser) return;
     if (!emailVerified) {
-      setAuthMsg('Please verify your account to sync with the database.');
       return;
     }
 
@@ -1450,9 +1445,20 @@ export default function App() {
 
   // Daily phone reminder for Slow Revenue Pace and mParivahan Expired/Expiring docs
   useEffect(() => {
-    if (!cloudReady || !notifPrefs.enabled || getNotificationPermission() !== 'granted') return;
+    if (
+      !cloudReady ||
+      effectiveApprovalStatus !== 'approved' ||
+      !notifPrefs.enabled ||
+      getNotificationPermission() !== 'granted'
+    ) {
+      return;
+    }
 
-    if (revenuePace.isSlow && shouldSendDailyReminder('rev-pace', todayStatus.todayStr)) {
+    if (
+      !isViewer &&
+      revenuePace.isSlow &&
+      shouldSendDailyReminder('rev-pace', todayStatus.todayStr)
+    ) {
       markDailyReminderSent('rev-pace', todayStatus.todayStr);
       void showDeviceNotification({
         title: revenuePace.headline,
@@ -1482,6 +1488,8 @@ export default function App() {
     }
   }, [
     cloudReady,
+    effectiveApprovalStatus,
+    isViewer,
     notifPrefs.enabled,
     notifPermission,
     privacyMode,
@@ -1496,7 +1504,7 @@ export default function App() {
 
   // Automatically register & sync W3C Web Push subscription so closed apps still receive notifications
   useEffect(() => {
-    if (!cloudReady || !uid || !emailVerified || !isOnline) return;
+    if (!cloudReady || !uid || !emailVerified || !isOnline || effectiveApprovalStatus !== 'approved') return;
     let cancelled = false;
 
     const syncPushSub = async () => {
@@ -1536,7 +1544,7 @@ export default function App() {
     return () => {
       cancelled = true;
     };
-  }, [cloudReady, uid, emailVerified, isOnline, notifPrefs.enabled, notifPermission, privacyMode]);
+  }, [cloudReady, uid, emailVerified, isOnline, effectiveApprovalStatus, notifPrefs.enabled, notifPermission, privacyMode]);
 
   const handleToggleNotifEnabled = () => {
     const livePerm = getNotificationPermission();
@@ -1558,25 +1566,10 @@ export default function App() {
     });
   };
 
-  const handleGoogleSignIn = async () => {
-    setAuthLoading(true);
-    setAuthMsg(null);
-    try {
-      await signInWithPopup(auth, googleProvider);
-    } catch (err) {
-      const msg = err instanceof Error ? err.message : 'Google sign-in failed.';
-      setAuthMsg(msg);
-    } finally {
-      setAuthLoading(false);
-    }
-  };
-
   const handleSwitchAccount = async () => {
     const prevLastRole = lastAccountRole;
     const prevUid = uid || effectiveUid;
     const prevRole = userRole;
-    setAuthLoading(true);
-    setAuthMsg(null);
     if (prevUid) {
       setLastAccountRole(prevRole);
       saveLastAccountRole(prevRole);
@@ -1607,8 +1600,6 @@ export default function App() {
         const msg = err instanceof Error ? err.message : 'Unable to switch account right now.';
         setNoticeMsg(msg);
       }
-    } finally {
-      setAuthLoading(false);
     }
   };
 
@@ -1803,7 +1794,7 @@ export default function App() {
 
   // Auto-flush held offline entries seamlessly as soon as internet reconnects
   useEffect(() => {
-    if (!isOnline || !uid || !emailVerified || !cloudReady) return;
+    if (!isOnline || !uid || !emailVerified || !cloudReady || effectiveApprovalStatus !== 'approved') return;
     const pendingItems = loadOfflineOutbox(uid);
     if (pendingItems.length === 0 || flushingOutboxRef.current) return;
 
@@ -1930,7 +1921,7 @@ export default function App() {
       cancelled = true;
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [isOnline, uid, emailVerified, cloudReady, offlineOutbox.length, realIsAdmin, isManager]);
+  }, [isOnline, uid, emailVerified, cloudReady, effectiveApprovalStatus, offlineOutbox.length, realIsAdmin, isManager]);
 
   // Backup snapshot helper (Cloud + Local or Local-only fallback)
   const createBackupSnapshot = async (
