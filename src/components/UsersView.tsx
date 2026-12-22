@@ -4,6 +4,7 @@ import {
   Search,
   X,
   ShieldCheck,
+  ShieldOff,
   Briefcase,
   Eye,
   Clock,
@@ -36,6 +37,7 @@ interface UsersViewProps {
   ownerEmail: string;
   paceMix?: number;
   onChangeRole: (memberUid: string, displayName: string, nextRole: UserRole) => void;
+  onToggleAdminPanelAccess?: (memberUid: string, displayName: string, allowed: boolean) => void;
 }
 
 const ROLE_META: Record<
@@ -51,10 +53,10 @@ const ROLE_META: Record<
   viewer: {
     label: 'General (View Only)',
     shortLabel: 'View Only',
-    desc: 'View all tabs & download Due List PDFs. No Quick Entry or edits anywhere.',
+    desc: 'Read-only access to Due List, Maintenance & mParivahan. Amounts, Quick Entry & Live Tracking are hidden.',
     permissions: [
-      'View Dashboard, Income, Revenue, Maintenance, Due List, Live Tracking & mParivahan',
-      'Download approved Due List statements (PDF); cannot submit or edit any data',
+      'View Due List, Maintenance & mParivahan (read-only — no uploads or edits)',
+      'No Income, Revenue, amounts, Quick Entry, Live Tracking, Users, or Admin access',
       'Sign-in, sign-out, and page visits are logged in activity history',
     ],
     badgeClass:
@@ -63,23 +65,23 @@ const ROLE_META: Record<
   manager: {
     label: 'Manager',
     shortLabel: 'Manager',
-    desc: 'Entry only (Quick Entry & Due List) — shown after Owner approval. No edit access.',
+    desc: 'Full daily operations & direct entries. Due List changes require approval; Admin Panel stays locked.',
     permissions: [
-      'Submit Quick Entry and new Due/Recovery entries (hidden until Owner approves)',
-      'No edit or delete access anywhere in the app',
-      'View Dashboard, Income, Revenue, Maintenance, mParivahan, Live Tracking & download approved Due List PDFs',
+      'Direct Quick Entry, Income, Maintenance, mParivahan & Live Tracking access',
+      'Due List additions require approval before counting in official totals',
+      'Cannot open Users or Admin Panel',
     ],
     badgeClass:
       'border border-lime-500/40 bg-lime-500/15 text-lime-800 dark:text-lime-200',
   },
   owner: {
-    label: 'Owner (Admin)',
+    label: 'Owner',
     shortLabel: 'Owner',
-    desc: 'Full control over Income, Maintenance, Due List, Users & Admin.',
+    desc: 'Senior fleet role below Admin. Admin Panel access is controlled by Admin; cannot manage Users or become Admin.',
     permissions: [
-      'Full edit & delete control across Income, Maintenance & Due List',
-      'Manage vehicles, targets, backups & approvals in Admin Panel',
-      'Manage Gmail users, role approvals & activity history in Users',
+      'Full Income, Maintenance, Due List, mParivahan & Live Tracking access',
+      'Can open Admin Panel only when Admin allows it (toggleable anytime)',
+      'Cannot open Users, change roles, or become Admin',
     ],
     badgeClass:
       'border border-emerald-500/40 bg-emerald-500/15 text-emerald-800 dark:text-emerald-200',
@@ -161,6 +163,7 @@ export function UsersView({
   ownerEmail,
   paceMix = 0,
   onChangeRole,
+  onToggleAdminPanelAccess,
 }: UsersViewProps) {
   const [searchQuery, setSearchQuery] = useState('');
   const [roleFilter, setRoleFilter] = useState<'ALL' | UserRole>('ALL');
@@ -211,6 +214,8 @@ export function UsersView({
     let manager = 0;
     let owner = 0;
     members.forEach((m) => {
+      const isSuper = m.email.toLowerCase() === ADMIN_EMAIL;
+      if (isSuper) return;
       if (m.role === 'owner') owner++;
       else if (m.role === 'manager') manager++;
       else viewer++;
@@ -279,7 +284,7 @@ export function UsersView({
                 Users &amp; Access Control
               </h2>
               <p className="text-xs text-lime-100/75">
-                Tap any user&apos;s Last Activity to inspect their complete timestamped history, or approve Manager / Owner roles.
+                Admin → Owner → Manager → View Only. Assign roles or block/allow any Owner from opening the Admin Panel.
               </p>
             </div>
           </div>
@@ -312,7 +317,7 @@ export function UsersView({
           </div>
           <div className="rounded-xl border border-emerald-400/30 bg-emerald-500/15 px-3.5 py-2.5 backdrop-blur-sm">
             <span className="block text-[11px] font-medium text-emerald-200">
-              Owners (Admin)
+              Owners
             </span>
             <span className="mt-1 block font-mono text-lg font-bold tabular-nums text-emerald-200">
               {counts.owner}
@@ -429,14 +434,18 @@ export function UsersView({
                         {member.displayName}
                       </span>
                       <span
-                        className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ${roleMeta.badgeClass}`}
+                        className={`inline-flex items-center rounded-md px-2 py-0.5 text-[11px] font-semibold ${
+                          isPrimaryOwner
+                            ? 'border border-amber-400/50 bg-amber-500/20 text-amber-800 dark:text-amber-200'
+                            : roleMeta.badgeClass
+                        }`}
                       >
-                        {roleMeta.shortLabel}
+                        {isPrimaryOwner ? 'Admin' : roleMeta.shortLabel}
                       </span>
                       {isPrimaryOwner && (
                         <span className="inline-flex items-center gap-1 rounded-md border border-emerald-500/40 bg-emerald-500/15 px-2 py-0.5 text-[11px] font-semibold text-emerald-700 dark:text-emerald-300">
                           <Lock className="h-3 w-3" />
-                          Primary Owner
+                          Full Authority
                         </span>
                       )}
                       {isSelf && !isPrimaryOwner && (
@@ -477,40 +486,71 @@ export function UsersView({
                   </div>
                 </div>
 
-                {/* Role Selector */}
-                <div className="flex flex-col sm:items-end gap-1.5 shrink-0">
+                {/* Role Selector + Owner Admin Panel Toggle */}
+                <div className="flex flex-col sm:items-end gap-2 shrink-0">
                   <span className="text-[11px] font-medium text-slate-500 dark:text-slate-400">
                     Access Level
                   </span>
                   {isPrimaryOwner ? (
-                    <div className="inline-flex items-center gap-1.5 rounded-xl border border-emerald-500/35 bg-emerald-500/10 px-3.5 py-2 text-xs font-semibold text-emerald-700 dark:text-emerald-300">
+                    <div className="inline-flex items-center gap-1.5 rounded-xl border border-amber-500/35 bg-amber-500/10 px-3.5 py-2 text-xs font-semibold text-amber-800 dark:text-amber-200">
                       <Lock className="h-3.5 w-3.5" />
-                      <span>Locked as Owner</span>
+                      <span>Locked as Admin</span>
                     </div>
                   ) : (
-                    <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800/90 p-1 border border-slate-200/80 dark:border-slate-700/80">
-                      {(['viewer', 'manager', 'owner'] as const).map((r) => {
-                        const active = member.role === r;
-                        return (
-                          <button
-                            key={r}
-                            type="button"
-                            onClick={() => {
-                              if (!active) {
-                                openApprovalFlow(member, r);
-                              }
-                            }}
-                            className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
-                              active
-                                ? 'glass-btn-accent text-[#0c1206] shadow-sm'
-                                : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
-                            }`}
-                          >
-                            {ROLE_META[r].shortLabel}
-                          </button>
-                        );
-                      })}
-                    </div>
+                    <>
+                      <div className="inline-flex rounded-xl bg-slate-100 dark:bg-slate-800/90 p-1 border border-slate-200/80 dark:border-slate-700/80">
+                        {(['viewer', 'manager', 'owner'] as const).map((r) => {
+                          const active = member.role === r;
+                          return (
+                            <button
+                              key={r}
+                              type="button"
+                              onClick={() => {
+                                if (!active) {
+                                  openApprovalFlow(member, r);
+                                }
+                              }}
+                              className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-all whitespace-nowrap shrink-0 cursor-pointer ${
+                                active
+                                  ? 'glass-btn-accent text-[#0c1206] shadow-sm'
+                                  : 'text-slate-600 dark:text-slate-300 hover:text-slate-950 dark:hover:text-white'
+                              }`}
+                            >
+                              {ROLE_META[r].shortLabel}
+                            </button>
+                          );
+                        })}
+                      </div>
+                      {member.role === 'owner' && onToggleAdminPanelAccess && (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            onToggleAdminPanelAccess(
+                              member.uid,
+                              member.displayName,
+                              member.adminPanelAllowed === false
+                            )
+                          }
+                          className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-[11px] font-semibold transition-colors cursor-pointer ${
+                            member.adminPanelAllowed !== false
+                              ? 'border-emerald-500/40 bg-emerald-500/12 text-emerald-700 dark:text-emerald-300 hover:bg-emerald-500/20'
+                              : 'border-rose-500/40 bg-rose-500/12 text-rose-700 dark:text-rose-300 hover:bg-rose-500/20'
+                          }`}
+                        >
+                          {member.adminPanelAllowed !== false ? (
+                            <>
+                              <ShieldCheck className="h-3.5 w-3.5" />
+                              <span>Admin Panel: Allowed</span>
+                            </>
+                          ) : (
+                            <>
+                              <ShieldOff className="h-3.5 w-3.5" />
+                              <span>Admin Panel: Blocked</span>
+                            </>
+                          )}
+                        </button>
+                      )}
+                    </>
                   )}
                 </div>
               </div>
@@ -530,20 +570,20 @@ export function UsersView({
           approvalModal
             ? approvalModal.targetRole === 'viewer'
               ? 'Confirm Role Change — View Only'
-              : `Owner Approval — Grant ${ROLE_META[approvalModal.targetRole].shortLabel} Access`
+              : `Admin Approval — Grant ${ROLE_META[approvalModal.targetRole].shortLabel} Access`
             : ''
         }
         maxWidthClass="max-w-md"
       >
         {approvalModal && (
           <div className="space-y-4">
-            {/* Official Owner Verification Banner */}
+            {/* Official Admin Verification Banner */}
             <div className="rounded-xl border border-lime-500/35 bg-lime-500/10 p-3.5 flex items-start gap-3">
               <ShieldCheck className="h-5 w-5 text-lime-700 dark:text-lime-300 shrink-0 mt-0.5" />
               <div className="text-xs leading-relaxed text-slate-800 dark:text-slate-100">
-                <div className="font-bold">Owner Authorization Required</div>
+                <div className="font-bold">Admin Authorization Required</div>
                 <p className="mt-0.5 text-slate-600 dark:text-slate-300">
-                  Signed in as Owner: <span className="font-semibold">{ownerName}</span>{' '}
+                  Signed in as Admin: <span className="font-semibold">{ownerName}</span>{' '}
                   <span className="font-mono text-[11px]">({ownerEmail})</span>
                 </p>
               </div>
@@ -604,7 +644,7 @@ export function UsersView({
                 className="mt-0.5 h-4 w-4 rounded border-slate-300 accent-lime-500"
               />
               <span className="text-xs font-medium text-slate-800 dark:text-slate-200 leading-relaxed">
-                I confirm I am the Owner and I approve{' '}
+                I confirm I am the Admin and I approve{' '}
                 <span className="font-bold">{approvalModal.member.displayName}</span> as{' '}
                 <span className="font-bold">
                   {ROLE_META[approvalModal.targetRole].label}

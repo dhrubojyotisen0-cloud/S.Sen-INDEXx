@@ -9,6 +9,7 @@ export interface CachedUserProfile {
   email: string;
   displayName: string;
   role: 'viewer' | 'manager' | 'owner';
+  adminPanelAllowed?: boolean;
   cachedAtMs: number;
 }
 
@@ -26,6 +27,7 @@ export function loadCachedUserProfile(): CachedUserProfile | null {
         parsed.role === 'owner' || parsed.role === 'manager' || parsed.role === 'viewer'
           ? parsed.role
           : 'viewer',
+      adminPanelAllowed: typeof parsed.adminPanelAllowed === 'boolean' ? parsed.adminPanelAllowed : true,
       cachedAtMs: Number(parsed.cachedAtMs) || 0,
     };
   } catch {

@@ -36,6 +36,7 @@ interface DashboardViewProps {
   isViewer?: boolean;
   isManager?: boolean;
   canAccessAdmin?: boolean;
+  adminCardLocked?: boolean;
   canQuickEntry: boolean;
   pace?: TargetPaceMetrics;
   privacyMode?: boolean;
@@ -65,6 +66,7 @@ export function DashboardView({
   isViewer = false,
   isManager = false,
   canAccessAdmin,
+  adminCardLocked,
   canQuickEntry,
   pace: paceProp,
   privacyMode = false,
@@ -211,7 +213,10 @@ export function DashboardView({
       : `All ${docSummary.items.length} documents in Good Condition`;
   })();
 
-  const modules: {
+  const isAdminPanelUnlocked = canAccessAdmin ?? isAdmin;
+  const showLockedAdminCard = adminCardLocked ?? (isViewer || isManager);
+
+  const rawModules: {
     id: PageView & ModuleLogoVariant;
     title: string;
     stat: string;
@@ -219,7 +224,7 @@ export function DashboardView({
     spanFull?: boolean;
     locked?: boolean;
   }[] = [
-    ...(!(isViewer || isManager) && (canAccessAdmin ?? isAdmin)
+    ...(isAdminPanelUnlocked && !showLockedAdminCard
       ? [
           {
             id: 'admin' as const,
@@ -291,7 +296,7 @@ export function DashboardView({
           },
         ]
       : []),
-    ...(isViewer || isManager
+    ...(showLockedAdminCard
       ? [
           {
             id: 'admin' as const,
@@ -303,6 +308,11 @@ export function DashboardView({
         ]
       : []),
   ];
+
+  // Always keep every unlocked card at the top and every locked card at the bottom for every role
+  const unlockedModules = rawModules.filter((m) => !m.locked);
+  const lockedModules = rawModules.filter((m) => m.locked);
+  const modules = [...unlockedModules, ...lockedModules];
 
   // Count how many pending submissions share the same (ym, day, vehicle)
   const pendingCellCounts = pendingIncome.reduce<Record<string, number>>((acc, item) => {

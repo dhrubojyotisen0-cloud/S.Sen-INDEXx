@@ -51,12 +51,25 @@ service cloud.firestore {
       return get(memberDocPath(fleetId)).data.role;
     }
 
-    function isAdmin() {
+    function isSuperAdmin() {
       return isVerifiedUser() && (
         isPrimaryOwner() ||
-        exists(/databases/$(database)/documents/admins/$(request.auth.uid)) ||
-        (exists(memberDocPath('main')) && memberRole('main') == 'owner')
+        exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
+    }
+
+    function isAllowedOwner(fleetId) {
+      return isVerifiedUser() &&
+        exists(memberDocPath(fleetId)) &&
+        memberRole(fleetId) == 'owner' &&
+        (
+          !('adminPanelAllowed' in get(memberDocPath(fleetId)).data) ||
+          get(memberDocPath(fleetId)).data.adminPanelAllowed == true
+        );
+    }
+
+    function isAdmin() {
+      return isSuperAdmin() || isAllowedOwner('main');
     }
 
     function isManagerOrAdmin(fleetId) {
@@ -107,12 +120,13 @@ service cloud.firestore {
 
     function isValidFleetMember(data, fleetId, memberId) {
       return data.keys().hasAll(['fleetId', 'uid', 'displayName', 'role', 'joinedAt']) &&
-        data.keys().hasOnly(['fleetId', 'uid', 'displayName', 'email', 'role', 'joinedAt', 'lastActiveAt', 'lastAction']) &&
+        data.keys().hasOnly(['fleetId', 'uid', 'displayName', 'email', 'role', 'adminPanelAllowed', 'joinedAt', 'lastActiveAt', 'lastAction']) &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
         data.uid is string && data.uid == memberId && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.displayName is string && data.displayName.size() <= 80 &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
         data.role in ['viewer', 'manager', 'owner', 'operator', 'admin'] &&
+        (!('adminPanelAllowed' in data) || data.adminPanelAllowed is bool) &&
         data.joinedAt is timestamp &&
         (!('lastActiveAt' in data) || data.lastActiveAt is timestamp) &&
         (!('lastAction' in data) || (data.lastAction is string && data.lastAction.size() <= 160));
@@ -375,7 +389,7 @@ service cloud.firestore {
     }
 
     match /admins/{uid} {
-      allow get: if isVerifiedUser() && isValidId(uid) && (isOwner(uid) || isAdmin());
+      allow get: if isVerifiedUser() && isValidId(uid) && (isOwner(uid) || isSuperAdmin());
       allow list, create, update, delete: if false;
     }
 
@@ -404,8 +418,8 @@ service cloud.firestore {
       allow delete: if false;
 
       match /members/{memberId} {
-        allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && (isOwner(memberId) || isAdmin());
-        allow list: if isVerifiedUser() && isAdmin() && existing().fleetId == fleetId;
+        allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && (isOwner(memberId) || isSuperAdmin());
+        allow list: if isVerifiedUser() && isSuperAdmin() && existing().fleetId == fleetId;
         allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) &&
           isValidFleetMember(incoming(), fleetId, memberId) &&
           incoming().joinedAt == request.time &&
@@ -415,7 +429,7 @@ service cloud.firestore {
             existsAfter(/databases/$(database)/documents/fleets/$(fleetId))
           ) && (
             (isOwner(memberId) && (incoming().role == 'viewer' || (isPrimaryOwner() && incoming().role == 'owner'))) ||
-            isAdmin()
+            isSuperAdmin()
           );
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) &&
           isValidFleetMember(incoming(), fleetId, memberId) &&
@@ -428,17 +442,21 @@ service cloud.firestore {
               incoming().role == existing().role &&
               incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'lastActiveAt', 'lastAction'])
             ) || (
-              isAdmin() &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'lastActiveAt', 'lastAction']) &&
-              (!('email' in existing()) || existing().email != 'dhrubojyoti.sen2003@gmail.com' || incoming().role == 'owner')
+              isSuperAdmin() &&
+              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'adminPanelAllowed', 'lastActiveAt', 'lastAction']) &&
+              (
+                !('email' in existing()) ||
+                existing().email != 'dhrubojyoti.sen2003@gmail.com' ||
+                (incoming().role == 'owner' && (!('adminPanelAllowed' in incoming()) || incoming().adminPanelAllowed == true))
+              )
             )
           );
-        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && isAdmin() &&
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && isSuperAdmin() &&
           (!('email' in existing()) || existing().email != 'dhrubojyoti.sen2003@gmail.com');
 
         match /activities/{activityId} {
-          allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && isValidId(activityId) && (isOwner(memberId) || isAdmin());
-          allow list: if isVerifiedUser() && (isOwner(memberId) || isAdmin()) && existing().uid == memberId;
+          allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && isValidId(activityId) && (isOwner(memberId) || isSuperAdmin());
+          allow list: if isVerifiedUser() && (isOwner(memberId) || isSuperAdmin()) && existing().uid == memberId;
           allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) && isValidId(activityId) &&
             isValidMemberActivity(incoming(), fleetId, memberId, activityId) &&
             isOwner(memberId) &&

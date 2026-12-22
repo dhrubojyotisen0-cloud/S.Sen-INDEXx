@@ -34,6 +34,7 @@ export interface FleetMemberRecord {
   displayName: string;
   email: string;
   role: UserRole;
+  adminPanelAllowed?: boolean;
   joinedAt: number | null;
   lastActiveAt: number | null;
   lastAction: string;

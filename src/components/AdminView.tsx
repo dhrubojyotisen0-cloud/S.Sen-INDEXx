@@ -46,6 +46,7 @@ interface AdminViewProps {
   state: AppState;
   uid?: string;
   isOwner?: boolean;
+  isSuperAdmin?: boolean;
   paceMix?: number;
   members?: FleetMemberRecord[];
   currentUserUid?: string;
@@ -53,6 +54,7 @@ interface AdminViewProps {
   ownerEmail?: string;
   hasOnlineUser?: boolean;
   onChangeMemberRole?: (memberUid: string, displayName: string, nextRole: UserRole) => void;
+  onToggleMemberAdminPanelAccess?: (memberUid: string, displayName: string, allowed: boolean) => void;
   backupSnapshots: FleetBackupSnapshot[];
   backupLatestAt: number | null;
   backupLatestUpdatedAt: number | null;
@@ -134,6 +136,7 @@ export function AdminView({
   state,
   uid = 'anon',
   isOwner = true,
+  isSuperAdmin = false,
   paceMix,
   members = [],
   currentUserUid = '',
@@ -141,6 +144,7 @@ export function AdminView({
   ownerEmail = '',
   hasOnlineUser = false,
   onChangeMemberRole,
+  onToggleMemberAdminPanelAccess,
   backupSnapshots,
   backupLatestAt,
   backupLatestUpdatedAt,
@@ -381,7 +385,7 @@ export function AdminView({
       title: 'Backup',
       logoVariant: 'backup',
     },
-    ...(isOwner
+    ...(isSuperAdmin
       ? [
           {
             id: 'users' as const,
@@ -1283,8 +1287,8 @@ export function AdminView({
             </div>
           )}
 
-          {/* 06. USERS (OWNER-ONLY) */}
-          {activeBoard === 'users' && isOwner && (
+          {/* 06. USERS (ADMIN-ONLY) */}
+          {activeBoard === 'users' && isSuperAdmin && (
             hasOnlineUser && onChangeMemberRole ? (
               <UsersView
                 members={members}
@@ -1293,6 +1297,7 @@ export function AdminView({
                 ownerEmail={ownerEmail}
                 paceMix={paceMix}
                 onChangeRole={onChangeMemberRole}
+                onToggleAdminPanelAccess={onToggleMemberAdminPanelAccess}
               />
             ) : (
               <div className="glass-panel rounded-2xl p-8 text-center space-y-2.5 max-w-md mx-auto">

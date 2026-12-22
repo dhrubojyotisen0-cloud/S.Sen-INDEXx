@@ -26,7 +26,7 @@ interface AdminLockGateProps {
   uid: string;
   userName?: string | null;
   userEmail?: string | null;
-  roleLabel: 'Owner' | 'Manager';
+  roleLabel: 'Admin' | 'Owner' | 'Manager';
   onUnlock: () => void;
   onBack: () => void;
 }

@@ -57,6 +57,7 @@ import {
   loadInitialState,
 } from './data/seed';
 import {
+  ADMIN_EMAIL,
   auth,
   googleProvider,
   isVerifiedAdminUser,
@@ -95,7 +96,7 @@ import {
   submitPendingAdminChangeCloud,
   submitPendingIncomeCloud,
   subscribeCloudBackups,
-  subscribeCurrentMemberRole,
+  subscribeCurrentMemberAccess,
   subscribeFleetMembersCloud,
   subscribeFleetNotificationsCloud,
   subscribeFleetWorkspace,
@@ -104,6 +105,7 @@ import {
   updateAutoBackupConfigCloud,
   updateDueEntryCloud,
   updateFleetConfigCloud,
+  updateFleetMemberAdminAccessCloud,
   updateFleetMemberRoleCloud,
   updateMaintenanceCloud,
   clearDocImageSessionCache,
@@ -405,6 +407,7 @@ export default function App() {
   const [dueMap, setDueMap] = useState<Record<string, DueEntry[]>>({});
   const [docs, setDocs] = useState<Record<string, VehicleDocRecord>>({});
   const [memberRole, setMemberRole] = useState<UserRole>('viewer');
+  const [memberAdminPanelAllowed, setMemberAdminPanelAllowed] = useState<boolean>(true);
   const [members, setMembers] = useState<FleetMemberRecord[]>([]);
 
   const [page, setPage] = useState<PageView>(() => loadInitialPage());
@@ -506,22 +509,36 @@ export default function App() {
   const effectiveUid = user?.uid || (offlineBypassSession ? cachedProfile?.uid || null : null);
   const effectiveEmailVerified = user ? Boolean(user.emailVerified) : offlineBypassSession;
 
-  const realRole: UserRole = user
+  const isSuperAdmin = user
     ? isVerifiedAdminUser(user)
+    : offlineBypassSession
+    ? (cachedProfile?.email || '').toLowerCase() === ADMIN_EMAIL
+    : false;
+  const realRole: UserRole = user
+    ? isSuperAdmin
       ? 'owner'
       : memberRole
     : offlineBypassSession
     ? cachedProfile?.role || 'viewer'
     : 'viewer';
   const userRole = realRole;
-  const realIsAdmin = realRole === 'owner';
+  const isOwnerRole = realRole === 'owner' && !isSuperAdmin;
+  const effectiveAdminPanelAllowed = user
+    ? isSuperAdmin || memberAdminPanelAllowed
+    : offlineBypassSession
+    ? isSuperAdmin || cachedProfile?.adminPanelAllowed !== false
+    : false;
+  const isOwnerAdminAllowed = isSuperAdmin || (isOwnerRole && effectiveAdminPanelAllowed);
+  const realIsAdmin = isOwnerAdminAllowed;
   const isManager = realRole === 'manager';
   const isViewer = realRole === 'viewer';
   const isAdmin = realIsAdmin && !privacyMode;
-  const canManageOps = (realIsAdmin || isManager) && !privacyMode;
-  const canAccessAdminPanel = realIsAdmin && !privacyMode;
-  const canQuickEntry = isManager || realIsAdmin;
+  const canManageUsers = isSuperAdmin && !privacyMode;
+  const canManageOps = (isOwnerAdminAllowed || isOwnerRole || isManager) && !privacyMode;
+  const canAccessAdminPanel = isOwnerAdminAllowed && !privacyMode;
+  const canQuickEntry = isSuperAdmin || isOwnerRole || isManager;
   const canEditDocs = canManageOps;
+  const isAdminCardLocked = isViewer || isManager || (isOwnerRole && !effectiveAdminPanelAllowed);
   const ADMIN_IDLE_TIMEOUT_MS = 30_000;
   const [adminUnlocked, setAdminUnlocked] = useState(false);
   const adminGraceUntilRef = useRef<number>(0);
@@ -627,6 +644,7 @@ export default function App() {
       } else {
         joinedUidRef.current = null;
         setMemberRole('viewer');
+        setMemberAdminPanelAllowed(true);
         setMembers([]);
         setNotifications([]);
         setPendingIncome([]);
@@ -653,11 +671,12 @@ export default function App() {
         user.displayName?.trim() ||
         (user.email ? user.email.split('@')[0] : 'APNA AUTO'),
       role: isVerifiedAdminUser(user) ? 'owner' : memberRole,
+      adminPanelAllowed: isVerifiedAdminUser(user) ? true : memberAdminPanelAllowed,
       cachedAtMs: Date.now(),
     };
     setCachedProfile(profile);
     saveCachedUserProfile(profile);
-  }, [user, memberRole]);
+  }, [user, memberRole, memberAdminPanelAllowed]);
 
   // Load device offline outbox for the active/cached user
   useEffect(() => {
@@ -724,7 +743,7 @@ export default function App() {
   // Redirect away from admin-only, restricted viewer, or quick-entry views if user lacks access or turns on Privacy Mode
   useEffect(() => {
     if (!authReady) return;
-    if ((!effectiveUid || (cloudReady && !isAdmin)) && page === 'users') {
+    if ((!effectiveUid || (cloudReady && !canManageUsers)) && page === 'users') {
       replacePageHistory('home');
       setPage('home');
     } else if ((!effectiveUid || (cloudReady && !canAccessAdminPanel)) && page === 'admin') {
@@ -737,7 +756,7 @@ export default function App() {
       replacePageHistory('home');
       setPage('home');
     }
-  }, [authReady, effectiveUid, cloudReady, isAdmin, isViewer, canAccessAdminPanel, canQuickEntry, page]);
+  }, [authReady, effectiveUid, cloudReady, canManageUsers, isViewer, canAccessAdminPanel, canQuickEntry, page]);
 
   // Keep Admin Panel unlocked for 30s of activity; auto-lock & return to Dashboard after 30s idle
   useEffect(() => {
@@ -951,10 +970,13 @@ export default function App() {
         }
         if (cancelled) return;
 
-        unsubRole = subscribeCurrentMemberRole(
+        unsubRole = subscribeCurrentMemberAccess(
           uid,
           activeUser.email,
-          (nextRole) => setMemberRole(nextRole),
+          ({ role: nextRole, adminPanelAllowed }) => {
+            setMemberRole(nextRole);
+            setMemberAdminPanelAllowed(adminPanelAllowed);
+          },
           safeAsyncError
         );
 
@@ -1014,9 +1036,9 @@ export default function App() {
     };
   }, [authReady, uid, emailVerified, realIsAdmin]);
 
-  // Subscribe to workspace members & cloud backup snapshots ONLY for actual Owners
+  // Subscribe to workspace members (Admin-only) & cloud backup snapshots (Admin + allowed Owners)
   useEffect(() => {
-    if (!authReady || !uid || !emailVerified || !cloudReady || !realIsAdmin) {
+    if (!authReady || !uid || !emailVerified || !cloudReady || (!isSuperAdmin && !realIsAdmin)) {
       setMembers([]);
       setCloudBackups([]);
       return;
@@ -1024,13 +1046,21 @@ export default function App() {
     const safeErr = (err: Error) => {
       if (!isLikelyNetworkOfflineError(err)) setSyncError(err);
     };
-    const unsubMembers = subscribeFleetMembersCloud((list) => setMembers(list), safeErr);
-    const unsubBackups = subscribeCloudBackups((snaps) => setCloudBackups(snaps), safeErr);
+    const unsubMembers = isSuperAdmin
+      ? subscribeFleetMembersCloud((list) => setMembers(list), safeErr)
+      : () => {
+          setMembers([]);
+        };
+    const unsubBackups = realIsAdmin
+      ? subscribeCloudBackups((snaps) => setCloudBackups(snaps), safeErr)
+      : () => {
+          setCloudBackups([]);
+        };
     return () => {
       unsubMembers();
       unsubBackups();
     };
-  }, [authReady, uid, emailVerified, cloudReady, realIsAdmin]);
+  }, [authReady, uid, emailVerified, cloudReady, isSuperAdmin, realIsAdmin]);
 
   // Base synced workspace (official cloud state without unapproved offline drafts)
   const workspaceCore = useMemo(() => {
@@ -1473,6 +1503,7 @@ export default function App() {
         saveLastAccountRole(prevLastRole);
       } else {
         setMemberRole('viewer');
+        setMemberAdminPanelAllowed(true);
         setCloudReady(false);
         setBootDone(false);
         replacePageHistory('home');
@@ -2055,12 +2086,12 @@ export default function App() {
       setNoticeMsg('Access restricted.');
       return;
     }
-    if (nextPage === 'users' && !isAdmin) {
+    if (nextPage === 'users' && !canManageUsers) {
       if (options?.ym) setYm(options.ym);
       setMobileNavOpen(false);
       if (!effectiveUid) {
         setLoginOpen(true);
-      } else if (!realIsAdmin) {
+      } else if (!isSuperAdmin) {
         setNoticeMsg('Access restricted.');
       } else {
         setNoticeMsg('Turn off Privacy Mode to open User Management.');
@@ -2169,7 +2200,20 @@ export default function App() {
       return;
     }
 
-    if ((nextPage === 'admin' || nextPage === 'users') && !isAdmin) {
+    if (nextPage === 'users' && !canManageUsers) {
+      setPendingNavPage(null);
+      setMobileNavOpen(false);
+      if (!effectiveUid) {
+        setLoginOpen(true);
+      } else if (!isSuperAdmin) {
+        setNoticeMsg('Access restricted.');
+      } else {
+        setNoticeMsg('Turn off Privacy Mode to open User Management.');
+      }
+      return;
+    }
+
+    if (nextPage === 'admin' && !canAccessAdminPanel) {
       setPendingNavPage(null);
       setMobileNavOpen(false);
       if (!effectiveUid) {
@@ -2177,7 +2221,7 @@ export default function App() {
       } else if (!realIsAdmin) {
         setNoticeMsg('Access restricted.');
       } else {
-        setNoticeMsg('Turn off Privacy Mode to open Admin or User Management.');
+        setNoticeMsg('Turn off Privacy Mode to open Admin Panel.');
       }
       return;
     }
@@ -2777,7 +2821,7 @@ export default function App() {
     );
   }
 
-  const navItems: {
+  const rawNavItems: {
     id: PageView;
     label: string;
     icon: typeof LayoutDashboard;
@@ -2793,20 +2837,24 @@ export default function App() {
     ...(!isViewer
       ? [{ id: 'tracking' as const, label: 'Live Tracking', icon: MapPin, logoVariant: 'tracking' as const }]
       : []),
-    ...(isAdmin
+    ...(canManageUsers
       ? [{ id: 'users' as const, label: 'Users', icon: Users, logoVariant: 'users' as const }]
       : []),
-    ...(canAccessAdminPanel || isViewer || isManager
+    ...(canAccessAdminPanel || isAdminCardLocked
       ? [
           {
             id: 'admin' as const,
             label: 'Admin Panel',
             icon: ShieldCheck,
             logoVariant: 'admin' as const,
-            locked: isViewer || isManager,
+            locked: isAdminCardLocked,
           },
         ]
       : []),
+  ];
+  const navItems = [
+    ...rawNavItems.filter((item) => !item.locked),
+    ...rawNavItems.filter((item) => item.locked),
   ];
 
   const pendingDueTotal = Object.values(state.dr).reduce(
@@ -2922,7 +2970,9 @@ export default function App() {
         </div>
         {renderSidebarLinks(desktopNavRef)}
         <div className="p-4 border-t border-slate-200/70 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
-          {userRole === 'owner'
+          {isSuperAdmin
+            ? 'Admin session active'
+            : userRole === 'owner'
             ? 'Owner session active'
             : userRole === 'manager'
             ? 'Manager sync active'
@@ -3006,10 +3056,10 @@ export default function App() {
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
-              title={isAdmin ? 'Admin Settings' : user?.email || accountDisplayName}
+              title={canManageUsers ? 'Admin Settings' : user?.email || accountDisplayName}
               className="pace-profile-chip inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-all hover:brightness-110 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              {isAdmin ? (
+              {canManageUsers ? (
                 <>
                   <UserCheck className="pace-profile-chip-icon h-3.5 w-3.5 shrink-0" />
                   <span>Admin</span>
@@ -3038,7 +3088,7 @@ export default function App() {
         >
           <div key={page} className="view-enter">
           {(page === 'home' ||
-            (page === 'users' && !isAdmin) ||
+            (page === 'users' && !canManageUsers) ||
             (page === 'admin' && !canAccessAdminPanel) ||
             (isViewer && (page === 'inc' || page === 'rev' || page === 'quick' || page === 'tracking'))) && (
             <DashboardView
@@ -3048,6 +3098,7 @@ export default function App() {
               isViewer={isViewer}
               isManager={isManager}
               canAccessAdmin={canAccessAdminPanel}
+              adminCardLocked={isAdminCardLocked}
               canQuickEntry={canQuickEntry}
               pace={paceMetrics}
               privacyMode={privacyMode}
@@ -3239,7 +3290,7 @@ export default function App() {
             <LiveTrackingView state={state} paceMix={paceMetrics.mix} />
           )}
 
-          {page === 'users' && isAdmin && user && (
+          {page === 'users' && canManageUsers && user && (
             <UsersView
               members={members}
               currentUserUid={user.uid}
@@ -3264,10 +3315,28 @@ export default function App() {
                   setNoticeMsg(`Approved ${displayName} as ${label}.`);
                 })
               }
+              onToggleAdminPanelAccess={(memberUid, displayName, allowed) =>
+                runCloudWrite(async () => {
+                  await updateFleetMemberAdminAccessCloud(memberUid, allowed);
+                  logActivity(
+                    `${allowed ? 'Allowed' : 'Blocked'} Admin Panel access for ${displayName}`,
+                    'admin',
+                    `UID: ${memberUid}`
+                  );
+                  pushFleetNotification(
+                    'admin',
+                    `Admin Panel ${allowed ? 'Allowed' : 'Blocked'} · ${displayName}`,
+                    `${getActorName()} ${allowed ? 'granted' : 'blocked'} Admin Panel access for ${displayName}`
+                  );
+                  setNoticeMsg(
+                    `Admin Panel ${allowed ? 'allowed' : 'blocked'} for ${displayName}.`
+                  );
+                })
+              }
             />
           )}
 
-          {page === 'users' && isAdmin && !user && (
+          {page === 'users' && canManageUsers && !user && (
             <div className="glass-panel rounded-2xl p-8 text-center space-y-2.5 max-w-md mx-auto">
               <div className="mx-auto flex h-11 w-11 items-center justify-center rounded-xl bg-amber-500/15 text-amber-600 dark:text-amber-300">
                 <Users className="h-5 w-5" />
@@ -3286,7 +3355,7 @@ export default function App() {
               uid={effectiveUid}
               userName={user?.displayName || cachedProfile?.displayName}
               userEmail={user?.email || cachedProfile?.email}
-              roleLabel="Owner"
+              roleLabel={isSuperAdmin ? 'Admin' : 'Owner'}
               onUnlock={handleUnlockAdmin}
               onBack={() => navigate('home')}
             />
@@ -3297,7 +3366,9 @@ export default function App() {
               <div className="flex flex-wrap items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-50/70 dark:bg-slate-950/70 px-3.5 py-2">
                 <span className="inline-flex items-center gap-2 text-xs font-medium text-slate-700 dark:text-slate-300">
                   <ShieldCheck className="h-4 w-4 text-emerald-500 shrink-0" />
-                  <span>Owner Admin Panel unlocked — changes save immediately</span>
+                  <span>
+                    {isSuperAdmin ? 'Admin Panel' : 'Owner Admin Panel'} unlocked — changes save immediately
+                  </span>
                 </span>
                 <button
                   type="button"
@@ -3546,6 +3617,7 @@ export default function App() {
               state={state}
               uid={effectiveUid || 'anon'}
               isOwner={realIsAdmin}
+              isSuperAdmin={canManageUsers}
               paceMix={paceMetrics.mix}
               members={members}
               currentUserUid={user?.uid || ''}
@@ -3568,6 +3640,24 @@ export default function App() {
                     `${getActorName()} set ${displayName} to ${label}`
                   );
                   setNoticeMsg(`Approved ${displayName} as ${label}.`);
+                })
+              }
+              onToggleMemberAdminPanelAccess={(memberUid, displayName, allowed) =>
+                runCloudWrite(async () => {
+                  await updateFleetMemberAdminAccessCloud(memberUid, allowed);
+                  logActivity(
+                    `${allowed ? 'Allowed' : 'Blocked'} Admin Panel access for ${displayName}`,
+                    'admin',
+                    `UID: ${memberUid}`
+                  );
+                  pushFleetNotification(
+                    'admin',
+                    `Admin Panel ${allowed ? 'Allowed' : 'Blocked'} · ${displayName}`,
+                    `${getActorName()} ${allowed ? 'granted' : 'blocked'} Admin Panel access for ${displayName}`
+                  );
+                  setNoticeMsg(
+                    `Admin Panel ${allowed ? 'allowed' : 'blocked'} for ${displayName}.`
+                  );
                 })
               }
               backupSnapshots={backupSnapshots}

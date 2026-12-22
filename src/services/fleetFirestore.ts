@@ -564,10 +564,10 @@ export function subscribeMemberActivitiesCloud(
   );
 }
 
-export function subscribeCurrentMemberRole(
+export function subscribeCurrentMemberAccess(
   uid: string,
   userEmail: string | null | undefined,
-  onRole: (role: UserRole) => void,
+  onAccess: (access: { role: UserRole; adminPanelAllowed: boolean }) => void,
   onAsyncError: (error: Error) => void
 ): Unsubscribe {
   const path = `fleets/${FLEET_ID}/members/${uid}`;
@@ -575,11 +575,16 @@ export function subscribeCurrentMemberRole(
     doc(db, 'fleets', FLEET_ID, 'members', uid),
     (snap) => {
       if (!snap.exists()) {
-        onRole(normalizeUserRole('viewer', userEmail));
+        onAccess({ role: normalizeUserRole('viewer', userEmail), adminPanelAllowed: true });
         return;
       }
       const d = snap.data();
-      onRole(normalizeUserRole(d.role, (typeof d.email === 'string' ? d.email : userEmail) || null));
+      const resolvedEmail = (typeof d.email === 'string' ? d.email : userEmail) || null;
+      const isPrimary = resolvedEmail ? resolvedEmail.trim().toLowerCase() === ADMIN_EMAIL : false;
+      onAccess({
+        role: normalizeUserRole(d.role, resolvedEmail),
+        adminPanelAllowed: isPrimary ? true : d.adminPanelAllowed !== false,
+      });
     },
     (err) => {
       try {
@@ -588,6 +593,20 @@ export function subscribeCurrentMemberRole(
         onAsyncError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
       }
     }
+  );
+}
+
+export function subscribeCurrentMemberRole(
+  uid: string,
+  userEmail: string | null | undefined,
+  onRole: (role: UserRole) => void,
+  onAsyncError: (error: Error) => void
+): Unsubscribe {
+  return subscribeCurrentMemberAccess(
+    uid,
+    userEmail,
+    ({ role }) => onRole(role),
+    onAsyncError
   );
 }
 
@@ -616,6 +635,7 @@ export function subscribeFleetMembersCloud(
           displayName: String(d.displayName || email || 'User'),
           email,
           role: normalizeUserRole(d.role, email),
+          adminPanelAllowed: email.toLowerCase() === ADMIN_EMAIL ? true : d.adminPanelAllowed !== false,
           joinedAt,
           lastActiveAt,
           lastAction: typeof d.lastAction === 'string' ? d.lastAction : 'Signed in',
@@ -648,6 +668,21 @@ export async function updateFleetMemberRoleCloud(
   try {
     await updateDoc(doc(db, 'fleets', FLEET_ID, 'members', memberUid), {
       role: nextRole,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateFleetMemberAdminAccessCloud(
+  memberUid: string,
+  allowed: boolean
+): Promise<void> {
+  requireUid();
+  const path = `fleets/${FLEET_ID}/members/${memberUid}`;
+  try {
+    await updateDoc(doc(db, 'fleets', FLEET_ID, 'members', memberUid), {
+      adminPanelAllowed: Boolean(allowed),
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
