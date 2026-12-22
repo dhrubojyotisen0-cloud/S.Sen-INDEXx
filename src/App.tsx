@@ -28,6 +28,7 @@ import {
   EyeOff,
 } from 'lucide-react';
 import type {
+  AccountApprovalStatus,
   ActivityCategory,
   AppSettings,
   AppState,
@@ -59,7 +60,9 @@ import {
 import {
   ADMIN_EMAIL,
   auth,
+  getAuthMethod,
   googleProvider,
+  isVerifiedAccount,
   isVerifiedAdminUser,
 } from './firebase';
 import {
@@ -74,6 +77,7 @@ import {
   deleteCloudBackupSnapshot,
   deleteDriverCloud,
   deleteDueEntryCloud,
+  deleteFleetMemberCloud,
   deleteMaintenanceCloud,
   deleteVehicleCloud,
   deleteVehicleDocCloud,
@@ -91,6 +95,7 @@ import {
   restoreBackupToCloud,
   saveDayIncomeEntriesCloud,
   saveIncomeCellCloud,
+  saveOnboardingProfileCloud,
   saveVehicleDocCloud,
   saveVehicleTrackingCloud,
   submitPendingAdminChangeCloud,
@@ -106,6 +111,7 @@ import {
   updateDueEntryCloud,
   updateFleetConfigCloud,
   updateFleetMemberAdminAccessCloud,
+  updateFleetMemberApprovalStatusCloud,
   updateFleetMemberRoleCloud,
   updateMaintenanceCloud,
   clearDocImageSessionCache,
@@ -167,6 +173,8 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ModuleLogo, type ModuleLogoVariant } from './components/ModuleLogo';
 import { ApnaAutoLogo, ApnaAutoWordmark } from './components/ApnaAutoBrand';
 import { AppBootLoader } from './components/AppBootLoader';
+import { OnboardingAuthFlow } from './components/OnboardingAuthFlow';
+import { AccessGateScreen } from './components/AccessGateScreen';
 import {
   computeMparivahanAlerts,
   computeRevenuePaceAlert,
@@ -408,6 +416,11 @@ export default function App() {
   const [docs, setDocs] = useState<Record<string, VehicleDocRecord>>({});
   const [memberRole, setMemberRole] = useState<UserRole>('viewer');
   const [memberAdminPanelAllowed, setMemberAdminPanelAllowed] = useState<boolean>(true);
+  const [memberApprovalStatus, setMemberApprovalStatus] = useState<AccountApprovalStatus>('approved');
+  const [memberApprovalRequestedAtMs, setMemberApprovalRequestedAtMs] = useState<number | null>(null);
+  const [memberAccessResolved, setMemberAccessResolved] = useState<boolean>(false);
+  const [memberOnboardingDone, setMemberOnboardingDone] = useState<boolean>(true);
+  const [memberSavedName, setMemberSavedName] = useState<string>('');
   const [members, setMembers] = useState<FleetMemberRecord[]>([]);
 
   const [page, setPage] = useState<PageView>(() => loadInitialPage());
@@ -507,13 +520,25 @@ export default function App() {
 
   const offlineBypassSession = !user && !isOnline && Boolean(cachedProfile);
   const effectiveUid = user?.uid || (offlineBypassSession ? cachedProfile?.uid || null : null);
-  const effectiveEmailVerified = user ? Boolean(user.emailVerified) : offlineBypassSession;
+  const effectiveEmailVerified = user ? isVerifiedAccount(user) : offlineBypassSession;
 
   const isSuperAdmin = user
     ? isVerifiedAdminUser(user)
     : offlineBypassSession
     ? (cachedProfile?.email || '').toLowerCase() === ADMIN_EMAIL
     : false;
+  const effectiveApprovalStatus: AccountApprovalStatus = isSuperAdmin
+    ? 'approved'
+    : user
+      ? memberApprovalStatus
+      : offlineBypassSession
+        ? cachedProfile?.approvalStatus || 'approved'
+        : 'approved';
+  const effectiveApprovalRequestedAtMs = user
+    ? memberApprovalRequestedAtMs
+    : offlineBypassSession
+      ? cachedProfile?.approvalRequestedAtMs || null
+      : null;
   const realRole: UserRole = user
     ? isSuperAdmin
       ? 'owner'
@@ -672,11 +697,16 @@ export default function App() {
         (user.email ? user.email.split('@')[0] : 'APNA AUTO'),
       role: isVerifiedAdminUser(user) ? 'owner' : memberRole,
       adminPanelAllowed: isVerifiedAdminUser(user) ? true : memberAdminPanelAllowed,
+      approvalStatus: isVerifiedAdminUser(user) ? 'approved' : memberApprovalStatus,
+      approvalRequestedAtMs:
+        memberApprovalRequestedAtMs && memberApprovalRequestedAtMs > 0
+          ? memberApprovalRequestedAtMs
+          : undefined,
       cachedAtMs: Date.now(),
     };
     setCachedProfile(profile);
     saveCachedUserProfile(profile);
-  }, [user, memberRole, memberAdminPanelAllowed]);
+  }, [user, memberRole, memberAdminPanelAllowed, memberApprovalStatus, memberApprovalRequestedAtMs]);
 
   // Load device offline outbox for the active/cached user
   useEffect(() => {
@@ -909,13 +939,13 @@ export default function App() {
 
   // Bootstrap membership and attach live Firestore listeners once signed in
   const uid = user?.uid || null;
-  const emailVerified = Boolean(user?.emailVerified);
+  const emailVerified = isVerifiedAccount(user);
 
   useEffect(() => {
     const activeUser = userRef.current;
     if (!authReady || !uid || !activeUser) return;
     if (!emailVerified) {
-      setAuthMsg('Please verify your Google account email to sync with the database.');
+      setAuthMsg('Please verify your account to sync with the database.');
       return;
     }
 
@@ -964,57 +994,112 @@ export default function App() {
             joinedUidRef.current = uid;
             void ensureWorkspaceAndJoin(activeUser, () => loadInitialState()).catch(() => {});
           } else {
-            await ensureWorkspaceAndJoin(activeUser, () => loadInitialState());
+            const joinRes = await ensureWorkspaceAndJoin(activeUser, () => loadInitialState());
             joinedUidRef.current = uid;
+            if (joinRes?.isNewMember) {
+              setMemberOnboardingDone(false);
+            }
           }
         }
         if (cancelled) return;
 
+        const isPrimary = isVerifiedAdminUser(activeUser);
+        const startWorkspaceListeners = () => {
+          if (unsubSync) return;
+          unsubSync = subscribeFleetWorkspace({
+            onConfig: (cfg) => {
+              setTarget(cfg.target);
+              setTargetHistory(cfg.targetHistory || {});
+              setVeh(cfg.veh);
+              setDrList(cfg.drList);
+              setQf(cfg.qf);
+              setBackupMeta(cfg.backupMeta);
+              saveLocalAutoBackup2Am(cfg.backupMeta.autoBackup2Am);
+              saveWorkspaceCache(uid, cfg);
+              setCloudReady(true);
+            },
+            onIncome: (nextInc) => setInc(nextInc),
+            onMaintenance: (nextMt) => setMt(nextMt),
+            onDueEntries: (nextDue) => setDueMap(nextDue),
+            onVehicleDocs: (nextDocs) => setDocs(nextDocs),
+            onAsyncError: safeAsyncError,
+          });
+
+          unsubNotifs = subscribeFleetNotificationsCloud(
+            (items) => setNotifications(items),
+            safeAsyncError
+          );
+
+          const effectiveIsAdmin = isPrimary || realIsAdmin;
+
+          unsubPendingIncome = subscribePendingIncomeCloud(
+            { isAdmin: effectiveIsAdmin, uid },
+            (items) => setPendingIncome(items),
+            safeAsyncError
+          );
+
+          unsubPendingAdmin = subscribePendingAdminChangesCloud(
+            { isAdmin: effectiveIsAdmin, uid },
+            (items) => setPendingAdminChanges(items),
+            safeAsyncError
+          );
+        };
+
+        const stopWorkspaceListeners = () => {
+          if (unsubSync) {
+            unsubSync();
+            unsubSync = null;
+          }
+          if (unsubNotifs) {
+            unsubNotifs();
+            unsubNotifs = null;
+          }
+          if (unsubPendingIncome) {
+            unsubPendingIncome();
+            unsubPendingIncome = null;
+          }
+          if (unsubPendingAdmin) {
+            unsubPendingAdmin();
+            unsubPendingAdmin = null;
+          }
+        };
+
         unsubRole = subscribeCurrentMemberAccess(
           uid,
           activeUser.email,
-          ({ role: nextRole, adminPanelAllowed }) => {
+          ({
+            role: nextRole,
+            adminPanelAllowed,
+            onboardingCompleted,
+            approvalStatus,
+            approvalRequestedAtMs,
+            displayName,
+          }) => {
             setMemberRole(nextRole);
             setMemberAdminPanelAllowed(adminPanelAllowed);
+            setMemberApprovalStatus(approvalStatus);
+            setMemberApprovalRequestedAtMs(approvalRequestedAtMs);
+            setMemberAccessResolved(true);
+            if (displayName && displayName.trim() && displayName !== 'User') {
+              setMemberSavedName(displayName.trim());
+            }
+            const localOnboardDone = (() => {
+              try {
+                return localStorage.getItem(`aa_onboarding_done_${uid}`) === '1';
+              } catch {
+                return false;
+              }
+            })();
+            setMemberOnboardingDone(isPrimary || onboardingCompleted || localOnboardDone);
+
+            if (isPrimary || approvalStatus === 'approved') {
+              startWorkspaceListeners();
+            } else {
+              // Strictly disconnect fleet listeners when user is pending or blocked
+              stopWorkspaceListeners();
+              setCloudReady(true);
+            }
           },
-          safeAsyncError
-        );
-
-        unsubSync = subscribeFleetWorkspace({
-          onConfig: (cfg) => {
-            setTarget(cfg.target);
-            setTargetHistory(cfg.targetHistory || {});
-            setVeh(cfg.veh);
-            setDrList(cfg.drList);
-            setQf(cfg.qf);
-            setBackupMeta(cfg.backupMeta);
-            saveLocalAutoBackup2Am(cfg.backupMeta.autoBackup2Am);
-            saveWorkspaceCache(uid, cfg);
-            setCloudReady(true);
-          },
-          onIncome: (nextInc) => setInc(nextInc),
-          onMaintenance: (nextMt) => setMt(nextMt),
-          onDueEntries: (nextDue) => setDueMap(nextDue),
-          onVehicleDocs: (nextDocs) => setDocs(nextDocs),
-          onAsyncError: safeAsyncError,
-        });
-
-        unsubNotifs = subscribeFleetNotificationsCloud(
-          (items) => setNotifications(items),
-          safeAsyncError
-        );
-
-        const effectiveIsAdmin = isVerifiedAdminUser(activeUser) || realIsAdmin;
-
-        unsubPendingIncome = subscribePendingIncomeCloud(
-          { isAdmin: effectiveIsAdmin, uid },
-          (items) => setPendingIncome(items),
-          safeAsyncError
-        );
-
-        unsubPendingAdmin = subscribePendingAdminChangesCloud(
-          { isAdmin: effectiveIsAdmin, uid },
-          (items) => setPendingAdminChanges(items),
           safeAsyncError
         );
       } catch (err) {
@@ -1504,6 +1589,11 @@ export default function App() {
       } else {
         setMemberRole('viewer');
         setMemberAdminPanelAllowed(true);
+        setMemberApprovalStatus('approved');
+        setMemberApprovalRequestedAtMs(null);
+        setMemberAccessResolved(false);
+        setMemberOnboardingDone(true);
+        setMemberSavedName('');
         setCloudReady(false);
         setBootDone(false);
         replacePageHistory('home');
@@ -1546,6 +1636,11 @@ export default function App() {
       setOfflineOutbox([]);
       clearCachedUserProfile();
       setCachedProfile(null);
+      setMemberApprovalStatus('approved');
+      setMemberApprovalRequestedAtMs(null);
+      setMemberAccessResolved(false);
+      setMemberOnboardingDone(true);
+      setMemberSavedName('');
       setCloudReady(false);
       setBootDone(false);
       if (targetUid && isOnline) {
@@ -1701,7 +1796,9 @@ export default function App() {
   };
 
   const accountDisplayName = user
-    ? user.displayName?.trim() || (user.email ? user.email.split('@')[0] : 'User')
+    ? memberSavedName ||
+      user.displayName?.trim() ||
+      (user.email ? user.email.split('@')[0] : user.phoneNumber || 'User')
     : cachedProfile?.displayName || cachedDisplayName;
 
   // Auto-flush held offline entries seamlessly as soon as internet reconnects
@@ -2750,56 +2847,75 @@ export default function App() {
     });
   };
 
-  // Google Sign-In Gate (only once auth resolves with no active or offline-cached session)
+  // 3-Option Guided Sign-In Flow (Android Phone SMS OTP, iPhone Apple ID, Gmail — No DP)
   if (authReady && !effectiveUid) {
     return (
-      <div className="relative glass-canvas min-h-screen min-h-[100svh] min-h-[100dvh] w-full flex flex-col items-center justify-between px-4 pt-6 pb-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] text-slate-900 dark:text-slate-100 overflow-x-hidden">
-        <div className="h-4 shrink-0" aria-hidden="true" />
-        <div className="glass-panel max-w-md w-full rounded-2xl p-6 sm:p-7 space-y-5 text-center my-auto">
-          <ApnaAutoLogo size="xl" paceMix={paceMetrics.mix} className="mx-auto" />
-          <div className="space-y-1.5">
-            <h1 className="flex justify-center">
-              <span className="sr-only">APNA AUTO</span>
-              <ApnaAutoWordmark className="h-5 sm:h-6 w-auto" />
-            </h1>
-            <p className="text-sm text-slate-600 dark:text-slate-300">
-              Shared real-time fleet ledger, maintenance log, and mParivahan expiry tracker.
-            </p>
-          </div>
-          <p className="text-xs text-slate-500 dark:text-slate-400 leading-relaxed">
-            Sign in with Google once to enable live sync and full offline access on this phone.
-          </p>
-
-          {authMsg && (
-            <div className="rounded-xl border border-rose-500/30 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300">
-              {authMsg}
-            </div>
-          )}
-
-          {authLoading ? (
-            <div className="rounded-xl border border-lime-500/25 bg-lime-500/8 px-4 py-3.5 space-y-2.5">
-              <p className="text-xs font-semibold text-slate-700 dark:text-slate-200">
-                Signing you in…
-              </p>
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/12">
-                <div className="boot-bar-shimmer h-full rounded-full pace-progress-bar" />
-              </div>
-            </div>
-          ) : (
-            <button
-              type="button"
-              onClick={handleGoogleSignIn}
-              className="glass-btn-accent inline-flex w-full items-center justify-center gap-2 rounded-xl px-5 py-3 text-sm font-semibold text-[#0c1206]"
-            >
-              <span>Continue with Google</span>
-            </button>
-          )}
-
-          <PWAInstallButton variant="full" />
-        </div>
-        <OfflineIndicator pendingSyncCount={offlineOutbox.length} syncing={syncingOutbox} />
-      </div>
+      <OnboardingAuthFlow
+        mode="signin"
+        paceMix={paceMetrics.mix}
+        offlinePendingCount={offlineOutbox.length}
+        syncingOutbox={syncingOutbox}
+      />
     );
+  }
+
+  // First-Time Guided Onboarding (Step 3: Name/Confirm Profile, Step 4: Quick Start Guide — No DP)
+  if (user && !isSuperAdmin && memberAccessResolved && !memberOnboardingDone && effectiveApprovalStatus !== 'blocked') {
+    const authMethod = getAuthMethod(user);
+    return (
+      <OnboardingAuthFlow
+        mode="onboarding"
+        user={user}
+        authMethod={authMethod}
+        paceMix={paceMetrics.mix}
+        offlinePendingCount={offlineOutbox.length}
+        syncingOutbox={syncingOutbox}
+        onSwitchAccount={() => void handleSignOut()}
+        onCompleteOnboarding={async (profile) => {
+          await saveOnboardingProfileCloud(user, profile);
+          try {
+            localStorage.setItem(`aa_onboarding_done_${user.uid}`, '1');
+          } catch {
+            // Ignore storage errors
+          }
+          setMemberSavedName(profile.displayName);
+          setMemberOnboardingDone(true);
+
+          if (memberApprovalStatus === 'pending') {
+            const contact =
+              user.email || user.phoneNumber || profile.phone || 'New User';
+            const viaLabel =
+              profile.authMethod === 'phone'
+                ? 'Phone OTP'
+                : profile.authMethod === 'apple'
+                  ? 'Apple ID'
+                  : 'Gmail';
+            void publishFleetNotificationCloud({
+              kind: 'admin',
+              title: `New User Waiting Approval · ${profile.displayName}`,
+              body: `${profile.displayName} signed in via ${viaLabel} (${contact}). Open Users to approve as General, Manager, or Owner.`,
+              actorName: profile.displayName,
+            }).catch(() => {});
+          }
+        }}
+      />
+    );
+  }
+
+  // Strict Zero-Access Gate for Deactivated / Blocked or Unapproved Users
+  if (effectiveUid && !isSuperAdmin && (effectiveApprovalStatus === 'blocked' || effectiveApprovalStatus === 'pending')) {
+    if (!user || memberAccessResolved) {
+      return (
+        <AccessGateScreen
+          status={effectiveApprovalStatus}
+          userName={accountDisplayName}
+          contactLabel={user?.email || user?.phoneNumber || cachedProfile?.email || accountDisplayName}
+          requestedAtMs={effectiveApprovalRequestedAtMs}
+          paceMix={paceMetrics.mix}
+          onSignOut={() => void handleSignOut()}
+        />
+      );
+    }
   }
 
   // Creative Scramble-Name -> 100% -> Green Checkmark Portal Loader
@@ -3333,6 +3449,57 @@ export default function App() {
                   );
                 })
               }
+              onApproveMember={(memberUid, displayName, role) =>
+                runCloudWrite(async () => {
+                  await updateFleetMemberApprovalStatusCloud(memberUid, 'approved', role, role === 'owner' ? true : undefined);
+                  const label =
+                    role === 'owner' ? 'Owner' : role === 'manager' ? 'Manager' : 'General (View Only)';
+                  logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
+                  pushFleetNotification(
+                    'admin',
+                    `User Approved · ${displayName}`,
+                    `${getActorName()} approved ${displayName} as ${label}`
+                  );
+                  setNoticeMsg(`${displayName} approved as ${label}.`);
+                })
+              }
+              onSetMemberBlockStatus={(memberUid, displayName, blocked) =>
+                runCloudWrite(async () => {
+                  await updateFleetMemberApprovalStatusCloud(
+                    memberUid,
+                    blocked ? 'blocked' : 'approved'
+                  );
+                  logActivity(
+                    `${blocked ? 'Temporarily blocked' : 'Unblocked'} ${displayName}`,
+                    'admin',
+                    `UID: ${memberUid} (Data preserved)`
+                  );
+                  pushFleetNotification(
+                    'admin',
+                    `Account ${blocked ? 'Blocked' : 'Unblocked'} · ${displayName}`,
+                    `${getActorName()} ${blocked ? 'paused' : 'restored'} access for ${displayName}. All entries remain safe.`
+                  );
+                  setNoticeMsg(
+                    `${displayName} ${blocked ? 'temporarily blocked — all their entries remain safe.' : 'unblocked and restored.'}`
+                  );
+                })
+              }
+              onRemoveMember={(memberUid, displayName) =>
+                runCloudWrite(async () => {
+                  await deleteFleetMemberCloud(memberUid);
+                  logActivity(
+                    `Permanently removed ${displayName} (data preserved)`,
+                    'admin',
+                    `UID: ${memberUid}`
+                  );
+                  pushFleetNotification(
+                    'admin',
+                    `User Removed · ${displayName}`,
+                    `${getActorName()} removed ${displayName}'s access. All fleet entries remain safe.`
+                  );
+                  setNoticeMsg(`${displayName} removed from app. All their entries remain safe.`);
+                })
+              }
             />
           )}
 
@@ -3658,6 +3825,57 @@ export default function App() {
                   setNoticeMsg(
                     `Admin Panel ${allowed ? 'allowed' : 'blocked'} for ${displayName}.`
                   );
+                })
+              }
+              onApproveMember={(memberUid, displayName, role) =>
+                runCloudWrite(async () => {
+                  await updateFleetMemberApprovalStatusCloud(memberUid, 'approved', role, role === 'owner' ? true : undefined);
+                  const label =
+                    role === 'owner' ? 'Owner' : role === 'manager' ? 'Manager' : 'General (View Only)';
+                  logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
+                  pushFleetNotification(
+                    'admin',
+                    `User Approved · ${displayName}`,
+                    `${getActorName()} approved ${displayName} as ${label}`
+                  );
+                  setNoticeMsg(`${displayName} approved as ${label}.`);
+                })
+              }
+              onSetMemberBlockStatus={(memberUid, displayName, blocked) =>
+                runCloudWrite(async () => {
+                  await updateFleetMemberApprovalStatusCloud(
+                    memberUid,
+                    blocked ? 'blocked' : 'approved'
+                  );
+                  logActivity(
+                    `${blocked ? 'Temporarily blocked' : 'Unblocked'} ${displayName}`,
+                    'admin',
+                    `UID: ${memberUid} (Data preserved)`
+                  );
+                  pushFleetNotification(
+                    'admin',
+                    `Account ${blocked ? 'Blocked' : 'Unblocked'} · ${displayName}`,
+                    `${getActorName()} ${blocked ? 'paused' : 'restored'} access for ${displayName}. All entries remain safe.`
+                  );
+                  setNoticeMsg(
+                    `${displayName} ${blocked ? 'temporarily blocked — all their entries remain safe.' : 'unblocked and restored.'}`
+                  );
+                })
+              }
+              onRemoveMember={(memberUid, displayName) =>
+                runCloudWrite(async () => {
+                  await deleteFleetMemberCloud(memberUid);
+                  logActivity(
+                    `Permanently removed ${displayName} (data preserved)`,
+                    'admin',
+                    `UID: ${memberUid}`
+                  );
+                  pushFleetNotification(
+                    'admin',
+                    `User Removed · ${displayName}`,
+                    `${getActorName()} removed ${displayName}'s access. All fleet entries remain safe.`
+                  );
+                  setNoticeMsg(`${displayName} removed from app. All their entries remain safe.`);
                 })
               }
               backupSnapshots={backupSnapshots}

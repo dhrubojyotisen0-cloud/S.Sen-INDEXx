@@ -29,10 +29,17 @@ export interface MemberActivityRecord {
   createdAt: number | null;
 }
 
+export type AccountApprovalStatus = 'pending' | 'approved' | 'blocked';
+
 export interface FleetMemberRecord {
   uid: string;
   displayName: string;
   email: string;
+  phone?: string;
+  authMethod?: 'google' | 'apple' | 'phone';
+  onboardingCompleted?: boolean;
+  approvalStatus?: AccountApprovalStatus;
+  approvalRequestedAtMs?: number;
   role: UserRole;
   adminPanelAllowed?: boolean;
   joinedAt: number | null;

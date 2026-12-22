@@ -1,4 +1,4 @@
-import type { User } from 'firebase/auth';
+import { updateProfile, type User } from 'firebase/auth';
 import {
   collection,
   deleteDoc,
@@ -24,11 +24,15 @@ import {
   FLEET_ID,
   auth,
   db,
+  getAuthMethod,
   handleFirestoreError,
+  isVerifiedAccount,
   isVerifiedAdminUser,
   OperationType,
+  type AuthMethod,
 } from '../firebase';
 import type {
+  AccountApprovalStatus,
   ActivityCategory,
   AppState,
   BackupTrigger,
@@ -374,22 +378,34 @@ async function appendMemberActivityDoc(
 export async function ensureWorkspaceAndJoin(
   user: User,
   localBootstrap: AppState | (() => AppState)
-): Promise<void> {
+): Promise<{ isNewMember: boolean }> {
   const memberPath = `fleets/${FLEET_ID}/members/${user.uid}`;
   const memberRef = doc(db, 'fleets', FLEET_ID, 'members', user.uid);
   const isPrimaryAdmin = isVerifiedAdminUser(user);
-  const displayName = (user.displayName || user.email || 'User').trim().slice(0, 80);
+  const displayName = (user.displayName || user.email || user.phoneNumber || 'User').trim().slice(0, 80);
   const email = (user.email || '').trim().toLowerCase().slice(0, 160);
+  const phone = (user.phoneNumber || '').trim().slice(0, 24);
+  const authMethod: AuthMethod = getAuthMethod(user);
   const initialRole: UserRole = isPrimaryAdmin ? 'owner' : 'viewer';
 
-  const syncExistingMemberInBackground = (currentRole: unknown) => {
+  const syncExistingMemberInBackground = (existingData: Record<string, unknown>) => {
+    const currentRole = existingData.role;
+    const existingName =
+      typeof existingData.displayName === 'string' ? existingData.displayName.trim() : '';
+    const resolvedName = existingName && existingName !== 'User' ? existingName : displayName;
     const updatePayload: Record<string, unknown> = {
-      displayName,
+      displayName: resolvedName,
       lastActiveAt: serverTimestamp(),
       lastAction: 'Opened APNA AUTO',
     };
     if (email) {
       updatePayload.email = email;
+    }
+    if (phone && !existingData.phone) {
+      updatePayload.phone = phone;
+    }
+    if (!existingData.authMethod) {
+      updatePayload.authMethod = authMethod;
     }
     if (isPrimaryAdmin && currentRole !== 'owner') {
       updatePayload.role = 'owner';
@@ -402,8 +418,9 @@ export async function ensureWorkspaceAndJoin(
   try {
     const cachedSnap = await getDocFromCache(memberRef);
     if (cachedSnap.exists()) {
-      syncExistingMemberInBackground(cachedSnap.data().role);
-      return;
+      const data = cachedSnap.data();
+      syncExistingMemberInBackground(data);
+      return { isNewMember: data.onboardingCompleted === false };
     }
   } catch {
     // Cache miss — fall back to server check for first-time setup
@@ -414,15 +431,19 @@ export async function ensureWorkspaceAndJoin(
     memberSnap = await getDoc(memberRef);
   } catch (err) {
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
-      return;
+      return { isNewMember: false };
     }
     handleFirestoreError(err, OperationType.GET, memberPath);
   }
 
   if (memberSnap.exists()) {
-    syncExistingMemberInBackground(memberSnap.data().role);
-    return;
+    const data = memberSnap.data();
+    syncExistingMemberInBackground(data);
+    return { isNewMember: data.onboardingCompleted === false };
   }
+
+  const requestedAtMs = Date.now();
+  const initialApprovalStatus: AccountApprovalStatus = isPrimaryAdmin ? 'approved' : 'pending';
 
   // Attempt to join an already-initialized main fleet workspace
   try {
@@ -431,13 +452,18 @@ export async function ensureWorkspaceAndJoin(
       uid: user.uid,
       displayName,
       ...(email ? { email } : {}),
+      ...(phone ? { phone } : {}),
+      authMethod,
+      onboardingCompleted: isPrimaryAdmin,
+      approvalStatus: initialApprovalStatus,
+      approvalRequestedAtMs: requestedAtMs,
       role: initialRole,
       joinedAt: serverTimestamp(),
       lastActiveAt: serverTimestamp(),
       lastAction: 'Joined APNA AUTO',
     });
     void appendMemberActivityDoc(user.uid, 'auth', 'Joined APNA AUTO');
-    return;
+    return { isNewMember: !isPrimaryAdmin };
   } catch {
     // If fleets/main does not exist yet, initialize it atomically with member doc
   }
@@ -464,6 +490,11 @@ export async function ensureWorkspaceAndJoin(
       uid: user.uid,
       displayName,
       ...(email ? { email } : {}),
+      ...(phone ? { phone } : {}),
+      authMethod,
+      onboardingCompleted: isPrimaryAdmin,
+      approvalStatus: initialApprovalStatus,
+      approvalRequestedAtMs: requestedAtMs,
       role: initialRole,
       joinedAt: serverTimestamp(),
       lastActiveAt: serverTimestamp(),
@@ -472,6 +503,7 @@ export async function ensureWorkspaceAndJoin(
     await batch.commit();
     void appendMemberActivityDoc(user.uid, 'auth', 'Initialized APNA AUTO workspace');
     await seedFleetCollections(user.uid, seedData);
+    return { isNewMember: !isPrimaryAdmin };
   } catch (err) {
     // Handle rare race where another user initialized fleets/main milliseconds earlier
     try {
@@ -480,12 +512,18 @@ export async function ensureWorkspaceAndJoin(
         uid: user.uid,
         displayName,
         ...(email ? { email } : {}),
+        ...(phone ? { phone } : {}),
+        authMethod,
+        onboardingCompleted: isPrimaryAdmin,
+        approvalStatus: initialApprovalStatus,
+        approvalRequestedAtMs: requestedAtMs,
         role: initialRole,
         joinedAt: serverTimestamp(),
         lastActiveAt: serverTimestamp(),
         lastAction: 'Joined APNA AUTO',
       });
       void appendMemberActivityDoc(user.uid, 'auth', 'Joined APNA AUTO');
+      return { isNewMember: !isPrimaryAdmin };
     } catch (joinErr) {
       handleFirestoreError(joinErr || err, OperationType.WRITE, `fleets/${FLEET_ID}`);
     }
@@ -564,10 +602,65 @@ export function subscribeMemberActivitiesCloud(
   );
 }
 
+export async function saveOnboardingProfileCloud(
+  user: User,
+  params: { displayName: string; phone?: string; authMethod: AuthMethod }
+): Promise<void> {
+  const cleanName = params.displayName.trim().slice(0, 80);
+  const cleanPhone = (params.phone || user.phoneNumber || '').trim().slice(0, 24);
+  const memberRef = doc(db, 'fleets', FLEET_ID, 'members', user.uid);
+  const path = `fleets/${FLEET_ID}/members/${user.uid}`;
+
+  if (cleanName && user.displayName !== cleanName) {
+    try {
+      await updateProfile(user, { displayName: cleanName });
+    } catch {
+      // Non-blocking if auth profile update is skipped offline
+    }
+  }
+
+  try {
+    const payload: Record<string, unknown> = {
+      displayName: cleanName || user.displayName || user.email || cleanPhone || 'User',
+      authMethod: params.authMethod,
+      onboardingCompleted: true,
+      lastActiveAt: serverTimestamp(),
+      lastAction: 'Completed account setup',
+    };
+    if (cleanPhone) {
+      payload.phone = cleanPhone;
+    }
+    if (user.email) {
+      payload.email = user.email.trim().toLowerCase().slice(0, 160);
+    }
+    await updateDoc(memberRef, payload);
+    void appendMemberActivityDoc(user.uid, 'auth', 'Completed first-time account setup');
+  } catch (err) {
+    if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      return;
+    }
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+function normalizeApprovalStatus(raw: unknown, isPrimary: boolean): AccountApprovalStatus {
+  if (isPrimary) return 'approved';
+  if (raw === 'pending' || raw === 'blocked' || raw === 'approved') return raw;
+  return 'approved';
+}
+
 export function subscribeCurrentMemberAccess(
   uid: string,
   userEmail: string | null | undefined,
-  onAccess: (access: { role: UserRole; adminPanelAllowed: boolean }) => void,
+  onAccess: (access: {
+    role: UserRole;
+    adminPanelAllowed: boolean;
+    onboardingCompleted: boolean;
+    approvalStatus: AccountApprovalStatus;
+    approvalRequestedAtMs: number | null;
+    displayName?: string;
+    phone?: string;
+  }) => void,
   onAsyncError: (error: Error) => void
 ): Unsubscribe {
   const path = `fleets/${FLEET_ID}/members/${uid}`;
@@ -575,15 +668,33 @@ export function subscribeCurrentMemberAccess(
     doc(db, 'fleets', FLEET_ID, 'members', uid),
     (snap) => {
       if (!snap.exists()) {
-        onAccess({ role: normalizeUserRole('viewer', userEmail), adminPanelAllowed: true });
+        const isPrimary = userEmail ? userEmail.trim().toLowerCase() === ADMIN_EMAIL : false;
+        onAccess({
+          role: normalizeUserRole('viewer', userEmail),
+          adminPanelAllowed: true,
+          onboardingCompleted: true,
+          approvalStatus: isPrimary ? 'approved' : 'pending',
+          approvalRequestedAtMs: null,
+        });
         return;
       }
       const d = snap.data();
       const resolvedEmail = (typeof d.email === 'string' ? d.email : userEmail) || null;
       const isPrimary = resolvedEmail ? resolvedEmail.trim().toLowerCase() === ADMIN_EMAIL : false;
+      const joinedMs =
+        d.joinedAt && typeof d.joinedAt.toMillis === 'function' ? d.joinedAt.toMillis() : null;
+      const requestedAtMs =
+        typeof d.approvalRequestedAtMs === 'number' && d.approvalRequestedAtMs > 0
+          ? d.approvalRequestedAtMs
+          : joinedMs;
       onAccess({
         role: normalizeUserRole(d.role, resolvedEmail),
         adminPanelAllowed: isPrimary ? true : d.adminPanelAllowed !== false,
+        onboardingCompleted: isPrimary ? true : d.onboardingCompleted !== false,
+        approvalStatus: normalizeApprovalStatus(d.approvalStatus, isPrimary),
+        approvalRequestedAtMs: requestedAtMs,
+        displayName: typeof d.displayName === 'string' ? d.displayName : undefined,
+        phone: typeof d.phone === 'string' ? d.phone : undefined,
       });
     },
     (err) => {
@@ -630,21 +741,41 @@ export function subscribeFleetMembersCloud(
           d.lastActiveAt && typeof d.lastActiveAt.toMillis === 'function'
             ? d.lastActiveAt.toMillis()
             : joinedAt;
+        const isPrimary = email.toLowerCase() === ADMIN_EMAIL;
+        const approvalStatus = normalizeApprovalStatus(d.approvalStatus, isPrimary);
+        const approvalRequestedAtMs =
+          typeof d.approvalRequestedAtMs === 'number' && d.approvalRequestedAtMs > 0
+            ? d.approvalRequestedAtMs
+            : joinedAt || undefined;
         list.push({
           uid: String(d.uid || docSnap.id),
-          displayName: String(d.displayName || email || 'User'),
+          displayName: String(d.displayName || email || (typeof d.phone === 'string' ? d.phone : '') || 'User'),
           email,
+          phone: typeof d.phone === 'string' ? d.phone : undefined,
+          authMethod:
+            d.authMethod === 'google' || d.authMethod === 'apple' || d.authMethod === 'phone'
+              ? d.authMethod
+              : undefined,
+          onboardingCompleted: d.onboardingCompleted !== false,
+          approvalStatus,
+          approvalRequestedAtMs,
           role: normalizeUserRole(d.role, email),
-          adminPanelAllowed: email.toLowerCase() === ADMIN_EMAIL ? true : d.adminPanelAllowed !== false,
+          adminPanelAllowed: isPrimary ? true : d.adminPanelAllowed !== false,
           joinedAt,
           lastActiveAt,
           lastAction: typeof d.lastAction === 'string' ? d.lastAction : 'Signed in',
         });
       });
       list.sort((a, b) => {
-        const aPrimary = a.email.toLowerCase() === ADMIN_EMAIL ? 1 : 0;
-        const bPrimary = b.email.toLowerCase() === ADMIN_EMAIL ? 1 : 0;
-        if (aPrimary !== bPrimary) return bPrimary - aPrimary;
+        const rank = (m: FleetMemberRecord) => {
+          if (m.email.toLowerCase() === ADMIN_EMAIL) return 0;
+          if (m.approvalStatus === 'pending') return 1;
+          if (m.approvalStatus === 'blocked') return 3;
+          return 2;
+        };
+        const ra = rank(a);
+        const rb = rank(b);
+        if (ra !== rb) return ra - rb;
         return (b.lastActiveAt || 0) - (a.lastActiveAt || 0);
       });
       onMembers(list);
@@ -686,6 +817,41 @@ export async function updateFleetMemberAdminAccessCloud(
     });
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateFleetMemberApprovalStatusCloud(
+  memberUid: string,
+  status: AccountApprovalStatus,
+  nextRole?: UserRole,
+  adminPanelAllowed?: boolean
+): Promise<void> {
+  requireUid();
+  const path = `fleets/${FLEET_ID}/members/${memberUid}`;
+  const payload: Record<string, unknown> = {
+    approvalStatus: status,
+  };
+  if (nextRole) {
+    payload.role = nextRole;
+  }
+  if (typeof adminPanelAllowed === 'boolean') {
+    payload.adminPanelAllowed = adminPanelAllowed;
+  }
+  try {
+    await updateDoc(doc(db, 'fleets', FLEET_ID, 'members', memberUid), payload);
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function deleteFleetMemberCloud(memberUid: string): Promise<void> {
+  requireUid();
+  const path = `fleets/${FLEET_ID}/members/${memberUid}`;
+  try {
+    // Deletes ONLY the member's access record — all fleet entries/income/maintenance/dues/docs stay 100% preserved
+    await deleteDoc(doc(db, 'fleets', FLEET_ID, 'members', memberUid));
+  } catch (err) {
+    handleFirestoreError(err, OperationType.DELETE, path);
   }
 }
 
@@ -1893,7 +2059,7 @@ export async function publishFleetNotificationCloud(params: {
   dateStr?: string;
 }): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified) return;
+  if (!user || !isVerifiedAccount(user)) return;
 
   const invertedTs = String(Math.max(0, 9999999999999 - Date.now())).padStart(13, '0');
   const rand = Math.random().toString(36).slice(2, 8);
@@ -2683,7 +2849,7 @@ export async function upsertPushSubscriptionCloud(params: {
   platform?: string;
 }): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified) return;
+  if (!user || !isVerifiedAccount(user)) return;
 
   const subId = makeSafeDocId(params.id);
   const path = `fleets/${FLEET_ID}/pushSubscriptions/${subId}`;
@@ -2721,7 +2887,7 @@ export async function upsertPushSubscriptionCloud(params: {
 
 export async function disablePushSubscriptionCloud(subId: string): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified || !subId) return;
+  if (!user || !isVerifiedAccount(user) || !subId) return;
   try {
     await updateDoc(doc(db, 'fleets', FLEET_ID, 'pushSubscriptions', makeSafeDocId(subId)), {
       enabled: false,
@@ -2734,7 +2900,7 @@ export async function disablePushSubscriptionCloud(subId: string): Promise<void>
 
 export async function listPushSubscriptionsCloud(): Promise<PushSubscriptionRecord[]> {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified) return [];
+  if (!user || !isVerifiedAccount(user)) return [];
   const path = `fleets/${FLEET_ID}/pushSubscriptions`;
   try {
     const snap = await getDocs(
@@ -2768,7 +2934,7 @@ export async function listPushSubscriptionsCloud(): Promise<PushSubscriptionReco
 
 export async function deletePushSubscriptionCloud(subId: string): Promise<void> {
   const user = auth.currentUser;
-  if (!user || !user.emailVerified || !subId) return;
+  if (!user || !isVerifiedAccount(user) || !subId) return;
   try {
     await deleteDoc(doc(db, 'fleets', FLEET_ID, 'pushSubscriptions', makeSafeDocId(subId)));
   } catch {

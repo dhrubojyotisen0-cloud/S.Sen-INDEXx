@@ -55,6 +55,9 @@ interface AdminViewProps {
   hasOnlineUser?: boolean;
   onChangeMemberRole?: (memberUid: string, displayName: string, nextRole: UserRole) => void;
   onToggleMemberAdminPanelAccess?: (memberUid: string, displayName: string, allowed: boolean) => void;
+  onApproveMember?: (memberUid: string, displayName: string, role: UserRole) => void;
+  onSetMemberBlockStatus?: (memberUid: string, displayName: string, blocked: boolean) => void;
+  onRemoveMember?: (memberUid: string, displayName: string) => void;
   backupSnapshots: FleetBackupSnapshot[];
   backupLatestAt: number | null;
   backupLatestUpdatedAt: number | null;
@@ -145,6 +148,9 @@ export function AdminView({
   hasOnlineUser = false,
   onChangeMemberRole,
   onToggleMemberAdminPanelAccess,
+  onApproveMember,
+  onSetMemberBlockStatus,
+  onRemoveMember,
   backupSnapshots,
   backupLatestAt,
   backupLatestUpdatedAt,
@@ -1298,6 +1304,9 @@ export function AdminView({
                 paceMix={paceMix}
                 onChangeRole={onChangeMemberRole}
                 onToggleAdminPanelAccess={onToggleMemberAdminPanelAccess}
+                onApproveMember={onApproveMember}
+                onSetMemberBlockStatus={onSetMemberBlockStatus}
+                onRemoveMember={onRemoveMember}
               />
             ) : (
               <div className="glass-panel rounded-2xl p-8 text-center space-y-2.5 max-w-md mx-auto">

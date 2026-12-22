@@ -1,5 +1,5 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, type User } from 'firebase/auth';
+import { getAuth, GoogleAuthProvider, OAuthProvider, type User } from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -36,6 +36,12 @@ export const auth = getAuth(app);
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
+export const appleProvider = new OAuthProvider('apple.com');
+appleProvider.addScope('email');
+appleProvider.addScope('name');
+
+export type AuthMethod = 'google' | 'apple' | 'phone';
+
 export const FLEET_ID = 'main';
 export const ADMIN_EMAIL = 'dhrubojyoti.sen2003@gmail.com';
 
@@ -50,6 +56,19 @@ sheetsProvider.setCustomParameters({
   prompt: 'consent',
   login_hint: ADMIN_EMAIL,
 });
+
+export function isVerifiedAccount(user: User | null | undefined): boolean {
+  if (!user) return false;
+  return Boolean(user.emailVerified || (user.phoneNumber && user.phoneNumber.trim().length >= 8));
+}
+
+export function getAuthMethod(user: User | null | undefined): AuthMethod {
+  if (!user) return 'google';
+  const ids = user.providerData?.map((p) => p.providerId) || [];
+  if (ids.includes('apple.com')) return 'apple';
+  if (ids.includes('phone') || (user.phoneNumber && !user.email)) return 'phone';
+  return 'google';
+}
 
 export function isVerifiedAdminUser(user: User | null | undefined): boolean {
   if (!user || !user.emailVerified || !user.email) return false;

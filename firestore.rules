@@ -28,7 +28,10 @@ service cloud.firestore {
     }
 
     function isVerifiedUser() {
-      return isSignedIn() && request.auth.token.email_verified == true;
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        (request.auth.token.phone_number is string && request.auth.token.phone_number.size() >= 8)
+      );
     }
 
     function isOwner(uid) {
@@ -36,15 +39,25 @@ service cloud.firestore {
     }
 
     function isPrimaryOwner() {
-      return isVerifiedUser() && request.auth.token.email == 'dhrubojyoti.sen2003@gmail.com';
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'dhrubojyoti.sen2003@gmail.com';
     }
 
     function memberDocPath(fleetId) {
       return /databases/$(database)/documents/fleets/$(fleetId)/members/$(request.auth.uid);
     }
 
+    function isApprovedMember(fleetId) {
+      return isVerifiedUser() &&
+        exists(memberDocPath(fleetId)) && (
+          !('approvalStatus' in get(memberDocPath(fleetId)).data) ||
+          get(memberDocPath(fleetId)).data.approvalStatus == 'approved'
+        );
+    }
+
     function isFleetMember(fleetId) {
-      return isVerifiedUser() && exists(memberDocPath(fleetId));
+      return isApprovedMember(fleetId);
     }
 
     function memberRole(fleetId) {
@@ -52,15 +65,15 @@ service cloud.firestore {
     }
 
     function isSuperAdmin() {
-      return isVerifiedUser() && (
+      return isSignedIn() &&
+        request.auth.token.email_verified == true && (
         isPrimaryOwner() ||
         exists(/databases/$(database)/documents/admins/$(request.auth.uid))
       );
     }
 
     function isAllowedOwner(fleetId) {
-      return isVerifiedUser() &&
-        exists(memberDocPath(fleetId)) &&
+      return isApprovedMember(fleetId) &&
         memberRole(fleetId) == 'owner' &&
         (
           !('adminPanelAllowed' in get(memberDocPath(fleetId)).data) ||
@@ -120,11 +133,20 @@ service cloud.firestore {
 
     function isValidFleetMember(data, fleetId, memberId) {
       return data.keys().hasAll(['fleetId', 'uid', 'displayName', 'role', 'joinedAt']) &&
-        data.keys().hasOnly(['fleetId', 'uid', 'displayName', 'email', 'role', 'adminPanelAllowed', 'joinedAt', 'lastActiveAt', 'lastAction']) &&
+        data.keys().hasOnly([
+          'fleetId', 'uid', 'displayName', 'email', 'phone', 'authMethod',
+          'onboardingCompleted', 'approvalStatus', 'approvalRequestedAtMs',
+          'role', 'adminPanelAllowed', 'joinedAt', 'lastActiveAt', 'lastAction'
+        ]) &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
         data.uid is string && data.uid == memberId && data.uid.size() >= 1 && data.uid.size() <= 128 &&
         data.displayName is string && data.displayName.size() <= 80 &&
         (!('email' in data) || (data.email is string && data.email.size() <= 160)) &&
+        (!('phone' in data) || (data.phone is string && data.phone.size() <= 24)) &&
+        (!('authMethod' in data) || data.authMethod in ['google', 'apple', 'phone']) &&
+        (!('onboardingCompleted' in data) || data.onboardingCompleted is bool) &&
+        (!('approvalStatus' in data) || data.approvalStatus in ['pending', 'approved', 'blocked']) &&
+        (!('approvalRequestedAtMs' in data) || (data.approvalRequestedAtMs is number && data.approvalRequestedAtMs >= 0)) &&
         data.role in ['viewer', 'manager', 'owner', 'operator', 'admin'] &&
         (!('adminPanelAllowed' in data) || data.adminPanelAllowed is bool) &&
         data.joinedAt is timestamp &&
@@ -428,7 +450,12 @@ service cloud.firestore {
             exists(/databases/$(database)/documents/fleets/$(fleetId)) ||
             existsAfter(/databases/$(database)/documents/fleets/$(fleetId))
           ) && (
-            (isOwner(memberId) && (incoming().role == 'viewer' || (isPrimaryOwner() && incoming().role == 'owner'))) ||
+            (
+              isOwner(memberId) && (
+                (incoming().role == 'viewer' && (!('approvalStatus' in incoming()) || incoming().approvalStatus == 'pending')) ||
+                (isPrimaryOwner() && incoming().role == 'owner' && (!('approvalStatus' in incoming()) || incoming().approvalStatus == 'approved'))
+              )
+            ) ||
             isSuperAdmin()
           );
         allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(memberId) &&
@@ -440,14 +467,24 @@ service cloud.firestore {
             (
               isOwner(memberId) &&
               incoming().role == existing().role &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'lastActiveAt', 'lastAction'])
+              (!('approvalStatus' in incoming()) || incoming().approvalStatus == existing().approvalStatus) &&
+              (!('approvalStatus' in existing()) || existing().approvalStatus != 'blocked') &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'email', 'phone', 'authMethod', 'onboardingCompleted', 'lastActiveAt', 'lastAction'
+              ])
             ) || (
               isSuperAdmin() &&
-              incoming().diff(existing()).affectedKeys().hasOnly(['displayName', 'email', 'role', 'adminPanelAllowed', 'lastActiveAt', 'lastAction']) &&
+              incoming().diff(existing()).affectedKeys().hasOnly([
+                'displayName', 'email', 'role', 'adminPanelAllowed', 'approvalStatus', 'lastActiveAt', 'lastAction'
+              ]) &&
               (
                 !('email' in existing()) ||
                 existing().email != 'dhrubojyoti.sen2003@gmail.com' ||
-                (incoming().role == 'owner' && (!('adminPanelAllowed' in incoming()) || incoming().adminPanelAllowed == true))
+                (
+                  incoming().role == 'owner' &&
+                  (!('adminPanelAllowed' in incoming()) || incoming().adminPanelAllowed == true) &&
+                  (!('approvalStatus' in incoming()) || incoming().approvalStatus == 'approved')
+                )
               )
             )
           );
@@ -586,8 +623,14 @@ service cloud.firestore {
         allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(notifId) &&
           isValidFleetNotification(incoming(), fleetId, notifId) &&
           incoming().createdAt == request.time &&
-          exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
-          isManagerOrAdmin(fleetId);
+          exists(/databases/$(database)/documents/fleets/$(fleetId)) && (
+            isManagerOrAdmin(fleetId) || (
+              incoming().kind == 'admin' &&
+              incoming().actorUid == request.auth.uid &&
+              exists(memberDocPath(fleetId)) &&
+              (!('approvalStatus' in get(memberDocPath(fleetId)).data) || get(memberDocPath(fleetId)).data.approvalStatus != 'blocked')
+            )
+          );
         allow update: if false;
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(notifId) && isAdmin();
       }

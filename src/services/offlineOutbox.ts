@@ -1,4 +1,4 @@
-import type { AppState, OfflineOutboxItem } from '../types/fleet';
+import type { AccountApprovalStatus, AppState, OfflineOutboxItem } from '../types/fleet';
 
 const OUTBOX_KEY_PREFIX = 'va_offline_outbox_v1_';
 const FULL_STATE_CACHE_PREFIX = 'va_full_ws_cache_v1_';
@@ -10,6 +10,8 @@ export interface CachedUserProfile {
   displayName: string;
   role: 'viewer' | 'manager' | 'owner';
   adminPanelAllowed?: boolean;
+  approvalStatus?: AccountApprovalStatus;
+  approvalRequestedAtMs?: number;
   cachedAtMs: number;
 }
 
@@ -19,6 +21,10 @@ export function loadCachedUserProfile(): CachedUserProfile | null {
     if (!raw) return null;
     const parsed = JSON.parse(raw) as Partial<CachedUserProfile>;
     if (!parsed.uid || typeof parsed.uid !== 'string') return null;
+    const approvalStatus: AccountApprovalStatus =
+      parsed.approvalStatus === 'pending' || parsed.approvalStatus === 'blocked'
+        ? parsed.approvalStatus
+        : 'approved';
     return {
       uid: parsed.uid,
       email: typeof parsed.email === 'string' ? parsed.email : '',
@@ -28,6 +34,11 @@ export function loadCachedUserProfile(): CachedUserProfile | null {
           ? parsed.role
           : 'viewer',
       adminPanelAllowed: typeof parsed.adminPanelAllowed === 'boolean' ? parsed.adminPanelAllowed : true,
+      approvalStatus,
+      approvalRequestedAtMs:
+        typeof parsed.approvalRequestedAtMs === 'number' && parsed.approvalRequestedAtMs > 0
+          ? parsed.approvalRequestedAtMs
+          : undefined,
       cachedAtMs: Number(parsed.cachedAtMs) || 0,
     };
   } catch {

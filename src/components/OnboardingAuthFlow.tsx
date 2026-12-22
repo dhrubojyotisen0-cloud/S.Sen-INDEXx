@@ -1,0 +1,1042 @@
+import { useEffect, useMemo, useRef, useState } from 'react';
+import {
+  RecaptchaVerifier,
+  signInWithPhoneNumber,
+  signInWithPopup,
+  type ConfirmationResult,
+  type User,
+} from 'firebase/auth';
+import {
+  ArrowLeft,
+  ArrowRight,
+  CheckCircle2,
+  Delete,
+  FileCheck2,
+  LayoutDashboard,
+  Loader2,
+  Mail,
+  ShieldCheck,
+  Smartphone,
+  User as UserIcon,
+  WifiOff,
+} from 'lucide-react';
+import { appleProvider, auth, googleProvider, type AuthMethod } from '../firebase';
+import { ApnaAutoLogo, ApnaAutoWordmark } from './ApnaAutoBrand';
+import { PWAInstallButton } from './PWAInstallButton';
+import { OfflineIndicator } from './OfflineIndicator';
+
+const OTP_LENGTH = 6;
+const RESEND_SECONDS = 30;
+
+function GoogleGlyph({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" className={className} aria-hidden="true">
+      <path
+        fill="#EA4335"
+        d="M12 10.2v3.9h5.5c-.2 1.3-1.5 3.8-5.5 3.8-3.3 0-6-2.7-6-6s2.7-6 6-6c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2 6.6 2.2 2.2 6.6 2.2 12s4.4 9.8 9.8 9.8c5.7 0 9.4-4 9.4-9.6 0-.6-.1-1.1-.2-1.6H12Z"
+      />
+      <path
+        fill="#34A853"
+        d="M3.3 7.3l3.2 2.3C7.4 7.7 9.5 6.2 12 6.2c1.9 0 3.2.8 3.9 1.5l2.7-2.6C16.9 3.2 14.7 2.2 12 2.2c-3.8 0-7.1 2.2-8.7 5.1Z"
+      />
+      <path
+        fill="#FBBC05"
+        d="M12 21.8c2.6 0 4.8-.9 6.4-2.3l-3-2.5c-.8.6-1.9 1-3.4 1-2.6 0-4.8-1.7-5.6-4.1l-3.2 2.5c1.6 3.2 4.9 5.4 8.8 5.4Z"
+      />
+      <path
+        fill="#4285F4"
+        d="M21.4 12.2c0-.6-.1-1.1-.2-1.6H12v3.9h5.5c-.3 1.4-1.2 2.6-2.1 3.3l3 2.5c1.8-1.6 3-4.1 3-8.1Z"
+      />
+    </svg>
+  );
+}
+
+function AppleGlyph({ className = 'h-4 w-4' }: { className?: string }) {
+  return (
+    <svg viewBox="0 0 24 24" fill="currentColor" className={className} aria-hidden="true">
+      <path d="M16.365 1.43c0 1.14-.42 2.21-1.11 3.01-.75.86-1.97 1.53-3.13 1.44-.14-1.1.38-2.26 1.07-3.04.76-.86 2.07-1.49 3.17-1.41Zm4.09 16.59c-.54 1.24-.8 1.79-1.49 2.89-.97 1.53-2.34 3.44-4.03 3.46-1.51.02-1.9-.98-3.95-.97-2.05.01-2.48.99-3.99.97-1.69-.02-2.99-1.74-3.96-3.27-2.71-4.27-2.99-9.29-1.32-11.96 1.18-1.89 3.05-3 4.81-3 1.79 0 2.92.99 4.4.99 1.44 0 2.31-.99 4.38-.99 1.57 0 3.23.86 4.41 2.34-3.87 2.12-3.24 7.64.74 9.54Z" />
+    </svg>
+  );
+}
+
+function detectPlatform(): 'android' | 'ios' | 'desktop' {
+  if (typeof navigator === 'undefined') return 'desktop';
+  const ua = navigator.userAgent || '';
+  if (/iphone|ipad|ipod/i.test(ua)) return 'ios';
+  if (/android/i.test(ua)) return 'android';
+  return 'desktop';
+}
+
+function formatIndianPhoneDisplay(digits10: string): string {
+  const clean = digits10.replace(/\D/g, '').slice(0, 10);
+  if (clean.length <= 5) return clean;
+  return `${clean.slice(0, 5)} ${clean.slice(5)}`;
+}
+
+function mapFirebaseAuthError(err: unknown, provider: AuthMethod): string {
+  const code = (err as { code?: string })?.code || '';
+  if (code === 'auth/popup-closed-by-user' || code === 'auth/cancelled-popup-request') {
+    return '';
+  }
+  if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
+    if (provider === 'phone') {
+      return 'Phone SMS login is not enabled yet in Firebase settings. Please enable Phone Sign-In in Firebase Console or continue with Gmail.';
+    }
+    if (provider === 'apple') {
+      return 'Apple Sign-In is not enabled yet in Firebase settings. Please enable Apple Sign-In in Firebase Console or continue with Gmail.';
+    }
+    return 'Google Sign-In is not enabled yet in Firebase settings.';
+  }
+  if (code === 'auth/billing-not-enabled' || code === 'auth/quota-exceeded') {
+    return 'SMS OTP quota is currently unavailable on this Firebase plan. Please continue with Gmail.';
+  }
+  if (code === 'auth/invalid-phone-number') {
+    return 'Please enter a valid 10-digit Indian mobile number.';
+  }
+  if (code === 'auth/invalid-verification-code') {
+    return 'Incorrect OTP code. Please check the SMS and try again.';
+  }
+  if (code === 'auth/code-expired') {
+    return 'This OTP code has expired. Tap Resend SMS to get a new one.';
+  }
+  if (code === 'auth/too-many-requests') {
+    return 'Too many attempts. Please wait a minute before trying again.';
+  }
+  if (code === 'auth/unauthorized-domain') {
+    return 'This website domain is not yet authorized in Firebase Console for this sign-in option.';
+  }
+  if (code === 'auth/captcha-check-failed') {
+    return 'Verification check failed. Please refresh and try again, or use Gmail.';
+  }
+  if (code === 'auth/network-request-failed') {
+    return 'Network error. Please check your internet connection and try again.';
+  }
+  return err instanceof Error ? err.message : 'Sign-in failed. Please try again.';
+}
+
+function StepDots({ activeStep, total = 4 }: { activeStep: number; total?: number }) {
+  return (
+    <div className="flex items-center justify-center gap-1.5" aria-label={`Step ${activeStep} of ${total}`}>
+      {Array.from({ length: total }).map((_, idx) => {
+        const step = idx + 1;
+        const isCurrent = step === activeStep;
+        const isDone = step < activeStep;
+        return (
+          <span
+            key={step}
+            className={`h-1.5 rounded-full transition-all duration-300 ${
+              isCurrent
+                ? 'w-7 pace-progress-bar shadow-[0_0_10px_var(--pace-accent-glow)]'
+                : isDone
+                  ? 'w-3 bg-lime-400/70'
+                  : 'w-2 bg-slate-900/15 dark:bg-white/15'
+            }`}
+          />
+        );
+      })}
+    </div>
+  );
+}
+
+interface OnboardingAuthFlowProps {
+  mode: 'signin' | 'onboarding';
+  paceMix: number;
+  offlinePendingCount: number;
+  syncingOutbox: boolean;
+  user?: User | null;
+  authMethod?: AuthMethod;
+  onAuthStarted?: () => void;
+  onCompleteOnboarding?: (profile: {
+    displayName: string;
+    phone?: string;
+    authMethod: AuthMethod;
+  }) => Promise<void>;
+  onSwitchAccount?: () => void;
+}
+
+export function OnboardingAuthFlow({
+  mode,
+  paceMix,
+  offlinePendingCount,
+  syncingOutbox,
+  user,
+  authMethod = 'google',
+  onAuthStarted,
+  onCompleteOnboarding,
+  onSwitchAccount,
+}: OnboardingAuthFlowProps) {
+  const platform = useMemo(() => detectPlatform(), []);
+
+  // Sign-in step state (Step 1: Choose method, Step 2: Phone OTP verification)
+  const [signinStep, setSigninStep] = useState<'methods' | 'otp'>('methods');
+  const [phoneDigits, setPhoneDigits] = useState('');
+  const [otpDigits, setOtpDigits] = useState('');
+  const [resendTimer, setResendTimer] = useState(0);
+  const [busyProvider, setBusyProvider] = useState<AuthMethod | null>(null);
+  const [errorMsg, setErrorMsg] = useState<string | null>(null);
+
+  const recaptchaContainerRef = useRef<HTMLDivElement | null>(null);
+  const recaptchaVerifierRef = useRef<RecaptchaVerifier | null>(null);
+  const confirmationResultRef = useRef<ConfirmationResult | null>(null);
+  const otpInputRef = useRef<HTMLInputElement | null>(null);
+
+  // Onboarding step state (Step 3: Profile / Name, Step 4: Ready + Simple Guide)
+  const [onboardStep, setOnboardStep] = useState<'profile' | 'ready'>('profile');
+  const [profileName, setProfileName] = useState(() => {
+    const raw = user?.displayName?.trim() || '';
+    if (raw) return raw;
+    if (user?.email) {
+      const local = user.email.split('@')[0] || '';
+      return local
+        .replace(/[._-]+/g, ' ')
+        .replace(/\b\w/g, (ch) => ch.toUpperCase())
+        .trim();
+    }
+    return '';
+  });
+  const [profilePhone, setProfilePhone] = useState(() => {
+    const raw = (user?.phoneNumber || '').replace(/\D/g, '');
+    return raw.length >= 10 ? raw.slice(-10) : '';
+  });
+  const [savingProfile, setSavingProfile] = useState(false);
+
+  // Keep profile defaults in sync if user object changes
+  useEffect(() => {
+    if (!user) return;
+    if (!profileName.trim()) {
+      const raw = user.displayName?.trim() || '';
+      if (raw) {
+        setProfileName(raw);
+      } else if (user.email) {
+        const local = user.email.split('@')[0] || '';
+        setProfileName(
+          local
+            .replace(/[._-]+/g, ' ')
+            .replace(/\b\w/g, (ch) => ch.toUpperCase())
+            .trim()
+        );
+      }
+    }
+    if (!profilePhone && user.phoneNumber) {
+      const digits = user.phoneNumber.replace(/\D/g, '');
+      if (digits.length >= 10) {
+        setProfilePhone(digits.slice(-10));
+      }
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [user?.uid]);
+
+  // Resend countdown timer for Phone OTP
+  useEffect(() => {
+    if (resendTimer <= 0) return;
+    const t = window.setInterval(() => {
+      setResendTimer((prev) => Math.max(0, prev - 1));
+    }, 1000);
+    return () => window.clearInterval(t);
+  }, [resendTimer]);
+
+  // Cleanup reCAPTCHA verifier on unmount
+  useEffect(() => {
+    return () => {
+      if (recaptchaVerifierRef.current) {
+        try {
+          recaptchaVerifierRef.current.clear();
+        } catch {
+          // Ignore cleanup errors
+        }
+        recaptchaVerifierRef.current = null;
+      }
+    };
+  }, []);
+
+  const ensureRecaptcha = (): RecaptchaVerifier => {
+    if (recaptchaVerifierRef.current) {
+      return recaptchaVerifierRef.current;
+    }
+    if (!recaptchaContainerRef.current) {
+      throw new Error('Verification container is not ready. Please try again.');
+    }
+    const verifier = new RecaptchaVerifier(auth, recaptchaContainerRef.current, {
+      size: 'invisible',
+    });
+    recaptchaVerifierRef.current = verifier;
+    return verifier;
+  };
+
+  const resetRecaptcha = () => {
+    if (recaptchaVerifierRef.current) {
+      try {
+        recaptchaVerifierRef.current.clear();
+      } catch {
+        // Ignore
+      }
+      recaptchaVerifierRef.current = null;
+    }
+  };
+
+  const handleGoogleLogin = async () => {
+    setErrorMsg(null);
+    setBusyProvider('google');
+    onAuthStarted?.();
+    try {
+      await signInWithPopup(auth, googleProvider);
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err, 'google');
+      if (msg) setErrorMsg(msg);
+    } finally {
+      setBusyProvider(null);
+    }
+  };
+
+  const handleAppleLogin = async () => {
+    setErrorMsg(null);
+    setBusyProvider('apple');
+    onAuthStarted?.();
+    try {
+      await signInWithPopup(auth, appleProvider);
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err, 'apple');
+      if (msg) setErrorMsg(msg);
+    } finally {
+      setBusyProvider(null);
+    }
+  };
+
+  const handleSendPhoneOtp = async () => {
+    const clean = phoneDigits.replace(/\D/g, '').slice(0, 10);
+    if (clean.length !== 10) {
+      setErrorMsg('Please enter your 10-digit mobile number.');
+      return;
+    }
+    setErrorMsg(null);
+    setBusyProvider('phone');
+    onAuthStarted?.();
+    try {
+      const verifier = ensureRecaptcha();
+      const result = await signInWithPhoneNumber(auth, `+91${clean}`, verifier);
+      confirmationResultRef.current = result;
+      setOtpDigits('');
+      setResendTimer(RESEND_SECONDS);
+      setSigninStep('otp');
+      window.setTimeout(() => otpInputRef.current?.focus(), 120);
+    } catch (err) {
+      resetRecaptcha();
+      const msg = mapFirebaseAuthError(err, 'phone');
+      if (msg) setErrorMsg(msg);
+    } finally {
+      setBusyProvider(null);
+    }
+  };
+
+  const handleVerifyOtp = async (codeOverride?: string) => {
+    const code = (codeOverride ?? otpDigits).replace(/\D/g, '').slice(0, OTP_LENGTH);
+    if (code.length !== OTP_LENGTH) {
+      setErrorMsg(`Please enter the ${OTP_LENGTH}-digit SMS code.`);
+      return;
+    }
+    if (!confirmationResultRef.current) {
+      setErrorMsg('OTP session expired. Please go back and request a new SMS.');
+      return;
+    }
+    setErrorMsg(null);
+    setBusyProvider('phone');
+    try {
+      await confirmationResultRef.current.confirm(code);
+    } catch (err) {
+      const msg = mapFirebaseAuthError(err, 'phone');
+      if (msg) setErrorMsg(msg);
+    } finally {
+      setBusyProvider(null);
+    }
+  };
+
+  const handleOtpPadDigit = (digit: string) => {
+    if (busyProvider !== null) return;
+    setErrorMsg(null);
+    setOtpDigits((prev) => {
+      if (prev.length >= OTP_LENGTH) return prev;
+      return `${prev}${digit}`.slice(0, OTP_LENGTH);
+    });
+  };
+
+  const handleOtpBackspace = () => {
+    if (busyProvider !== null) return;
+    setErrorMsg(null);
+    setOtpDigits((prev) => prev.slice(0, -1));
+  };
+
+  const handleConfirmProfile = () => {
+    const trimmed = profileName.trim();
+    if (!trimmed || trimmed.length < 2) {
+      setErrorMsg('Please enter your name to continue.');
+      return;
+    }
+    setErrorMsg(null);
+    setOnboardStep('ready');
+  };
+
+  const handleFinishOnboarding = async () => {
+    if (!onCompleteOnboarding) return;
+    const cleanPhone = profilePhone.replace(/\D/g, '').slice(0, 10);
+    setSavingProfile(true);
+    setErrorMsg(null);
+    try {
+      await onCompleteOnboarding({
+        displayName: profileName.trim() || 'User',
+        phone:
+          user?.phoneNumber || (cleanPhone.length === 10 ? `+91${cleanPhone}` : undefined),
+        authMethod,
+      });
+    } catch (err) {
+      setErrorMsg(
+        err instanceof Error ? err.message : 'Unable to save your profile right now.'
+      );
+      setSavingProfile(false);
+    }
+  };
+
+  const firstName = (profileName.trim() || 'Friend').split(/\s+/)[0];
+  const activeStepNumber =
+    mode === 'signin'
+      ? signinStep === 'methods'
+        ? 1
+        : 2
+      : onboardStep === 'profile'
+        ? 3
+        : 4;
+
+  // Sign-In Method Cards (Always shows all 3: Android Phone, iPhone, Gmail)
+  const renderPhoneCard = (highlight: boolean) => (
+    <div
+      key="phone"
+      className={`rounded-2xl p-3.5 text-left space-y-2.5 border transition-colors ${
+        highlight
+          ? 'border-lime-400/45 bg-lime-500/10'
+          : 'border-slate-900/10 dark:border-white/10 bg-white/55 dark:bg-white/[0.04]'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-lime-500/15 text-lime-700 dark:text-lime-300">
+            <Smartphone className="h-3.5 w-3.5" />
+          </span>
+          <div>
+            <p className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight">
+              Android Phone
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
+              Sign in with SMS OTP
+            </p>
+          </div>
+        </div>
+        {highlight && (
+          <span className="text-[10px] font-bold uppercase tracking-wider text-lime-700 dark:text-lime-300">
+            This Device
+          </span>
+        )}
+      </div>
+
+      <div className="flex items-center rounded-xl border border-slate-900/12 dark:border-white/15 bg-white/80 dark:bg-black/25 px-3 py-2 focus-within:border-lime-400/60">
+        <span className="text-xs font-bold text-slate-600 dark:text-slate-300 pr-2 border-r border-slate-900/10 dark:border-white/15">
+          +91
+        </span>
+        <input
+          type="tel"
+          inputMode="numeric"
+          maxLength={10}
+          value={phoneDigits}
+          onChange={(e) => {
+            setErrorMsg(null);
+            setPhoneDigits(e.target.value.replace(/\D/g, '').slice(0, 10));
+          }}
+          placeholder="Enter 10-digit mobile number"
+          className="flex-1 bg-transparent pl-2.5 text-sm font-medium text-slate-900 dark:text-slate-100 placeholder:text-slate-400 outline-none"
+        />
+      </div>
+
+      <button
+        type="button"
+        disabled={busyProvider !== null}
+        onClick={() => void handleSendPhoneOtp()}
+        className="glass-btn-accent inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-bold text-[#0c1206] disabled:opacity-60 cursor-pointer"
+      >
+        {busyProvider === 'phone' ? (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Sending OTP…</span>
+          </>
+        ) : (
+          <span>Send OTP via SMS</span>
+        )}
+      </button>
+    </div>
+  );
+
+  const renderAppleCard = (highlight: boolean) => (
+    <div
+      key="apple"
+      className={`rounded-2xl p-3 text-left border transition-colors ${
+        highlight
+          ? 'border-lime-400/45 bg-lime-500/10'
+          : 'border-slate-900/10 dark:border-white/10 bg-white/55 dark:bg-white/[0.04]'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-slate-900/10 dark:bg-white/10 text-slate-900 dark:text-white">
+            <AppleGlyph className="h-3.5 w-3.5" />
+          </span>
+          <div>
+            <p className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight">
+              iPhone
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
+              Auto-connect with Apple ID
+            </p>
+          </div>
+        </div>
+        {highlight && (
+          <span className="text-[10px] font-bold uppercase tracking-wider text-lime-700 dark:text-lime-300">
+            This Device
+          </span>
+        )}
+      </div>
+
+      <button
+        type="button"
+        disabled={busyProvider !== null}
+        onClick={() => void handleAppleLogin()}
+        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-900/15 dark:border-white/20 bg-slate-900 text-white dark:bg-white dark:text-slate-950 px-4 py-2.5 text-sm font-semibold transition-all hover:opacity-90 disabled:opacity-60 cursor-pointer"
+      >
+        {busyProvider === 'apple' ? (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Connecting Apple ID…</span>
+          </>
+        ) : (
+          <>
+            <AppleGlyph className="h-4 w-4" />
+            <span>Sign in with Apple</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
+
+  const renderGmailCard = (highlight: boolean) => (
+    <div
+      key="gmail"
+      className={`rounded-2xl p-3 text-left border transition-colors ${
+        highlight
+          ? 'border-lime-400/45 bg-lime-500/10'
+          : 'border-slate-900/10 dark:border-white/10 bg-white/55 dark:bg-white/[0.04]'
+      }`}
+    >
+      <div className="flex items-center justify-between gap-2 mb-2">
+        <div className="flex items-center gap-2">
+          <span className="inline-flex h-7 w-7 items-center justify-center rounded-lg bg-white dark:bg-white/10 border border-slate-900/10 dark:border-white/10">
+            <GoogleGlyph className="h-3.5 w-3.5" />
+          </span>
+          <div>
+            <p className="text-xs font-bold text-slate-900 dark:text-slate-100 leading-tight">
+              Gmail
+            </p>
+            <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-tight">
+              Auto-fetches your Google name
+            </p>
+          </div>
+        </div>
+        {highlight && (
+          <span className="text-[10px] font-bold uppercase tracking-wider text-lime-700 dark:text-lime-300">
+            Fastest
+          </span>
+        )}
+      </div>
+
+      <button
+        type="button"
+        disabled={busyProvider !== null}
+        onClick={() => void handleGoogleLogin()}
+        className="inline-flex w-full items-center justify-center gap-2 rounded-xl border border-slate-900/15 dark:border-white/20 bg-white/90 dark:bg-white/10 text-slate-900 dark:text-white px-4 py-2.5 text-sm font-semibold transition-all hover:bg-white dark:hover:bg-white/15 disabled:opacity-60 cursor-pointer"
+      >
+        {busyProvider === 'google' ? (
+          <>
+            <Loader2 className="h-4 w-4 animate-spin" />
+            <span>Connecting Gmail…</span>
+          </>
+        ) : (
+          <>
+            <GoogleGlyph className="h-4 w-4" />
+            <span>Continue with Gmail</span>
+          </>
+        )}
+      </button>
+    </div>
+  );
+
+  const orderedCards =
+    platform === 'ios'
+      ? [renderAppleCard(true), renderGmailCard(false), renderPhoneCard(false)]
+      : platform === 'android'
+        ? [renderPhoneCard(true), renderGmailCard(false), renderAppleCard(false)]
+        : [renderGmailCard(true), renderPhoneCard(false), renderAppleCard(false)];
+
+  return (
+    <div className="relative glass-canvas min-h-screen min-h-[100svh] min-h-[100dvh] w-full flex flex-col items-center justify-between px-4 pt-5 pb-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] text-slate-900 dark:text-slate-100 overflow-x-hidden">
+      {/* Hidden container required by Firebase invisible reCAPTCHA */}
+      <div ref={recaptchaContainerRef} className="sr-only" aria-hidden="true" />
+
+      <div className="w-full max-w-md flex items-center justify-between pt-1 pb-2 min-h-[32px]">
+        {mode === 'signin' && signinStep === 'otp' ? (
+          <button
+            type="button"
+            onClick={() => {
+              setErrorMsg(null);
+              setSigninStep('methods');
+              setOtpDigits('');
+            }}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/10 cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back</span>
+          </button>
+        ) : mode === 'onboarding' && onboardStep === 'ready' ? (
+          <button
+            type="button"
+            onClick={() => {
+              setErrorMsg(null);
+              setOnboardStep('profile');
+            }}
+            className="inline-flex items-center gap-1 rounded-lg px-2 py-1 text-xs font-semibold text-slate-600 dark:text-slate-300 hover:bg-slate-900/5 dark:hover:bg-white/10 cursor-pointer"
+          >
+            <ArrowLeft className="h-3.5 w-3.5" />
+            <span>Back</span>
+          </button>
+        ) : (
+          <span className="w-12" aria-hidden="true" />
+        )}
+
+        <StepDots activeStep={activeStepNumber} total={4} />
+
+        {mode === 'onboarding' && onSwitchAccount ? (
+          <button
+            type="button"
+            onClick={onSwitchAccount}
+            className="text-xs font-semibold text-slate-500 dark:text-slate-400 hover:text-slate-900 dark:hover:text-white px-2 py-1 rounded-lg cursor-pointer"
+          >
+            Switch
+          </button>
+        ) : (
+          <span className="w-12" aria-hidden="true" />
+        )}
+      </div>
+
+      <div className="glass-panel max-w-md w-full rounded-3xl p-5 sm:p-6 space-y-4 my-auto view-enter">
+        {/* STEP 1: 3-Way Simple Sign-In */}
+        {mode === 'signin' && signinStep === 'methods' && (
+          <>
+            <div className="text-center space-y-2 pb-1">
+              <ApnaAutoLogo size="xl" paceMix={paceMix} className="mx-auto" />
+              <h1 className="flex justify-center pt-0.5">
+                <span className="sr-only">APNA AUTO</span>
+                <ApnaAutoWordmark className="h-5 sm:h-6 w-auto" />
+              </h1>
+              <p className="text-sm font-bold text-slate-900 dark:text-white">
+                Welcome to Apna Auto
+              </p>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Choose how you want to sign in — simple &amp; fast
+              </p>
+            </div>
+
+            {errorMsg && (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-700 dark:text-rose-300 leading-relaxed">
+                {errorMsg}
+              </div>
+            )}
+
+            <div className="space-y-2.5">{orderedCards}</div>
+
+            <PWAInstallButton variant="full" />
+
+            <p className="text-center text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+              Your fleet records stay synced across devices and work offline too.
+            </p>
+          </>
+        )}
+
+        {/* STEP 2: Phone SMS OTP Verification */}
+        {mode === 'signin' && signinStep === 'otp' && (
+          <div className="space-y-4 text-center">
+            <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-lime-400/35 bg-lime-500/15 text-lime-700 dark:text-lime-300">
+              <Smartphone className="h-6 w-6" />
+            </div>
+
+            <div className="space-y-1">
+              <h1 className="text-lg font-extrabold text-slate-900 dark:text-white">
+                Verify Phone
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                We sent a {OTP_LENGTH}-digit SMS code to{' '}
+                <span className="font-semibold text-slate-800 dark:text-slate-200">
+                  +91 {formatIndianPhoneDisplay(phoneDigits)}
+                </span>
+              </p>
+            </div>
+
+            {/* Hidden real input supports SMS auto-fill & hardware keyboard */}
+            <input
+              ref={otpInputRef}
+              type="text"
+              inputMode="numeric"
+              autoComplete="one-time-code"
+              maxLength={OTP_LENGTH}
+              value={otpDigits}
+              onChange={(e) => {
+                setErrorMsg(null);
+                setOtpDigits(e.target.value.replace(/\D/g, '').slice(0, OTP_LENGTH));
+              }}
+              className="sr-only"
+              aria-label="SMS OTP code"
+            />
+
+            <div
+              onClick={() => otpInputRef.current?.focus()}
+              className="flex items-center justify-center gap-2 py-1 cursor-text"
+            >
+              {Array.from({ length: OTP_LENGTH }).map((_, idx) => {
+                const digit = otpDigits[idx] || '';
+                const isActive = idx === otpDigits.length && otpDigits.length < OTP_LENGTH;
+                return (
+                  <div
+                    key={idx}
+                    className={`h-12 w-10 sm:w-11 rounded-xl border flex items-center justify-center text-lg font-extrabold font-mono transition-all ${
+                      digit
+                        ? 'border-lime-400/70 bg-lime-500/15 text-slate-900 dark:text-white shadow-[0_0_12px_var(--pace-accent-glow)]'
+                        : isActive
+                          ? 'border-lime-400 bg-white/80 dark:bg-white/10 text-lime-500'
+                          : 'border-slate-900/15 dark:border-white/15 bg-white/50 dark:bg-white/[0.04] text-slate-400'
+                    }`}
+                  >
+                    {digit || (isActive ? <span className="h-5 w-0.5 bg-lime-400 animate-pulse" /> : '')}
+                  </div>
+                );
+              })}
+            </div>
+
+            <div className="flex items-center justify-between text-xs px-1">
+              <span className="text-slate-500 dark:text-slate-400">
+                {resendTimer > 0
+                  ? `Resend OTP in 00:${String(resendTimer).padStart(2, '0')}`
+                  : "Didn't get the SMS?"}
+              </span>
+              <button
+                type="button"
+                disabled={resendTimer > 0 || busyProvider !== null}
+                onClick={() => void handleSendPhoneOtp()}
+                className="font-bold text-lime-700 dark:text-lime-300 hover:underline disabled:opacity-40 cursor-pointer"
+              >
+                Resend SMS
+              </button>
+            </div>
+
+            {errorMsg && (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                {errorMsg}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={busyProvider !== null || otpDigits.length !== OTP_LENGTH}
+              onClick={() => void handleVerifyOtp()}
+              className="glass-btn-accent inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-[#0c1206] disabled:opacity-50 cursor-pointer"
+            >
+              {busyProvider === 'phone' ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Verifying…</span>
+                </>
+              ) : (
+                <>
+                  <span>Verify &amp; Continue</span>
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+            </button>
+
+            {/* Built-in touch numeric keypad matching reference */}
+            <div className="grid grid-cols-3 gap-2 pt-1">
+              {['1', '2', '3', '4', '5', '6', '7', '8', '9'].map((d) => (
+                <button
+                  key={d}
+                  type="button"
+                  onClick={() => handleOtpPadDigit(d)}
+                  className="h-11 rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/60 dark:bg-white/[0.05] text-base font-bold text-slate-900 dark:text-white active:scale-95 transition-transform cursor-pointer"
+                >
+                  {d}
+                </button>
+              ))}
+              <button
+                type="button"
+                onClick={() => setOtpDigits('')}
+                className="h-11 rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/40 dark:bg-white/[0.03] text-xs font-semibold text-slate-500 dark:text-slate-400 active:scale-95 transition-transform cursor-pointer"
+              >
+                Clear
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOtpPadDigit('0')}
+                className="h-11 rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/60 dark:bg-white/[0.05] text-base font-bold text-slate-900 dark:text-white active:scale-95 transition-transform cursor-pointer"
+              >
+                0
+              </button>
+              <button
+                type="button"
+                onClick={handleOtpBackspace}
+                aria-label="Backspace"
+                className="h-11 rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/40 dark:bg-white/[0.03] flex items-center justify-center text-slate-700 dark:text-slate-200 active:scale-95 transition-transform cursor-pointer"
+              >
+                <Delete className="h-4 w-4" />
+              </button>
+            </div>
+          </div>
+        )}
+
+        {/* STEP 3: Confirm Profile / Enter Name (Strictly NO DP / NO Photo!) */}
+        {mode === 'onboarding' && onboardStep === 'profile' && (
+          <div className="space-y-4">
+            <div className="text-center space-y-2">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-lime-400/35 bg-lime-500/15 text-lime-700 dark:text-lime-300">
+                {authMethod === 'apple' ? (
+                  <AppleGlyph className="h-5 w-5" />
+                ) : authMethod === 'phone' ? (
+                  <UserIcon className="h-5 w-5" />
+                ) : (
+                  <Mail className="h-5 w-5" />
+                )}
+              </div>
+
+              <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                {authMethod === 'phone'
+                  ? 'Tell Us Your Name'
+                  : `Welcome, ${firstName}!`}
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                {authMethod === 'phone'
+                  ? 'Just enter your name to finish setting up your account.'
+                  : authMethod === 'apple'
+                    ? `Signed in securely with Apple ID${user?.email ? ` (${user.email})` : ''}`
+                    : `Connected via Gmail${user?.email ? `: ${user.email}` : ''}`}
+              </p>
+            </div>
+
+            <div className="inline-flex w-full items-center justify-center gap-1.5 rounded-xl border border-lime-400/30 bg-lime-500/10 px-3 py-2 text-[11px] font-semibold text-lime-800 dark:text-lime-200">
+              <ShieldCheck className="h-3.5 w-3.5 shrink-0" />
+              <span>
+                {authMethod === 'phone'
+                  ? `Verified mobile: ${user?.phoneNumber || '+91'}`
+                  : authMethod === 'apple'
+                    ? 'Apple ID verified automatically'
+                    : 'Google account verified automatically'}
+              </span>
+            </div>
+
+            <div className="space-y-3">
+              <div className="space-y-1.5 text-left">
+                <label
+                  htmlFor="onboard-name"
+                  className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                >
+                  {authMethod === 'phone' ? 'Your Name' : 'Full Name'}
+                </label>
+                <input
+                  id="onboard-name"
+                  type="text"
+                  autoFocus={authMethod === 'phone'}
+                  maxLength={60}
+                  value={profileName}
+                  onChange={(e) => {
+                    setErrorMsg(null);
+                    setProfileName(e.target.value);
+                  }}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') handleConfirmProfile();
+                  }}
+                  placeholder="Enter your name"
+                  className="w-full rounded-xl border border-slate-900/15 dark:border-white/15 bg-white/80 dark:bg-black/25 px-3.5 py-2.5 text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 outline-none focus:border-lime-400"
+                />
+              </div>
+
+              {authMethod !== 'phone' && user?.email && (
+                <div className="space-y-1.5 text-left">
+                  <label className="block text-xs font-semibold text-slate-700 dark:text-slate-200">
+                    {authMethod === 'apple' ? 'Apple Email' : 'Gmail'}
+                  </label>
+                  <div className="w-full rounded-xl border border-slate-900/10 dark:border-white/10 bg-slate-900/5 dark:bg-white/[0.04] px-3.5 py-2.5 text-sm text-slate-600 dark:text-slate-300 truncate">
+                    {user.email}
+                  </div>
+                </div>
+              )}
+
+              {authMethod !== 'phone' && (
+                <div className="space-y-1.5 text-left">
+                  <label
+                    htmlFor="onboard-phone"
+                    className="block text-xs font-semibold text-slate-700 dark:text-slate-200"
+                  >
+                    Mobile Number <span className="font-normal text-slate-400">(Optional)</span>
+                  </label>
+                  <div className="flex items-center rounded-xl border border-slate-900/15 dark:border-white/15 bg-white/80 dark:bg-black/25 px-3 py-2.5 focus-within:border-lime-400">
+                    <span className="text-xs font-bold text-slate-600 dark:text-slate-300 pr-2 border-r border-slate-900/10 dark:border-white/15">
+                      +91
+                    </span>
+                    <input
+                      id="onboard-phone"
+                      type="tel"
+                      inputMode="numeric"
+                      maxLength={10}
+                      value={profilePhone}
+                      onChange={(e) =>
+                        setProfilePhone(e.target.value.replace(/\D/g, '').slice(0, 10))
+                      }
+                      placeholder="For alerts & contact"
+                      className="flex-1 bg-transparent pl-2.5 text-sm font-medium text-slate-900 dark:text-white placeholder:text-slate-400 outline-none"
+                    />
+                  </div>
+                </div>
+              )}
+            </div>
+
+            {errorMsg && (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                {errorMsg}
+              </div>
+            )}
+
+            <button
+              type="button"
+              onClick={handleConfirmProfile}
+              className="glass-btn-accent inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-[#0c1206] cursor-pointer"
+            >
+              <span>
+                {authMethod === 'phone' ? 'Continue' : 'Confirm & Continue'}
+              </span>
+              <ArrowRight className="h-4 w-4" />
+            </button>
+          </div>
+        )}
+
+        {/* STEP 4: Setup Complete + Simple Step-by-Step Quick Guide */}
+        {mode === 'onboarding' && onboardStep === 'ready' && (
+          <div className="space-y-4">
+            <div className="text-center space-y-2">
+              <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl border border-lime-400/45 bg-lime-500/20 text-lime-700 dark:text-lime-300 shadow-[0_0_24px_var(--pace-accent-glow)]">
+                <CheckCircle2 className="h-6 w-6" />
+              </div>
+              <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
+                Setup Complete!
+              </h1>
+              <p className="text-xs text-slate-500 dark:text-slate-400">
+                Welcome, <span className="font-bold text-slate-900 dark:text-white">{profileName.trim() || 'User'}</span>
+              </p>
+            </div>
+
+            <div className="flex items-center gap-2.5 rounded-2xl border border-lime-400/30 bg-lime-500/10 px-3.5 py-2.5">
+              <CheckCircle2 className="h-4 w-4 shrink-0 text-lime-600 dark:text-lime-300" />
+              <div className="min-w-0 text-left">
+                <p className="text-[11px] font-semibold text-lime-800 dark:text-lime-200">
+                  {authMethod === 'phone'
+                    ? 'Verified with Mobile OTP'
+                    : authMethod === 'apple'
+                      ? 'Verified with Apple ID'
+                      : 'Connected with Gmail'}
+                </p>
+                <p className="text-xs text-slate-700 dark:text-slate-200 truncate">
+                  {authMethod === 'phone'
+                    ? user?.phoneNumber || `+91 ${formatIndianPhoneDisplay(profilePhone)}`
+                    : user?.email || profileName.trim()}
+                </p>
+              </div>
+            </div>
+
+            <div className="space-y-2 text-left">
+              <p className="text-[11px] font-bold uppercase tracking-wider text-slate-500 dark:text-slate-400 px-1">
+                Quick Start Guide
+              </p>
+
+              <div className="flex items-start gap-3 rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/55 dark:bg-white/[0.04] p-3">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lime-500/15 text-lime-700 dark:text-lime-300">
+                  <LayoutDashboard className="h-3.5 w-3.5" />
+                </span>
+                <div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    1. Open Dashboard
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Available sections stay at the top. Locked sections appear at the bottom.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/55 dark:bg-white/[0.04] p-3">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lime-500/15 text-lime-700 dark:text-lime-300">
+                  <FileCheck2 className="h-3.5 w-3.5" />
+                </span>
+                <div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    2. View &amp; Track Records
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Check Maintenance, Due List, and mParivahan documents anytime.
+                  </p>
+                </div>
+              </div>
+
+              <div className="flex items-start gap-3 rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/55 dark:bg-white/[0.04] p-3">
+                <span className="mt-0.5 flex h-7 w-7 shrink-0 items-center justify-center rounded-lg bg-lime-500/15 text-lime-700 dark:text-lime-300">
+                  <WifiOff className="h-3.5 w-3.5" />
+                </span>
+                <div>
+                  <p className="text-xs font-bold text-slate-900 dark:text-white">
+                    3. Live Sync &amp; Offline Ready
+                  </p>
+                  <p className="text-[11px] text-slate-500 dark:text-slate-400 leading-relaxed">
+                    Everything updates automatically across devices when you are online.
+                  </p>
+                </div>
+              </div>
+            </div>
+
+            {errorMsg && (
+              <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 px-3 py-2 text-xs text-rose-700 dark:text-rose-300">
+                {errorMsg}
+              </div>
+            )}
+
+            <button
+              type="button"
+              disabled={savingProfile}
+              onClick={() => void handleFinishOnboarding()}
+              className="glass-btn-accent inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-[#0c1206] disabled:opacity-60 cursor-pointer"
+            >
+              {savingProfile ? (
+                <>
+                  <Loader2 className="h-4 w-4 animate-spin" />
+                  <span>Opening Dashboard…</span>
+                </>
+              ) : (
+                <>
+                  <span>Let&apos;s Get Started</span>
+                  <ArrowRight className="h-4 w-4" />
+                </>
+              )}
+            </button>
+          </div>
+        )}
+      </div>
+
+      <OfflineIndicator pendingSyncCount={offlinePendingCount} syncing={syncingOutbox} />
+    </div>
+  );
+}
