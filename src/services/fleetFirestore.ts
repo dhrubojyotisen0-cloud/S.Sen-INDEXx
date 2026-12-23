@@ -7,6 +7,7 @@ import {
   documentId,
   getDoc,
   getDocFromCache,
+  getDocFromServer,
   getDocs,
   limit,
   onSnapshot,
@@ -50,7 +51,9 @@ import type {
   QuickEntryConfig,
   UserRole,
   Vehicle,
+  VehicleDayStatus,
   VehicleDocRecord,
+  VehicleLogRecord,
 } from '../types/fleet';
 import { getLocalDateStr, ikey } from '../data/seed';
 import { isSafeImageDataUrl } from '../utils/docStatus';
@@ -375,84 +378,93 @@ async function appendMemberActivityDoc(
   }
 }
 
+const joinInFlightByUid = new Map<string, Promise<{ isNewMember: boolean }>>();
+
 export async function ensureWorkspaceAndJoin(
   user: User,
   localBootstrap: AppState | (() => AppState)
 ): Promise<{ isNewMember: boolean }> {
-  const memberPath = `fleets/${FLEET_ID}/members/${user.uid}`;
-  const memberRef = doc(db, 'fleets', FLEET_ID, 'members', user.uid);
-  const isPrimaryAdmin = isVerifiedAdminUser(user);
-  const displayName = (user.displayName || user.email || user.phoneNumber || 'User').trim().slice(0, 80);
-  const email = (user.email || '').trim().toLowerCase().slice(0, 160);
-  const phone = (user.phoneNumber || '').trim().slice(0, 24);
-  const authMethod: AuthMethod = getAuthMethod(user);
-  const initialRole: UserRole = isPrimaryAdmin ? 'owner' : 'viewer';
-
-  const syncExistingMemberInBackground = (existingData: Record<string, unknown>) => {
-    if (!isPrimaryAdmin && existingData.approvalStatus === 'blocked') {
-      return;
-    }
-    const currentRole = existingData.role;
-    const existingName =
-      typeof existingData.displayName === 'string' ? existingData.displayName.trim() : '';
-    const resolvedName = existingName && existingName !== 'User' ? existingName : displayName;
-    const updatePayload: Record<string, unknown> = {
-      displayName: resolvedName,
-      lastActiveAt: serverTimestamp(),
-      lastAction: 'Opened APNA AUTO',
-    };
-    if (email) {
-      updatePayload.email = email;
-    }
-    if (phone && !existingData.phone) {
-      updatePayload.phone = phone;
-    }
-    if (!existingData.authMethod) {
-      updatePayload.authMethod = authMethod;
-    }
-    if (isPrimaryAdmin && currentRole !== 'owner') {
-      updatePayload.role = 'owner';
-    }
-    void updateDoc(memberRef, updatePayload).catch(() => {});
-    void appendMemberActivityDoc(user.uid, 'auth', 'Signed in / Opened APNA AUTO');
-  };
-
-  // Use IndexedDB cache shortcut only while offline so removed users always check the server when online
-  if (typeof navigator !== 'undefined' && !navigator.onLine) {
-    try {
-      const cachedSnap = await getDocFromCache(memberRef);
-      if (cachedSnap.exists()) {
-        const data = cachedSnap.data();
-        return { isNewMember: data.onboardingCompleted === false };
-      }
-    } catch {
-      // Cache miss offline
-    }
-    return { isNewMember: false };
+  const existingPromise = joinInFlightByUid.get(user.uid);
+  if (existingPromise) {
+    return existingPromise;
   }
 
-  let memberSnap;
-  try {
-    memberSnap = await getDoc(memberRef);
-  } catch (err) {
+  const run = async (): Promise<{ isNewMember: boolean }> => {
+    const memberPath = `fleets/${FLEET_ID}/members/${user.uid}`;
+    const memberRef = doc(db, 'fleets', FLEET_ID, 'members', user.uid);
+    const isPrimaryAdmin = isVerifiedAdminUser(user);
+    const displayName = (user.displayName || user.email || user.phoneNumber || 'User').trim().slice(0, 80);
+    const email = (user.email || '').trim().toLowerCase().slice(0, 160);
+    const phone = (user.phoneNumber || '').trim().slice(0, 24);
+    const authMethod: AuthMethod = getAuthMethod(user);
+    const initialRole: UserRole = isPrimaryAdmin ? 'owner' : 'viewer';
+
+    const syncExistingMemberInBackground = (existingData: Record<string, unknown>) => {
+      if (!isPrimaryAdmin && existingData.approvalStatus === 'blocked') {
+        return;
+      }
+      const currentRole = existingData.role;
+      const existingName =
+        typeof existingData.displayName === 'string' ? existingData.displayName.trim() : '';
+      const resolvedName = existingName && existingName !== 'User' ? existingName : displayName;
+      const updatePayload: Record<string, unknown> = {
+        displayName: resolvedName,
+        lastActiveAt: serverTimestamp(),
+        lastAction: 'Opened APNA AUTO',
+      };
+      if (email) {
+        updatePayload.email = email;
+      }
+      if (phone && !existingData.phone) {
+        updatePayload.phone = phone;
+      }
+      if (!existingData.authMethod) {
+        updatePayload.authMethod = authMethod;
+      }
+      if (isPrimaryAdmin && currentRole !== 'owner') {
+        updatePayload.role = 'owner';
+      }
+      void updateDoc(memberRef, updatePayload).catch(() => {});
+      void appendMemberActivityDoc(user.uid, 'auth', 'Signed in / Opened APNA AUTO');
+    };
+
+    // Use IndexedDB cache shortcut only while offline so removed users always check the server when online
     if (typeof navigator !== 'undefined' && !navigator.onLine) {
+      try {
+        const cachedSnap = await getDocFromCache(memberRef);
+        if (cachedSnap.exists()) {
+          const data = cachedSnap.data();
+          return { isNewMember: data.onboardingCompleted === false };
+        }
+      } catch {
+        // Cache miss offline
+      }
       return { isNewMember: false };
     }
-    handleFirestoreError(err, OperationType.GET, memberPath);
-  }
 
-  if (memberSnap.exists()) {
-    const data = memberSnap.data();
-    syncExistingMemberInBackground(data);
-    return { isNewMember: data.onboardingCompleted === false };
-  }
+    let memberSnap;
+    try {
+      memberSnap = await getDocFromServer(memberRef);
+    } catch (serverErr) {
+      if (typeof navigator !== 'undefined' && !navigator.onLine) {
+        return { isNewMember: false };
+      }
+      try {
+        memberSnap = await getDoc(memberRef);
+      } catch {
+        handleFirestoreError(serverErr, OperationType.GET, memberPath);
+      }
+    }
 
-  const requestedAtMs = Date.now();
-  const initialApprovalStatus: AccountApprovalStatus = isPrimaryAdmin ? 'approved' : 'pending';
+    if (memberSnap.exists()) {
+      const data = memberSnap.data();
+      syncExistingMemberInBackground(data);
+      return { isNewMember: data.onboardingCompleted === false };
+    }
 
-  // Attempt to join an already-initialized main fleet workspace
-  try {
-    await setDoc(memberRef, {
+    const requestedAtMs = Date.now();
+    const initialApprovalStatus: AccountApprovalStatus = isPrimaryAdmin ? 'approved' : 'pending';
+    const memberCreatePayload = {
       fleetId: FLEET_ID,
       uid: user.uid,
       displayName,
@@ -466,73 +478,88 @@ export async function ensureWorkspaceAndJoin(
       joinedAt: serverTimestamp(),
       lastActiveAt: serverTimestamp(),
       lastAction: 'Joined APNA AUTO',
-    });
-    void appendMemberActivityDoc(user.uid, 'auth', 'Joined APNA AUTO');
-    return { isNewMember: !isPrimaryAdmin };
-  } catch {
-    // If fleets/main does not exist yet, initialize it atomically with member doc
-  }
+    };
 
-  const seedData =
-    typeof localBootstrap === 'function' ? localBootstrap() : localBootstrap;
-  const fleetRef = doc(db, 'fleets', FLEET_ID);
-  try {
-    const batch = writeBatch(db);
-    batch.set(fleetRef, {
-      fleetId: FLEET_ID,
-      ownerUid: user.uid,
-      target: Math.max(0, Number(seedData.target) || 30000),
-      veh: sanitizeVehicles(seedData.veh),
-      drList: sanitizeDrivers(seedData.dr),
-      qf: sanitizeQuickEntry(seedData.qf),
-      seeded: true,
-      createdAt: serverTimestamp(),
-      updatedAt: serverTimestamp(),
-      updatedBy: user.uid,
-    });
-    batch.set(memberRef, {
-      fleetId: FLEET_ID,
-      uid: user.uid,
-      displayName,
-      ...(email ? { email } : {}),
-      ...(phone ? { phone } : {}),
-      authMethod,
-      onboardingCompleted: isPrimaryAdmin,
-      approvalStatus: initialApprovalStatus,
-      approvalRequestedAtMs: requestedAtMs,
-      role: initialRole,
-      joinedAt: serverTimestamp(),
-      lastActiveAt: serverTimestamp(),
-      lastAction: 'Initialized APNA AUTO workspace',
-    });
-    await batch.commit();
-    void appendMemberActivityDoc(user.uid, 'auth', 'Initialized APNA AUTO workspace');
-    await seedFleetCollections(user.uid, seedData);
-    return { isNewMember: !isPrimaryAdmin };
-  } catch (err) {
-    // Handle rare race where another user initialized fleets/main milliseconds earlier
+    // Attempt to join an already-initialized main fleet workspace
+    let firstJoinErr: unknown = null;
     try {
-      await setDoc(memberRef, {
-        fleetId: FLEET_ID,
-        uid: user.uid,
-        displayName,
-        ...(email ? { email } : {}),
-        ...(phone ? { phone } : {}),
-        authMethod,
-        onboardingCompleted: isPrimaryAdmin,
-        approvalStatus: initialApprovalStatus,
-        approvalRequestedAtMs: requestedAtMs,
-        role: initialRole,
-        joinedAt: serverTimestamp(),
-        lastActiveAt: serverTimestamp(),
-        lastAction: 'Joined APNA AUTO',
-      });
+      await setDoc(memberRef, memberCreatePayload);
       void appendMemberActivityDoc(user.uid, 'auth', 'Joined APNA AUTO');
       return { isNewMember: !isPrimaryAdmin };
-    } catch (joinErr) {
-      handleFirestoreError(joinErr || err, OperationType.WRITE, `fleets/${FLEET_ID}`);
+    } catch (err) {
+      firstJoinErr = err;
+      // Re-check server in case the member doc was just created concurrently (avoid turning create into invalid update)
+      try {
+        const recheckSnap = await getDocFromServer(memberRef);
+        if (recheckSnap.exists()) {
+          const recheckData = recheckSnap.data();
+          syncExistingMemberInBackground(recheckData);
+          return { isNewMember: recheckData.onboardingCompleted === false };
+        }
+      } catch {
+        // Continue to workspace initialization check
+      }
     }
-  }
+
+    // If fleets/main does not exist yet, initialize it atomically with member doc
+    const seedData =
+      typeof localBootstrap === 'function' ? localBootstrap() : localBootstrap;
+    const fleetRef = doc(db, 'fleets', FLEET_ID);
+    try {
+      const batch = writeBatch(db);
+      batch.set(fleetRef, {
+        fleetId: FLEET_ID,
+        ownerUid: user.uid,
+        target: Math.max(0, Number(seedData.target) || 30000),
+        veh: sanitizeVehicles(seedData.veh),
+        drList: sanitizeDrivers(seedData.dr),
+        qf: sanitizeQuickEntry(seedData.qf),
+        seeded: true,
+        createdAt: serverTimestamp(),
+        updatedAt: serverTimestamp(),
+        updatedBy: user.uid,
+      });
+      batch.set(memberRef, {
+        ...memberCreatePayload,
+        lastAction: 'Initialized APNA AUTO workspace',
+      });
+      await batch.commit();
+      void appendMemberActivityDoc(user.uid, 'auth', 'Initialized APNA AUTO workspace');
+      await seedFleetCollections(user.uid, seedData);
+      return { isNewMember: !isPrimaryAdmin };
+    } catch (initErr) {
+      // Handle rare race where another user initialized fleets/main or this member doc milliseconds earlier
+      try {
+        const recheckSnap = await getDocFromServer(memberRef);
+        if (recheckSnap.exists()) {
+          const recheckData = recheckSnap.data();
+          syncExistingMemberInBackground(recheckData);
+          return { isNewMember: recheckData.onboardingCompleted === false };
+        }
+      } catch {
+        // Ignore recheck failure and retry member join once
+      }
+      try {
+        await setDoc(memberRef, memberCreatePayload);
+        void appendMemberActivityDoc(user.uid, 'auth', 'Joined APNA AUTO');
+        return { isNewMember: !isPrimaryAdmin };
+      } catch (joinErr) {
+        handleFirestoreError(
+          firstJoinErr || joinErr || initErr,
+          OperationType.WRITE,
+          isPrimaryAdmin ? `fleets/${FLEET_ID}` : memberPath
+        );
+      }
+    }
+  };
+
+  const promise = run().finally(() => {
+    if (joinInFlightByUid.get(user.uid) === promise) {
+      joinInFlightByUid.delete(user.uid);
+    }
+  });
+  joinInFlightByUid.set(user.uid, promise);
+  return promise;
 }
 
 export async function recordMemberActivityCloud(
@@ -2949,7 +2976,133 @@ export async function deletePushSubscriptionCloud(subId: string): Promise<void> 
     // Ignore cleanup errors for dead push tokens
   }
 }
+export function makeVehicleLogKey(vehicleName: string): string {
+  const cleaned = vehicleName.trim().replace(/[^a-zA-Z0-9_-]/g, '_').slice(0, 64);
+  return cleaned || 'veh';
+}
 
+const VALID_DAY_STATUSES = new Set<VehicleDayStatus>(['full', 'half', 'leave', 'extra']);
 
+export function subscribeVehicleLogsCloud(
+  onLogs: (logs: Record<string, VehicleLogRecord>) => void,
+  onAsyncError: (error: Error) => void
+): Unsubscribe {
+  const path = `fleets/${FLEET_ID}/vehicleLogs`;
+  return onSnapshot(
+    query(collection(db, path), where('fleetId', '==', FLEET_ID), limit(60)),
+    (snap) => {
+      const nextMap: Record<string, VehicleLogRecord> = {};
+      snap.forEach((docSnap) => {
+        const d = docSnap.data();
+        const key = String(d.vehicleKey || docSnap.id);
+        const dayStatuses: Record<string, Record<string, VehicleDayStatus>> = {};
+        if (d.dayStatuses && typeof d.dayStatuses === 'object') {
+          Object.entries(d.dayStatuses as Record<string, unknown>).forEach(([ymKey, ymVal]) => {
+            if (!/^[0-9]{4}-[0-9]{2}$/.test(ymKey) || !ymVal || typeof ymVal !== 'object') return;
+            const cleanedMonth: Record<string, VehicleDayStatus> = {};
+            Object.entries(ymVal as Record<string, unknown>).forEach(([dayKey, st]) => {
+              if (typeof st === 'string' && VALID_DAY_STATUSES.has(st as VehicleDayStatus)) {
+                cleanedMonth[dayKey] = st as VehicleDayStatus;
+              }
+            });
+            if (Object.keys(cleanedMonth).length > 0) {
+              dayStatuses[ymKey] = cleanedMonth;
+            }
+          });
+        }
+        nextMap[key] = {
+          vehicleKey: key,
+          plateNumber: typeof d.plateNumber === 'string' ? d.plateNumber : undefined,
+          ownerName: typeof d.ownerName === 'string' ? d.ownerName : undefined,
+          currentDriver: typeof d.currentDriver === 'string' ? d.currentDriver : undefined,
+          dayStatuses: Object.keys(dayStatuses).length > 0 ? dayStatuses : undefined,
+        };
+      });
+      onLogs(nextMap);
+    },
+    (err) => {
+      try {
+        handleFirestoreError(err, OperationType.LIST, path);
+      } catch (wrapped) {
+        onAsyncError(wrapped instanceof Error ? wrapped : new Error(String(wrapped)));
+      }
+    }
+  );
+}
 
+export async function saveVehicleLogCloud(
+  vehicleName: string,
+  patch: {
+    plateNumber?: string;
+    ownerName?: string;
+    currentDriver?: string;
+    dayOverride?: { ym: string; day: number; status: VehicleDayStatus | null };
+  },
+  existingLog?: VehicleLogRecord
+): Promise<void> {
+  const actorUid = requireUid();
+  const vehicleKey = makeVehicleLogKey(vehicleName);
+  const path = `fleets/${FLEET_ID}/vehicleLogs/${vehicleKey}`;
+  const docRef = doc(db, 'fleets', FLEET_ID, 'vehicleLogs', vehicleKey);
 
+  const nextPlate = (patch.plateNumber !== undefined ? patch.plateNumber : existingLog?.plateNumber || '')
+    .trim()
+    .slice(0, 32);
+  const nextOwner = (patch.ownerName !== undefined ? patch.ownerName : existingLog?.ownerName || '')
+    .trim()
+    .slice(0, 80);
+  const nextDriver = (patch.currentDriver !== undefined ? patch.currentDriver : existingLog?.currentDriver || '')
+    .trim()
+    .slice(0, 80);
+
+  const nextDayStatuses: Record<string, Record<string, VehicleDayStatus>> = {};
+  if (existingLog?.dayStatuses) {
+    Object.entries(existingLog.dayStatuses).forEach(([ymKey, ymMap]) => {
+      nextDayStatuses[ymKey] = { ...ymMap };
+    });
+  }
+  if (patch.dayOverride) {
+    const { ym, day, status } = patch.dayOverride;
+    const dayStr = String(day);
+    if (status === null) {
+      if (nextDayStatuses[ym]) {
+        delete nextDayStatuses[ym][dayStr];
+        if (Object.keys(nextDayStatuses[ym]).length === 0) {
+          delete nextDayStatuses[ym];
+        }
+      }
+    } else {
+      nextDayStatuses[ym] = nextDayStatuses[ym] || {};
+      nextDayStatuses[ym][dayStr] = status;
+    }
+  }
+
+  try {
+    const snap = await getDoc(docRef);
+    const payload: Record<string, unknown> = {
+      vehicleKey,
+      fleetId: FLEET_ID,
+      plateNumber: nextPlate,
+      ownerName: nextOwner,
+      currentDriver: nextDriver,
+      dayStatuses: nextDayStatuses,
+      updatedBy: actorUid,
+      updatedAt: serverTimestamp(),
+    };
+    if (!snap.exists()) {
+      payload.createdAt = serverTimestamp();
+      await setDoc(docRef, payload);
+    } else {
+      await updateDoc(docRef, {
+        plateNumber: nextPlate,
+        ownerName: nextOwner,
+        currentDriver: nextDriver,
+        dayStatuses: nextDayStatuses,
+        updatedBy: actorUid,
+        updatedAt: serverTimestamp(),
+      });
+    }
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}

@@ -27,6 +27,7 @@ import {
   MapPin,
   EyeOff,
 } from 'lucide-react';
+import { SteeringWheelIcon } from './components/SteeringWheelIcon';
 import type {
   AccountApprovalStatus,
   ActivityCategory,
@@ -42,6 +43,7 @@ import type {
   MaintenanceEntry,
   OfflineOutboxItem,
   PageView,
+  VehicleLogRecord,
   PendingAdminChange,
   PendingIncomeSubmission,
   QuickEntryConfig,
@@ -96,7 +98,9 @@ import {
   saveIncomeCellCloud,
   saveOnboardingProfileCloud,
   saveVehicleDocCloud,
+  saveVehicleLogCloud,
   saveVehicleTrackingCloud,
+  makeVehicleLogKey,
   submitPendingAdminChangeCloud,
   submitPendingIncomeCloud,
   subscribeCloudBackups,
@@ -106,6 +110,7 @@ import {
   subscribeFleetWorkspace,
   subscribePendingAdminChangesCloud,
   subscribePendingIncomeCloud,
+  subscribeVehicleLogsCloud,
   updateAutoBackupConfigCloud,
   updateDueEntryCloud,
   updateFleetConfigCloud,
@@ -159,6 +164,7 @@ import { MaintenanceView } from './components/MaintenanceView';
 import { DueListView, type DuePersonRegistrationInput } from './components/DueListView';
 import { VehicleDocumentsPanel } from './components/VehicleDocumentsPanel';
 import { LiveTrackingView } from './components/LiveTrackingView';
+import { VehicleView } from './components/VehicleView';
 import { UsersView } from './components/UsersView';
 import { AdminView } from './components/AdminView';
 import { AdminLockGate } from './components/AdminLockGate';
@@ -366,6 +372,7 @@ const PAGE_TITLES: Record<PageView, string> = {
   due: 'Due List',
   docs: 'mParivahan',
   tracking: 'Live Tracking',
+  vehicle: 'Vehicle',
   users: 'Users',
   admin: 'Admin Panel',
 };
@@ -411,6 +418,7 @@ export default function App() {
   const [mt, setMt] = useState<MaintenanceEntry[]>([]);
   const [dueMap, setDueMap] = useState<Record<string, DueEntry[]>>({});
   const [docs, setDocs] = useState<Record<string, VehicleDocRecord>>({});
+  const [vehicleLogs, setVehicleLogs] = useState<Record<string, VehicleLogRecord>>({});
   const [memberRole, setMemberRole] = useState<UserRole>('viewer');
   const [memberAdminPanelAllowed, setMemberAdminPanelAllowed] = useState<boolean>(true);
   const [memberApprovalStatus, setMemberApprovalStatus] = useState<AccountApprovalStatus>('approved');
@@ -677,6 +685,7 @@ export default function App() {
         setNotifications([]);
         setPendingIncome([]);
         setCloudBackups([]);
+        setVehicleLogs({});
         notifHydratedRef.current = false;
         seenStreamIdsRef.current.clear();
         autoPromptAttemptedRef.current = false;
@@ -980,6 +989,7 @@ export default function App() {
     let unsubNotifs: (() => void) | null = null;
     let unsubPendingIncome: (() => void) | null = null;
     let unsubPendingAdmin: (() => void) | null = null;
+    let unsubVehicleLogs: (() => void) | null = null;
 
     const safeAsyncError = (err: Error) => {
       if (isLikelyNetworkOfflineError(err)) return;
@@ -1045,6 +1055,11 @@ export default function App() {
             (items) => setPendingAdminChanges(items),
             safeAsyncError
           );
+
+          unsubVehicleLogs = subscribeVehicleLogsCloud(
+            (nextLogs) => setVehicleLogs(nextLogs),
+            safeAsyncError
+          );
         };
 
         const stopWorkspaceListeners = () => {
@@ -1063,6 +1078,10 @@ export default function App() {
           if (unsubPendingAdmin) {
             unsubPendingAdmin();
             unsubPendingAdmin = null;
+          }
+          if (unsubVehicleLogs) {
+            unsubVehicleLogs();
+            unsubVehicleLogs = null;
           }
         };
 
@@ -1136,6 +1155,7 @@ export default function App() {
       if (unsubNotifs) unsubNotifs();
       if (unsubPendingIncome) unsubPendingIncome();
       if (unsubPendingAdmin) unsubPendingAdmin();
+      if (unsubVehicleLogs) unsubVehicleLogs();
     };
   }, [authReady, uid, emailVerified, realIsAdmin]);
 
@@ -3069,18 +3089,24 @@ export default function App() {
   const rawNavItems: {
     id: PageView;
     label: string;
-    icon: typeof LayoutDashboard;
+    icon: typeof LayoutDashboard | typeof SteeringWheelIcon;
     logoVariant?: ModuleLogoVariant;
     locked?: boolean;
   }[] = [
     { id: 'home', label: 'Dashboard', icon: LayoutDashboard, logoVariant: 'home' },
+    ...(isViewer
+      ? [{ id: 'vehicle' as const, label: 'Vehicle', icon: SteeringWheelIcon, logoVariant: 'vehicle' as const }]
+      : []),
     { id: 'inc', label: 'Income', icon: LayoutDashboard, logoVariant: 'inc', locked: isViewer },
     { id: 'rev', label: 'Revenue', icon: LayoutDashboard, logoVariant: 'rev', locked: isViewer },
     { id: 'mt', label: 'Maintenance', icon: LayoutDashboard, logoVariant: 'mt' },
     { id: 'due', label: 'Due List', icon: LayoutDashboard, logoVariant: 'due' },
     { id: 'docs', label: 'mParivahan', icon: LayoutDashboard, logoVariant: 'docs' },
     ...(!isViewer
-      ? [{ id: 'tracking' as const, label: 'Live Tracking', icon: MapPin, logoVariant: 'tracking' as const }]
+      ? [
+          { id: 'tracking' as const, label: 'Live Tracking', icon: MapPin, logoVariant: 'tracking' as const },
+          { id: 'vehicle' as const, label: 'Vehicle', icon: SteeringWheelIcon, logoVariant: 'vehicle' as const },
+        ]
       : []),
     ...(canManageUsers
       ? [{ id: 'users' as const, label: 'Users', icon: Users, logoVariant: 'users' as const }]
@@ -3537,6 +3563,35 @@ export default function App() {
 
           {page === 'tracking' && !isViewer && (
             <LiveTrackingView state={state} paceMix={paceMetrics.mix} />
+          )}
+
+          {page === 'vehicle' && (
+            <VehicleView
+              state={state}
+              vehicleLogs={vehicleLogs}
+              uid={effectiveUid || 'guest'}
+              isViewer={isViewer}
+              canEdit={canManageOps}
+              paceMix={paceMetrics.mix}
+              onSaveVehicleLog={async (vehicleName, patch) => {
+                await saveVehicleLogCloud(
+                  vehicleName,
+                  patch,
+                  vehicleLogs[makeVehicleLogKey(vehicleName)]
+                );
+                logActivity(
+                  patch.dayOverride
+                    ? `Updated Vehicle ${vehicleName} day record`
+                    : `Updated Vehicle ${vehicleName} details`,
+                  'admin',
+                  patch.dayOverride
+                    ? `${patch.dayOverride.ym} Day ${patch.dayOverride.day}`
+                    : patch.currentDriver
+                    ? `Driver: ${patch.currentDriver}`
+                    : undefined
+                );
+              }}
+            />
           )}
 
           {page === 'users' && canManageUsers && user && (

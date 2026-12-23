@@ -1,4 +1,4 @@
-export type PageView = 'home' | 'quick' | 'inc' | 'rev' | 'mt' | 'due' | 'docs' | 'tracking' | 'users' | 'admin';
+export type PageView = 'home' | 'vehicle' | 'quick' | 'inc' | 'rev' | 'mt' | 'due' | 'docs' | 'tracking' | 'users' | 'admin';
 
 export type UserRole = 'viewer' | 'manager' | 'owner';
 
@@ -53,6 +53,16 @@ export interface Vehicle {
   active?: boolean; // Controlled from Admin Panel (defaults to true)
   linkedGmail?: string; // Reference Gmail account holding tracker (e.g. JioTag)
   trackingUrl?: string; // Direct Google Find Hub / Google Maps device URL
+}
+
+export type VehicleDayStatus = 'full' | 'half' | 'leave' | 'extra';
+
+export interface VehicleLogRecord {
+  vehicleKey: string; // Matches Vehicle.n (e.g. '8087')
+  plateNumber?: string; // Full plate number (e.g. 'WB 25 A 8087')
+  ownerName?: string; // Vehicle owner name
+  currentDriver?: string; // Current assigned driver name
+  dayStatuses?: Record<string, Record<string, VehicleDayStatus>>; // YYYY-MM -> ("day" -> status)
 }
 
 export interface MaintenanceEntry {

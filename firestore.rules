@@ -248,6 +248,25 @@ service cloud.firestore {
         data.updatedAt is timestamp;
     }
 
+    function isValidVehicleLog(data, fleetId, vehicleKey) {
+      return data.keys().hasAll([
+          'vehicleKey', 'fleetId', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.keys().hasOnly([
+          'vehicleKey', 'fleetId', 'plateNumber', 'ownerName', 'currentDriver',
+          'dayStatuses', 'updatedBy', 'createdAt', 'updatedAt'
+        ]) &&
+        data.vehicleKey is string && data.vehicleKey == vehicleKey && data.vehicleKey.size() <= 64 &&
+        data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
+        (!('plateNumber' in data) || (data.plateNumber is string && data.plateNumber.size() <= 32)) &&
+        (!('ownerName' in data) || (data.ownerName is string && data.ownerName.size() <= 80)) &&
+        (!('currentDriver' in data) || (data.currentDriver is string && data.currentDriver.size() <= 80)) &&
+        (!('dayStatuses' in data) || (data.dayStatuses is map && data.dayStatuses.size() <= 120)) &&
+        data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid &&
+        data.createdAt is timestamp &&
+        data.updatedAt is timestamp;
+    }
+
     function isValidVehicleDocImage(data, fleetId, plateKey) {
       return data.keys().hasAll([
           'plateKey', 'fleetId', 'data', 'mimeType', 'byteSize', 'updatedBy', 'createdAt', 'updatedAt'
@@ -593,6 +612,28 @@ service cloud.firestore {
             'registrationDate', 'updatedDate', 'screenshot', 'hasImage', 'imageByteSize', 'items', 'updatedBy', 'updatedAt'
           ]);
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(plateKey) && isManagerOrAdmin(fleetId);
+      }
+
+      match /vehicleLogs/{vehicleKey} {
+        allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(vehicleKey) && (isAdmin() || isFleetMember(fleetId));
+        allow list: if isVerifiedUser() && (isAdmin() || isFleetMember(fleetId)) && existing().fleetId == fleetId;
+        allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(vehicleKey) &&
+          isValidVehicleLog(incoming(), fleetId, vehicleKey) &&
+          incoming().createdAt == request.time &&
+          incoming().updatedAt == request.time &&
+          exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
+          isManagerOrAdmin(fleetId);
+        allow update: if isVerifiedUser() && isValidId(fleetId) && isValidId(vehicleKey) &&
+          isValidVehicleLog(incoming(), fleetId, vehicleKey) &&
+          incoming().vehicleKey == existing().vehicleKey &&
+          incoming().fleetId == existing().fleetId &&
+          incoming().createdAt == existing().createdAt &&
+          incoming().updatedAt == request.time &&
+          isManagerOrAdmin(fleetId) &&
+          incoming().diff(existing()).affectedKeys().hasOnly([
+            'plateNumber', 'ownerName', 'currentDriver', 'dayStatuses', 'updatedBy', 'updatedAt'
+          ]);
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(vehicleKey) && isAdmin();
       }
 
       match /vehicleDocImages/{plateKey} {

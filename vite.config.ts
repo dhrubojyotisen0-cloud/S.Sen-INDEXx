@@ -1,6 +1,7 @@
 import tailwindcss from '@tailwindcss/vite';
 import react from '@vitejs/plugin-react';
 import {execSync} from 'child_process';
+import crypto from 'crypto';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
@@ -30,20 +31,97 @@ function formatVersionFromCount(totalCount: number): string {
   return `${pad2(major)}.${pad3(minor)}.${pad2(patch)}`;
 }
 
-// Read tracked version metadata (used when .git is absent, e.g. Google AI Studio sandbox)
+function computeWorkspaceSourceHash(rootDir: string): string | null {
+  try {
+    const hash = crypto.createHash('sha256');
+    const walk = (dirPath: string) => {
+      if (!fs.existsSync(dirPath)) return;
+      const entries = fs
+        .readdirSync(dirPath, {withFileTypes: true})
+        .sort((a, b) => a.name.localeCompare(b.name));
+      for (const entry of entries) {
+        if (entry.name.startsWith('.') || entry.name === 'node_modules' || entry.name === 'dist') {
+          continue;
+        }
+        const fullPath = path.join(dirPath, entry.name);
+        if (entry.isDirectory()) {
+          walk(fullPath);
+        } else if (entry.isFile()) {
+          const rel = path.relative(rootDir, fullPath).replace(/\\/g, '/');
+          hash.update(rel);
+          hash.update('\0');
+          hash.update(fs.readFileSync(fullPath));
+          hash.update('\0');
+        }
+      }
+    };
+
+    walk(path.join(rootDir, 'src'));
+    for (const singleFile of ['index.html', 'firestore.rules']) {
+      const fullPath = path.join(rootDir, singleFile);
+      if (fs.existsSync(fullPath) && fs.statSync(fullPath).isFile()) {
+        hash.update(singleFile);
+        hash.update('\0');
+        hash.update(fs.readFileSync(fullPath));
+        hash.update('\0');
+      }
+    }
+    return hash.digest('hex').slice(0, 16);
+  } catch {
+    return null;
+  }
+}
+
+// Read & auto-bump tracked version metadata whenever source files change (works without .git)
 function readTrackedVersionCount(): number {
-  const versionFile = path.resolve(import.meta.dirname, 'version.json');
+  const rootDir = import.meta.dirname;
+  const versionFile = path.resolve(rootDir, 'version.json');
+  let count = 24;
+  let savedHash: string | null = null;
+  let savedVersion: string | null = null;
+
   try {
     const raw = fs.readFileSync(versionFile, 'utf8');
-    const parsed = JSON.parse(raw) as {updateCount?: unknown};
-    const count = Number(parsed?.updateCount);
-    if (Number.isFinite(count) && count > 0) {
-      return Math.floor(count);
+    const parsed = JSON.parse(raw) as {
+      updateCount?: unknown;
+      sourceHash?: unknown;
+      version?: unknown;
+    };
+    const parsedCount = Number(parsed?.updateCount);
+    if (Number.isFinite(parsedCount) && parsedCount > 0) {
+      count = Math.floor(parsedCount);
+    }
+    if (typeof parsed?.sourceHash === 'string' && parsed.sourceHash.trim()) {
+      savedHash = parsed.sourceHash.trim();
+    }
+    if (typeof parsed?.version === 'string' && parsed.version.trim()) {
+      savedVersion = parsed.version.trim();
     }
   } catch {
-    // Fallback below if version.json is missing or unreadable
+    // Fallback to default count above if version.json is missing or unreadable
   }
-  return 18;
+
+  const currentHash = computeWorkspaceSourceHash(rootDir);
+  if (currentHash) {
+    const hashChanged = savedHash !== null && savedHash !== currentHash;
+    if (hashChanged) {
+      count += 1;
+    }
+    const nextVersion = formatVersionFromCount(count);
+    if (hashChanged || savedHash === null || savedVersion !== nextVersion) {
+      try {
+        fs.writeFileSync(
+          versionFile,
+          `${JSON.stringify({updateCount: count, version: nextVersion, sourceHash: currentHash}, null, 2)}\n`,
+          'utf8'
+        );
+      } catch {
+        // Ignore write failure in read-only sandboxes
+      }
+    }
+  }
+
+  return count;
 }
 
 function resolveAppVersionInfo(): {version: string; updateCount: number} {

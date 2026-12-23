@@ -144,6 +144,23 @@
       },
       "required": ["plateKey", "fleetId", "vehicle", "updatedDate", "items", "updatedBy", "createdAt", "updatedAt"]
     },
+    "VehicleLog": {
+      "title": "VehicleLog",
+      "description": "Driver-facing vehicle profile (full plate number, owner name, current driver) and Manager/Admin manual day status overrides (full/half/leave/extra). Zero rupee amounts stored.",
+      "type": "object",
+      "properties": {
+        "vehicleKey": { "type": "string", "maxLength": 64 },
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "plateNumber": { "type": "string", "maxLength": 32 },
+        "ownerName": { "type": "string", "maxLength": 80 },
+        "currentDriver": { "type": "string", "maxLength": 80 },
+        "dayStatuses": { "type": "object", "description": "Optional YYYY-MM keyed maps of day number ('1'-'31') to status ('full'|'half'|'leave'|'extra')." },
+        "updatedBy": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" },
+        "updatedAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["vehicleKey", "fleetId", "updatedBy", "createdAt", "updatedAt"]
+    },
     "VehicleDocImage": {
       "title": "VehicleDocImage",
       "description": "Separately stored mParivahan screenshot fetched strictly on-demand when a user opens the photo.",
@@ -324,6 +341,10 @@
     "/fleets/{fleetId}/vehicleDocs/{plateKey}": {
       "schema": { "$ref": "#/entities/VehicleDoc" },
       "description": "mParivahan scanned vehicle document records and metadata."
+    },
+    "/fleets/{fleetId}/vehicleLogs/{vehicleKey}": {
+      "schema": { "$ref": "#/entities/VehicleLog" },
+      "description": "Driver-facing vehicle profiles and Manager/Admin day attendance overrides (no rupee amounts)."
     },
     "/fleets/{fleetId}/vehicleDocImages/{plateKey}": {
       "schema": { "$ref": "#/entities/VehicleDocImage" },

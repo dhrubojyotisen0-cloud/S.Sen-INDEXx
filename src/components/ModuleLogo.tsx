@@ -12,6 +12,7 @@ export type ModuleLogoVariant =
   | 'quick'
   | 'backup'
   | 'users'
+  | 'vehicle'
   | 'admin';
 export type ModuleLogoSize = 'xs' | 'md' | 'lg';
 
@@ -535,6 +536,62 @@ export function ModuleLogo({
             <circle cx="18" cy="11.6" r="1.15" fill="#fef08a" />
             <circle cx="10.4" cy="13.6" r="0.9" fill={lerpHex('#bef264', '#fca5a5', paceMix)} />
             <circle cx="25.6" cy="13.6" r="0.9" fill={lerpHex('#bef264', '#fca5a5', paceMix)} />
+          </>
+        )}
+
+        {variant === 'vehicle' && (
+          <>
+            <defs>
+              <linearGradient id={`${uid}-sw-rim`} x1="6" y1="6" x2="30" y2="30" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor={lerpHex('#ecfccb', '#fef08a', paceMix * 0.4)} />
+                <stop offset="45%" stopColor={lerpHex('#84cc16', '#f59e0b', paceMix * 0.5)} />
+                <stop offset="100%" stopColor={lerpHex('#15803d', '#b91c1c', paceMix * 0.5)} />
+              </linearGradient>
+              <linearGradient id={`${uid}-sw-spoke`} x1="10" y1="13" x2="26" y2="27" gradientUnits="userSpaceOnUse">
+                <stop offset="0%" stopColor="#d9f99d" stopOpacity="0.92" />
+                <stop offset="100%" stopColor={lerpHex('#4ade80', '#fbbf24', paceMix * 0.45)} stopOpacity="0.88" />
+              </linearGradient>
+            </defs>
+            {/* Outer 4-wheeler steering wheel rim */}
+            <circle
+              cx="18"
+              cy="18"
+              r="11.2"
+              fill="none"
+              stroke={`url(#${uid}-sw-rim)`}
+              strokeWidth="3.8"
+            />
+            {/* Inner rim bevel highlight */}
+            <circle
+              cx="18"
+              cy="18"
+              r="11.2"
+              fill="none"
+              stroke="#fefce8"
+              strokeOpacity="0.32"
+              strokeWidth="1"
+            />
+            {/* Top 12 o'clock centering stripe */}
+            <rect x="16.9" y="5.1" width="2.2" height="3.6" rx="1.1" fill="#facc15" />
+            {/* 3-spoke sculpted T-arms */}
+            <path
+              d="M7.6 16.4c3.1-.9 6.6-1.3 10.4-1.3s7.3.4 10.4 1.3l-.6 3.5c-2.8-.6-5.7-.9-8-.4l-.2 9.2h-3.2l-.2-9.2c-2.3-.5-5.2-.2-8 .4l-.6-3.5z"
+              fill={`url(#${uid}-sw-spoke)`}
+              stroke="#14532d"
+              strokeOpacity="0.45"
+              strokeWidth="0.7"
+              strokeLinejoin="round"
+            />
+            {/* Center horn boss */}
+            <circle
+              cx="18"
+              cy="18.2"
+              r="4.2"
+              fill="#0c1206"
+              stroke={`url(#${uid}-sw-rim)`}
+              strokeWidth="1.5"
+            />
+            <circle cx="18" cy="18.2" r="1.8" fill={lerpHex('#a3e635', '#f59e0b', paceMix * 0.4)} />
           </>
         )}
       </svg>

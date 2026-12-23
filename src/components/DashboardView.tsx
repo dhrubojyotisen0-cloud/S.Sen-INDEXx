@@ -233,6 +233,15 @@ export function DashboardView({
   const isAdminPanelUnlocked = canAccessAdmin ?? isAdmin;
   const showLockedAdminCard = adminCardLocked ?? (isViewer || isManager);
 
+  const vehicleCard = {
+    id: 'vehicle' as const,
+    title: 'Vehicle',
+    stat: isViewer
+      ? 'Check your driving days, half days, leave & extra total'
+      : 'Driver attendance, current driver & extra total record',
+    spanFull: isViewer,
+  };
+
   const rawModules: {
     id: PageView & ModuleLogoVariant;
     title: string;
@@ -241,6 +250,7 @@ export function DashboardView({
     spanFull?: boolean;
     locked?: boolean;
   }[] = [
+    ...(isViewer ? [vehicleCard] : []),
     ...(isAdminPanelUnlocked && !showLockedAdminCard
       ? [
           {
@@ -311,6 +321,7 @@ export function DashboardView({
             title: 'Live Tracking',
             stat: `${linkedTrackingCount} Vehicle${linkedTrackingCount === 1 ? '' : 's'} Linked`,
           },
+          { ...vehicleCard, spanFull: true },
         ]
       : []),
     ...(showLockedAdminCard

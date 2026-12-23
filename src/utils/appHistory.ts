@@ -12,6 +12,7 @@ interface OverlayEntry {
 
 export const VALID_APP_PAGES: readonly PageView[] = [
   'home',
+  'vehicle',
   'quick',
   'inc',
   'rev',
