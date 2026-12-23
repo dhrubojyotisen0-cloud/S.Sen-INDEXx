@@ -76,6 +76,8 @@ function deriveDayStatus(
   return { status: 'half', isManual: false, extraAmount: 0 };
 }
 
+const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
+
 const STATUS_META: Record<
   VehicleDayStatus,
   {
@@ -84,43 +86,48 @@ const STATUS_META: Record<
     tileCls: string;
     pillCls: string;
     barCls: string;
+    dotCls: string;
   }
 > = {
   full: {
     label: 'Full Day',
     short: 'F',
     tileCls:
-      'border-emerald-500/50 bg-emerald-500/18 text-emerald-800 dark:text-emerald-200',
+      'border-emerald-500/70 bg-emerald-500/25 text-emerald-950 dark:border-emerald-400/60 dark:bg-emerald-500/30 dark:text-emerald-50',
     pillCls:
-      'border-emerald-500/40 bg-emerald-500/15 text-emerald-700 dark:text-emerald-200',
+      'border-emerald-500/45 bg-emerald-500/18 text-emerald-800 dark:text-emerald-200',
     barCls: 'bg-emerald-500',
+    dotCls: 'bg-emerald-500',
   },
   extra: {
     label: 'Extra',
     short: 'E',
     tileCls:
-      'border-lime-500/60 bg-lime-400/22 text-lime-900 dark:text-lime-200 shadow-[0_0_12px_rgba(163,230,53,0.2)]',
+      'border-green-800 bg-green-800 text-white shadow-[0_2px_10px_rgba(22,101,52,0.45)] dark:border-green-600 dark:bg-green-900 dark:text-green-50',
     pillCls:
-      'border-lime-500/50 bg-lime-500/15 text-lime-800 dark:text-lime-200',
-    barCls: 'bg-lime-400',
+      'border-green-700/70 bg-green-800/20 text-green-900 dark:border-green-500/60 dark:bg-green-900/70 dark:text-green-100',
+    barCls: 'bg-green-800 dark:bg-green-700',
+    dotCls: 'bg-green-800 dark:bg-green-700',
   },
   half: {
     label: 'Half Day',
     short: 'H',
     tileCls:
-      'border-amber-500/50 bg-amber-500/18 text-amber-800 dark:text-amber-200',
+      'border-yellow-500/80 bg-yellow-400/35 text-yellow-950 dark:border-yellow-400/70 dark:bg-yellow-400/30 dark:text-yellow-50',
     pillCls:
-      'border-amber-500/40 bg-amber-500/15 text-amber-700 dark:text-amber-200',
-    barCls: 'bg-amber-400',
+      'border-yellow-500/55 bg-yellow-400/22 text-yellow-900 dark:text-yellow-200',
+    barCls: 'bg-yellow-400',
+    dotCls: 'bg-yellow-400',
   },
   leave: {
     label: 'Leave / Off',
     short: 'L',
     tileCls:
-      'border-rose-500/45 bg-rose-500/14 text-rose-700 dark:text-rose-200',
+      'border-red-500/70 bg-red-500/22 text-red-900 dark:border-red-500/60 dark:bg-red-500/30 dark:text-red-50',
     pillCls:
-      'border-rose-500/40 bg-rose-500/15 text-rose-700 dark:text-rose-200',
-    barCls: 'bg-rose-500',
+      'border-red-500/45 bg-red-500/18 text-red-800 dark:text-red-200',
+    barCls: 'bg-red-500',
+    dotCls: 'bg-red-500',
   },
 };
 
@@ -614,8 +621,8 @@ export function VehicleView({
               </div>
             </div>
 
-            <div className="glass-panel rounded-2xl p-4 space-y-1 border-amber-500/25">
-              <div className="flex items-center gap-1.5 text-amber-600 dark:text-amber-300 text-xs font-semibold">
+            <div className="glass-panel rounded-2xl p-4 space-y-1 border-yellow-500/35">
+              <div className="flex items-center gap-1.5 text-yellow-700 dark:text-yellow-300 text-xs font-semibold">
                 <Clock className="h-3.5 w-3.5" />
                 <span>Half Days</span>
               </div>
@@ -624,8 +631,8 @@ export function VehicleView({
               </div>
             </div>
 
-            <div className="glass-panel rounded-2xl p-4 space-y-1 border-rose-500/25">
-              <div className="flex items-center gap-1.5 text-rose-600 dark:text-rose-300 text-xs font-semibold">
+            <div className="glass-panel rounded-2xl p-4 space-y-1 border-red-500/30">
+              <div className="flex items-center gap-1.5 text-red-600 dark:text-red-300 text-xs font-semibold">
                 <XCircle className="h-3.5 w-3.5" />
                 <span>Leave / Off</span>
               </div>
@@ -634,8 +641,8 @@ export function VehicleView({
               </div>
             </div>
 
-            <div className="glass-panel rounded-2xl p-4 space-y-1 border-lime-500/30">
-              <div className="flex items-center gap-1.5 text-lime-700 dark:text-lime-300 text-xs font-semibold">
+            <div className="glass-panel rounded-2xl p-4 space-y-1 border-green-800/40 dark:border-green-600/45">
+              <div className="flex items-center gap-1.5 text-green-800 dark:text-green-300 text-xs font-semibold">
                 <Sparkles className="h-3.5 w-3.5" />
                 <span>Extra</span>
               </div>
@@ -643,7 +650,7 @@ export function VehicleView({
                 ₹{formatCurrency(monthStats.extraTotalAmount)}
               </div>
               {monthStats.extraCount > 0 && (
-                <p className="text-[10px] font-semibold text-lime-700/80 dark:text-lime-300/80 leading-none">
+                <p className="text-[10px] font-semibold text-green-800/80 dark:text-green-300/80 leading-none">
                   {monthStats.extraCount} day{monthStats.extraCount === 1 ? '' : 's'}
                 </p>
               )}
@@ -664,7 +671,7 @@ export function VehicleView({
                 <>
                   {monthStats.extraCount > 0 && (
                     <div
-                      className="h-full bg-lime-400 transition-all duration-500"
+                      className={`h-full transition-all duration-500 ${STATUS_META.extra.barCls}`}
                       style={{
                         width: `${(monthStats.extraCount / monthStats.totalElapsed) * 100}%`,
                       }}
@@ -672,7 +679,7 @@ export function VehicleView({
                   )}
                   {monthStats.regularFullCount > 0 && (
                     <div
-                      className="h-full bg-emerald-500 transition-all duration-500"
+                      className={`h-full transition-all duration-500 ${STATUS_META.full.barCls}`}
                       style={{
                         width: `${(monthStats.regularFullCount / monthStats.totalElapsed) * 100}%`,
                       }}
@@ -680,7 +687,7 @@ export function VehicleView({
                   )}
                   {monthStats.halfCount > 0 && (
                     <div
-                      className="h-full bg-amber-400 transition-all duration-500"
+                      className={`h-full transition-all duration-500 ${STATUS_META.half.barCls}`}
                       style={{
                         width: `${(monthStats.halfCount / monthStats.totalElapsed) * 100}%`,
                       }}
@@ -688,7 +695,7 @@ export function VehicleView({
                   )}
                   {monthStats.leaveCount > 0 && (
                     <div
-                      className="h-full bg-rose-500 transition-all duration-500"
+                      className={`h-full transition-all duration-500 ${STATUS_META.leave.barCls}`}
                       style={{
                         width: `${(monthStats.leaveCount / monthStats.totalElapsed) * 100}%`,
                       }}
@@ -700,36 +707,64 @@ export function VehicleView({
 
             <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11px] font-medium text-slate-600 dark:text-slate-300">
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-emerald-500" />
+                <span className={`h-2.5 w-2.5 rounded-full ${STATUS_META.full.dotCls}`} />
                 Full
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-lime-400" />
+                <span className={`h-2.5 w-2.5 rounded-full ${STATUS_META.extra.dotCls}`} />
                 Extra
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-amber-400" />
+                <span className={`h-2.5 w-2.5 rounded-full ${STATUS_META.half.dotCls}`} />
                 Half
               </span>
               <span className="inline-flex items-center gap-1.5">
-                <span className="h-2.5 w-2.5 rounded-full bg-rose-500" />
+                <span className={`h-2.5 w-2.5 rounded-full ${STATUS_META.leave.dotCls}`} />
                 Leave
               </span>
             </div>
           </div>
 
-          {/* Easy Day-by-Day Attendance Grid */}
+          {/* Proper 7-Column Weekday Calendar (Color-Coded Dates Only) */}
           <div className="glass-panel rounded-2xl p-4 sm:p-5 space-y-3">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                Daily Record ({formatYmTitle(monthYm)})
+                {formatYmTitle(monthYm)}
               </h3>
               <span className="text-[11px] text-slate-500 dark:text-slate-400">
-                {canEdit ? 'Tap any date to update status' : 'Tap any date to view status'}
+                {canEdit ? 'Tap any date to update status' : 'Tap any date to view details'}
               </span>
             </div>
 
-            <div className="grid grid-cols-5 sm:grid-cols-7 gap-2">
+            {/* Weekday Header Row */}
+            <div className="grid grid-cols-7 gap-1.5 sm:gap-2 text-center">
+              {WEEKDAYS.map((wd, idx) => (
+                <div
+                  key={wd}
+                  className={`py-1 text-[10px] sm:text-[11px] font-bold uppercase tracking-wider ${
+                    idx === 0
+                      ? 'text-red-500/85 dark:text-red-400/90'
+                      : idx === 6
+                      ? 'text-slate-500 dark:text-slate-400'
+                      : 'text-slate-600 dark:text-slate-300'
+                  }`}
+                >
+                  {wd}
+                </div>
+              ))}
+            </div>
+
+            {/* Aligned Month Grid (Date Numbers Only, Pure Color Coding) */}
+            <div className="grid grid-cols-7 gap-1.5 sm:gap-2">
+              {Array.from({
+                length: (() => {
+                  const [yr, mo] = monthYm.split('-').map(Number);
+                  return new Date(yr, (mo || 1) - 1, 1).getDay();
+                })(),
+              }).map((_, padIdx) => (
+                <div key={`pad-${padIdx}`} className="aspect-square" aria-hidden="true" />
+              ))}
+
               {monthStats.days.map((item) => {
                 const isSelected = selectedDay === item.day;
                 const meta = STATUS_META[item.status];
@@ -738,35 +773,55 @@ export function VehicleView({
                     key={item.day}
                     type="button"
                     disabled={item.isFuture && !canEdit}
+                    aria-label={`${String(item.day).padStart(2, '0')} ${formatYmTitle(monthYm)} — ${
+                      item.isFuture ? 'Upcoming' : meta.label
+                    }`}
                     onClick={() => setSelectedDay(item.day)}
-                    className={`rounded-xl border px-1 py-2.5 text-center transition-all cursor-pointer disabled:opacity-35 disabled:cursor-default ${
+                    className={`aspect-square flex items-center justify-center rounded-xl border text-center transition-all cursor-pointer disabled:opacity-35 disabled:cursor-default ${
                       item.isFuture
                         ? 'border-slate-200 dark:border-slate-800 bg-slate-100/50 dark:bg-white/[0.03] text-slate-400'
                         : meta.tileCls
-                    } ${isSelected ? 'ring-2 ring-lime-400 scale-[1.03]' : ''}`}
+                    } ${isSelected ? 'ring-2 ring-white dark:ring-lime-300 scale-[1.06] z-10' : ''}`}
                   >
-                    <div className="font-mono text-xs font-extrabold leading-none">
-                      {String(item.day).padStart(2, '0')}
-                    </div>
-                    <div className="text-[10px] font-bold mt-1 leading-none">
-                      {item.isFuture
-                        ? '—'
-                        : item.extraAmount > 0
-                        ? `+${item.extraAmount}`
-                        : meta.short}
-                    </div>
+                    <span className="font-mono text-xs sm:text-sm font-extrabold leading-none tabular-nums">
+                      {item.day}
+                    </span>
                   </button>
                 );
               })}
+            </div>
+
+            {/* Compact Color Legend Below Calendar */}
+            <div className="flex flex-wrap items-center justify-center gap-x-4 gap-y-2 pt-2 border-t border-slate-200/70 dark:border-white/10 text-[11px] font-semibold text-slate-700 dark:text-slate-300">
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`h-3 w-3 rounded-sm ${STATUS_META.full.dotCls}`} />
+                Full
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`h-3 w-3 rounded-sm ${STATUS_META.extra.dotCls}`} />
+                Extra
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`h-3 w-3 rounded-sm ${STATUS_META.half.dotCls}`} />
+                Half
+              </span>
+              <span className="inline-flex items-center gap-1.5">
+                <span className={`h-3 w-3 rounded-sm ${STATUS_META.leave.dotCls}`} />
+                Leave
+              </span>
             </div>
 
             {/* Selected Day Read-Only Status Bar or Manager/Admin Editor */}
             {selectedDayItem && (
               <div className="mt-3 rounded-xl border border-slate-300/80 dark:border-slate-700 bg-white/75 dark:bg-slate-950/60 p-3.5 space-y-2.5">
                 <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <span className="font-mono text-sm font-bold text-slate-900 dark:text-white">
-                      {String(selectedDayItem.day).padStart(2, '0')} {formatYmTitle(monthYm)}
+                      {(() => {
+                        const [yr, mo] = monthYm.split('-').map(Number);
+                        const wd = WEEKDAYS[new Date(yr, (mo || 1) - 1, selectedDayItem.day).getDay()];
+                        return `${wd}, ${String(selectedDayItem.day).padStart(2, '0')} ${formatYmTitle(monthYm)}`;
+                      })()}
                     </span>
                     <span
                       className={`rounded-full border px-2 py-0.5 text-[11px] font-bold ${
@@ -780,7 +835,7 @@ export function VehicleView({
                         : STATUS_META[selectedDayItem.status].label}
                     </span>
                     {!selectedDayItem.isFuture && selectedDayItem.extraAmount > 0 && (
-                      <span className="rounded-full border border-lime-500/50 bg-lime-500/15 px-2 py-0.5 text-[11px] font-mono font-bold text-lime-800 dark:text-lime-200">
+                      <span className="rounded-full border border-green-700/60 bg-green-800/15 px-2 py-0.5 text-[11px] font-mono font-bold text-green-900 dark:bg-green-900/60 dark:text-green-100">
                         +₹{formatCurrency(selectedDayItem.extraAmount)}
                       </span>
                     )}
