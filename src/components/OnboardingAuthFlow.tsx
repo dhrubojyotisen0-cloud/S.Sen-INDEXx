@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import {
   RecaptchaVerifier,
   signInWithPhoneNumber,
@@ -57,14 +57,6 @@ function AppleGlyph({ className = 'h-4 w-4' }: { className?: string }) {
       <path d="M16.365 1.43c0 1.14-.42 2.21-1.11 3.01-.75.86-1.97 1.53-3.13 1.44-.14-1.1.38-2.26 1.07-3.04.76-.86 2.07-1.49 3.17-1.41Zm4.09 16.59c-.54 1.24-.8 1.79-1.49 2.89-.97 1.53-2.34 3.44-4.03 3.46-1.51.02-1.9-.98-3.95-.97-2.05.01-2.48.99-3.99.97-1.69-.02-2.99-1.74-3.96-3.27-2.71-4.27-2.99-9.29-1.32-11.96 1.18-1.89 3.05-3 4.81-3 1.79 0 2.92.99 4.4.99 1.44 0 2.31-.99 4.38-.99 1.57 0 3.23.86 4.41 2.34-3.87 2.12-3.24 7.64.74 9.54Z" />
     </svg>
   );
-}
-
-function detectPlatform(): 'android' | 'ios' | 'desktop' {
-  if (typeof navigator === 'undefined') return 'desktop';
-  const ua = navigator.userAgent || '';
-  if (/iphone|ipad|ipod/i.test(ua)) return 'ios';
-  if (/android/i.test(ua)) return 'android';
-  return 'desktop';
 }
 
 function formatIndianPhoneDisplay(digits10: string): string {
@@ -165,7 +157,6 @@ export function OnboardingAuthFlow({
   onCompleteOnboarding,
   onSwitchAccount,
 }: OnboardingAuthFlowProps) {
-  const platform = useMemo(() => detectPlatform(), []);
 
   // Sign-in step state (Step 1: Choose method, Step 2: Phone OTP verification)
   const [signinStep, setSigninStep] = useState<'methods' | 'otp'>('methods');
@@ -587,12 +578,12 @@ export function OnboardingAuthFlow({
     </div>
   );
 
-  const orderedCards =
-    platform === 'ios'
-      ? [renderAppleCard(true), renderGmailCard(false), renderPhoneCard(false)]
-      : platform === 'android'
-        ? [renderPhoneCard(true), renderGmailCard(false), renderAppleCard(false)]
-        : [renderGmailCard(true), renderPhoneCard(false), renderAppleCard(false)];
+  // Fixed serial order on all devices: 1. Gmail -> 2. iPhone (Apple ID) -> 3. Android Phone (SMS OTP)
+  const orderedCards = [
+    renderGmailCard(true),
+    renderAppleCard(false),
+    renderPhoneCard(false),
+  ];
 
   return (
     <div className="relative glass-canvas min-h-screen min-h-[100svh] min-h-[100dvh] w-full flex flex-col items-center justify-between px-4 pt-5 pb-[max(1rem,calc(env(safe-area-inset-bottom)+0.75rem))] text-slate-900 dark:text-slate-100 overflow-x-hidden">

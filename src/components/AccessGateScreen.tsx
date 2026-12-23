@@ -1,5 +1,13 @@
 import { useEffect, useState } from 'react';
-import { Clock, LogOut, ShieldBan, ShieldCheck, UserCheck } from 'lucide-react';
+import {
+  Clock,
+  Loader2,
+  LogOut,
+  Send,
+  ShieldCheck,
+  UserCheck,
+  Wrench,
+} from 'lucide-react';
 import type { AccountApprovalStatus } from '../types/fleet';
 import { ApnaAutoLogo, ApnaAutoWordmark } from './ApnaAutoBrand';
 
@@ -22,6 +30,9 @@ interface AccessGateScreenProps {
   userName: string;
   contactLabel: string;
   requestedAtMs?: number | null;
+  needsReRequest?: boolean;
+  requestingApproval?: boolean;
+  onRequestApproval?: () => void;
   paceMix: number;
   onSignOut: () => void;
 }
@@ -31,21 +42,27 @@ export function AccessGateScreen({
   userName,
   contactLabel,
   requestedAtMs,
+  needsReRequest = false,
+  requestingApproval = false,
+  onRequestApproval,
   paceMix,
   onSignOut,
 }: AccessGateScreenProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
 
   useEffect(() => {
-    if (status !== 'pending') return;
+    if (status !== 'pending' || needsReRequest) return;
     const t = window.setInterval(() => setNowMs(Date.now()), 1000);
     return () => window.clearInterval(t);
-  }, [status]);
+  }, [status, needsReRequest]);
 
   const startMs = requestedAtMs && requestedAtMs > 0 ? requestedAtMs : nowMs;
   const deadlineMs = startMs + APPROVAL_WINDOW_MS;
   const remainingMs = Math.max(0, deadlineMs - nowMs);
-  const progressPct = Math.min(100, Math.max(0, ((APPROVAL_WINDOW_MS - remainingMs) / APPROVAL_WINDOW_MS) * 100));
+  const progressPct = Math.min(
+    100,
+    Math.max(0, ((APPROVAL_WINDOW_MS - remainingMs) / APPROVAL_WINDOW_MS) * 100)
+  );
   const timer = formatCountdown(remainingMs);
   const isExpired = remainingMs === 0;
 
@@ -65,62 +82,88 @@ export function AccessGateScreen({
 
             <div className="space-y-1.5">
               <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
-                Waiting for Admin Approval
+                {needsReRequest ? 'Approval Required' : 'Waiting for Admin Approval'}
               </h1>
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Hello <span className="font-bold text-slate-900 dark:text-white">{userName}</span>, your request has been sent to the Admin. You will get access as soon as your account role is approved.
+                {needsReRequest ? (
+                  <>
+                    Hello <span className="font-bold text-slate-900 dark:text-white">{userName}</span>, your account has been removed from <span className="font-bold text-slate-900 dark:text-white">APNA AUTO</span>. You need fresh Admin approval before entering the app again.
+                  </>
+                ) : (
+                  <>
+                    Hello <span className="font-bold text-slate-900 dark:text-white">{userName}</span>, your request has been sent to the Admin. You will get access as soon as your account role is approved.
+                  </>
+                )}
               </p>
             </div>
 
-            {/* Live 24-Hour Countdown Timer */}
-            <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4 space-y-3">
-              <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
-                <span>Approval Window</span>
-                <span>{isExpired ? 'Pending Review' : '24 Hours'}</span>
-              </div>
-
-              {isExpired ? (
-                <p className="text-sm font-bold text-amber-800 dark:text-amber-200 py-1">
-                  Still waiting for Admin review
-                </p>
-              ) : (
-                <div className="flex items-center justify-center gap-2 font-mono">
-                  <div className="min-w-[58px] rounded-xl border border-amber-400/25 bg-white/75 dark:bg-black/30 py-2">
-                    <div className="text-2xl font-extrabold text-slate-900 dark:text-white leading-none">
-                      {timer.h}
-                    </div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-1">
-                      Hrs
-                    </div>
-                  </div>
-                  <span className="text-lg font-extrabold text-amber-500">:</span>
-                  <div className="min-w-[58px] rounded-xl border border-amber-400/25 bg-white/75 dark:bg-black/30 py-2">
-                    <div className="text-2xl font-extrabold text-slate-900 dark:text-white leading-none">
-                      {timer.m}
-                    </div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-1">
-                      Min
-                    </div>
-                  </div>
-                  <span className="text-lg font-extrabold text-amber-500">:</span>
-                  <div className="min-w-[58px] rounded-xl border border-amber-400/25 bg-white/75 dark:bg-black/30 py-2">
-                    <div className="text-2xl font-extrabold text-slate-900 dark:text-white leading-none">
-                      {timer.s}
-                    </div>
-                    <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-1">
-                      Sec
-                    </div>
-                  </div>
+            {needsReRequest ? (
+              onRequestApproval ? (
+                <button
+                  type="button"
+                  disabled={requestingApproval}
+                  onClick={onRequestApproval}
+                  className="glass-btn-accent inline-flex w-full items-center justify-center gap-2 rounded-xl px-4 py-3 text-sm font-bold text-[#0c1206] transition-all cursor-pointer disabled:opacity-60"
+                >
+                  {requestingApproval ? (
+                    <Loader2 className="h-4 w-4 animate-spin" />
+                  ) : (
+                    <Send className="h-4 w-4" />
+                  )}
+                  <span>{requestingApproval ? 'Sending Request...' : 'Request Approval Again'}</span>
+                </button>
+              ) : null
+            ) : (
+              /* Live 24-Hour Countdown Timer */
+              <div className="rounded-2xl border border-amber-400/30 bg-amber-500/10 p-4 space-y-3">
+                <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                  <span>Approval Window</span>
+                  <span>{isExpired ? 'Pending Review' : '24 Hours'}</span>
                 </div>
-              )}
 
-              <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/10">
-                <div
-                  className="h-full rounded-full bg-amber-400 transition-all duration-700"
-                  style={{ width: `${Math.max(4, progressPct)}%` }}
-                />
+                {isExpired ? (
+                  <p className="text-sm font-bold text-amber-800 dark:text-amber-200 py-1">
+                    Still waiting for Admin review
+                  </p>
+                ) : (
+                  <div className="flex items-center justify-center gap-2 font-mono">
+                    <div className="min-w-[58px] rounded-xl border border-amber-400/25 bg-white/75 dark:bg-black/30 py-2">
+                      <div className="text-2xl font-extrabold text-slate-900 dark:text-white leading-none">
+                        {timer.h}
+                      </div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-1">
+                        Hrs
+                      </div>
+                    </div>
+                    <span className="text-lg font-extrabold text-amber-500">:</span>
+                    <div className="min-w-[58px] rounded-xl border border-amber-400/25 bg-white/75 dark:bg-black/30 py-2">
+                      <div className="text-2xl font-extrabold text-slate-900 dark:text-white leading-none">
+                        {timer.m}
+                      </div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-1">
+                        Min
+                      </div>
+                    </div>
+                    <span className="text-lg font-extrabold text-amber-500">:</span>
+                    <div className="min-w-[58px] rounded-xl border border-amber-400/25 bg-white/75 dark:bg-black/30 py-2">
+                      <div className="text-2xl font-extrabold text-slate-900 dark:text-white leading-none">
+                        {timer.s}
+                      </div>
+                      <div className="text-[10px] font-semibold uppercase tracking-wide text-slate-500 dark:text-slate-400 mt-1">
+                        Sec
+                      </div>
+                    </div>
+                  </div>
+                )}
+
+                <div className="h-1.5 w-full overflow-hidden rounded-full bg-slate-900/10 dark:bg-white/10">
+                  <div
+                    className="h-full rounded-full bg-amber-400 transition-all duration-700"
+                    style={{ width: `${Math.max(4, progressPct)}%` }}
+                  />
+                </div>
               </div>
-            </div>
+            )}
 
             <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/55 dark:bg-white/[0.04] px-3.5 py-2.5 text-left flex items-center gap-2.5">
               <UserCheck className="h-4 w-4 shrink-0 text-lime-600 dark:text-lime-300" />
@@ -140,22 +183,36 @@ export function AccessGateScreen({
             </div>
           </>
         ) : (
+          /* Blocked Users See App Under Maintenance (NO timer, NO block mention) */
           <>
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-rose-500/40 bg-rose-500/15 text-rose-600 dark:text-rose-300 shadow-[0_0_24px_rgba(244,63,94,0.2)]">
-              <ShieldBan className="h-7 w-7" />
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl border border-amber-500/40 bg-amber-500/15 text-amber-600 dark:text-amber-300 shadow-[0_0_24px_rgba(245,158,11,0.22)]">
+              <Wrench className="h-7 w-7" />
             </div>
 
             <div className="space-y-1.5">
               <h1 className="text-xl font-extrabold text-slate-900 dark:text-white">
-                Account Deactivated
+                App Under Maintenance
               </h1>
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                Your access to <span className="font-bold text-slate-900 dark:text-white">APNA AUTO</span> has been paused or blocked by the Admin. Please contact the Admin if you need access restored.
+                We&apos;re currently fixing a temporary system issue and updating <span className="font-bold text-slate-900 dark:text-white">APNA AUTO</span>. The app is temporarily closed during this maintenance period.
               </p>
             </div>
 
-            <div className="rounded-xl border border-rose-500/25 bg-rose-500/10 px-3.5 py-2.5 text-left">
-              <p className="text-[11px] font-semibold text-rose-700 dark:text-rose-300">
+            <div className="rounded-2xl border border-amber-500/30 bg-amber-500/10 p-4 space-y-2">
+              <div className="inline-flex items-center justify-center gap-2 text-xs font-bold uppercase tracking-wider text-amber-700 dark:text-amber-300">
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-amber-400 animate-pulse shrink-0"
+                />
+                <span>Maintenance Period Active</span>
+              </div>
+              <p className="text-[11px] text-slate-600 dark:text-slate-300 leading-relaxed">
+                Services are temporarily unavailable right now. Please check back later once maintenance is complete.
+              </p>
+            </div>
+
+            <div className="rounded-xl border border-slate-900/10 dark:border-white/10 bg-white/55 dark:bg-white/[0.04] px-3.5 py-2.5 text-left">
+              <p className="text-[11px] font-semibold text-slate-500 dark:text-slate-400">
                 Account
               </p>
               <p className="text-xs font-bold text-slate-900 dark:text-white truncate mt-0.5">

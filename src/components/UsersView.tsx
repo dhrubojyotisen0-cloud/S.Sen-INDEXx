@@ -1104,20 +1104,20 @@ export function UsersView({
         )}
       </Modal>
 
-      {/* Permanent Removal Confirmation Modal (Data Is Always Preserved) */}
+      {/* Admin Approval Required to Remove User (Data Is Always Preserved) */}
       <Modal
         open={Boolean(removeTarget)}
         onClose={() => setRemoveTarget(null)}
-        title="Permanently Remove User"
+        title="Admin Approval Required · Remove Account"
       >
         {removeTarget && (
           <div className="space-y-4">
             <div className="rounded-xl border border-rose-500/35 bg-rose-500/10 p-4 space-y-1.5">
               <p className="text-sm font-bold text-rose-800 dark:text-rose-200">
-                Remove {removeTarget.displayName} from APNA AUTO?
+                Approve full removal of {removeTarget.displayName}?
               </p>
               <p className="text-xs text-rose-700/90 dark:text-rose-200/85 leading-relaxed">
-                Their access to the app will be permanently revoked. If they sign in again later, they will start locked on the Waiting for Admin Approval screen.
+                This account will be completely removed from active users immediately. If they open or sign in again (whether Owner, Manager, or View Only), they will be sent straight to the Waiting for Admin Approval page with zero access until Admin approves them again.
               </p>
             </div>
             <div className="rounded-xl border border-emerald-500/30 bg-emerald-500/10 p-3.5 text-xs text-emerald-800 dark:text-emerald-200 leading-relaxed">
@@ -1140,7 +1140,7 @@ export function UsersView({
                 className="inline-flex items-center gap-1.5 rounded-xl bg-rose-600 hover:bg-rose-700 px-4 py-2 text-xs font-bold text-white cursor-pointer"
               >
                 <Trash2 className="h-3.5 w-3.5" />
-                <span>Remove Permanently</span>
+                <span>Approve &amp; Remove</span>
               </button>
             </div>
           </div>

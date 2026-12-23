@@ -417,16 +417,18 @@ export async function ensureWorkspaceAndJoin(
     void appendMemberActivityDoc(user.uid, 'auth', 'Signed in / Opened APNA AUTO');
   };
 
-  // Fast path: check Firestore local IndexedDB cache first (~2ms) so app launch is never blocked
-  try {
-    const cachedSnap = await getDocFromCache(memberRef);
-    if (cachedSnap.exists()) {
-      const data = cachedSnap.data();
-      syncExistingMemberInBackground(data);
-      return { isNewMember: data.onboardingCompleted === false };
+  // Use IndexedDB cache shortcut only while offline so removed users always check the server when online
+  if (typeof navigator !== 'undefined' && !navigator.onLine) {
+    try {
+      const cachedSnap = await getDocFromCache(memberRef);
+      if (cachedSnap.exists()) {
+        const data = cachedSnap.data();
+        return { isNewMember: data.onboardingCompleted === false };
+      }
+    } catch {
+      // Cache miss offline
     }
-  } catch {
-    // Cache miss — fall back to server check for first-time setup
+    return { isNewMember: false };
   }
 
   let memberSnap;
@@ -656,6 +658,7 @@ export function subscribeCurrentMemberAccess(
   uid: string,
   userEmail: string | null | undefined,
   onAccess: (access: {
+    exists: boolean;
     role: UserRole;
     adminPanelAllowed: boolean;
     onboardingCompleted: boolean;
@@ -673,6 +676,7 @@ export function subscribeCurrentMemberAccess(
       if (!snap.exists()) {
         const isPrimary = userEmail ? userEmail.trim().toLowerCase() === ADMIN_EMAIL : false;
         onAccess({
+          exists: false,
           role: normalizeUserRole('viewer', userEmail),
           adminPanelAllowed: true,
           onboardingCompleted: true,
@@ -691,6 +695,7 @@ export function subscribeCurrentMemberAccess(
           ? d.approvalRequestedAtMs
           : joinedMs;
       onAccess({
+        exists: true,
         role: normalizeUserRole(d.role, resolvedEmail),
         adminPanelAllowed: isPrimary ? true : d.adminPanelAllowed !== false,
         onboardingCompleted: isPrimary ? true : d.onboardingCompleted !== false,

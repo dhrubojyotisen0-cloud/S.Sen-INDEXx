@@ -416,6 +416,8 @@ export default function App() {
   const [memberApprovalStatus, setMemberApprovalStatus] = useState<AccountApprovalStatus>('approved');
   const [memberApprovalRequestedAtMs, setMemberApprovalRequestedAtMs] = useState<number | null>(null);
   const [memberAccessResolved, setMemberAccessResolved] = useState<boolean>(false);
+  const [memberDocExists, setMemberDocExists] = useState<boolean>(true);
+  const [requestingReapproval, setRequestingReapproval] = useState<boolean>(false);
   const [memberOnboardingDone, setMemberOnboardingDone] = useState<boolean>(true);
   const [memberSavedName, setMemberSavedName] = useState<string>('');
   const [members, setMembers] = useState<FleetMemberRecord[]>([]);
@@ -666,6 +668,11 @@ export default function App() {
         joinedUidRef.current = null;
         setMemberRole('viewer');
         setMemberAdminPanelAllowed(true);
+        setMemberApprovalStatus('approved');
+        setMemberApprovalRequestedAtMs(null);
+        setMemberAccessResolved(false);
+        setMemberDocExists(true);
+        setRequestingReapproval(false);
         setMembers([]);
         setNotifications([]);
         setPendingIncome([]);
@@ -682,9 +689,9 @@ export default function App() {
     return unsub;
   }, []);
 
-  // Persist lightweight signed-in profile so device can launch cleanly even completely offline
+  // Persist lightweight signed-in profile only after access status resolves so removed/pending users never cache approved access
   useEffect(() => {
-    if (!user) return;
+    if (!user || (!isVerifiedAdminUser(user) && !memberAccessResolved)) return;
     const profile: CachedUserProfile = {
       uid: user.uid,
       email: user.email || '',
@@ -702,7 +709,7 @@ export default function App() {
     };
     setCachedProfile(profile);
     saveCachedUserProfile(profile);
-  }, [user, memberRole, memberAdminPanelAllowed, memberApprovalStatus, memberApprovalRequestedAtMs]);
+  }, [user, memberAccessResolved, memberRole, memberAdminPanelAllowed, memberApprovalStatus, memberApprovalRequestedAtMs]);
 
   // Load device offline outbox for the active/cached user
   useEffect(() => {
@@ -1063,6 +1070,7 @@ export default function App() {
           uid,
           activeUser.email,
           ({
+            exists,
             role: nextRole,
             adminPanelAllowed,
             onboardingCompleted,
@@ -1074,7 +1082,22 @@ export default function App() {
             setMemberAdminPanelAllowed(adminPanelAllowed);
             setMemberApprovalStatus(approvalStatus);
             setMemberApprovalRequestedAtMs(approvalRequestedAtMs);
+            setMemberDocExists(isPrimary || exists);
             setMemberAccessResolved(true);
+            if (!isPrimary && !exists) {
+              // Removed account: clear any stale cached approved/role state right away
+              const pendingProfile: CachedUserProfile = {
+                uid,
+                email: activeUser.email || '',
+                displayName: activeUser.displayName?.trim() || memberSavedName || 'User',
+                role: 'viewer',
+                adminPanelAllowed: false,
+                approvalStatus: 'pending',
+                cachedAtMs: Date.now(),
+              };
+              setCachedProfile(pendingProfile);
+              saveCachedUserProfile(pendingProfile);
+            }
             if (displayName && displayName.trim() && displayName !== 'User') {
               setMemberSavedName(displayName.trim());
             }
@@ -2662,7 +2685,7 @@ export default function App() {
         `${getActorName()} ${blocked ? 'paused' : 'restored'} access for ${displayName}. All entries remain safe.`
       );
       setNoticeMsg(
-        `${displayName} ${blocked ? 'temporarily blocked — all their entries remain safe.' : 'unblocked and restored.'}`
+        `${displayName} ${blocked ? 'blocked (they now see App Under Maintenance — all entries stay safe).' : 'unblocked and restored.'}`
       );
     });
 
@@ -2670,16 +2693,18 @@ export default function App() {
     runCloudWrite(async () => {
       await deleteFleetMemberCloud(memberUid);
       logActivity(
-        `Permanently removed ${displayName} (data preserved)`,
+        `Completely removed ${displayName} (data preserved)`,
         'admin',
         `UID: ${memberUid}`
       );
       pushFleetNotification(
         'admin',
         `User Removed · ${displayName}`,
-        `${getActorName()} removed ${displayName}'s access. All fleet entries remain safe.`
+        `${getActorName()} removed ${displayName}'s account. They must get Admin approval again to enter. All entries remain safe.`
       );
-      setNoticeMsg(`${displayName} removed from app. All their entries remain safe.`);
+      setNoticeMsg(
+        `${displayName} completely removed. They will go straight to the Approval page if they open or sign in again. All entries remain safe.`
+      );
     });
 
   const handleAddMaintenance = (entry: MaintenanceEntry) => {
@@ -2982,6 +3007,39 @@ export default function App() {
           userName={accountDisplayName}
           contactLabel={user?.email || user?.phoneNumber || cachedProfile?.email || accountDisplayName}
           requestedAtMs={effectiveApprovalRequestedAtMs}
+          needsReRequest={Boolean(user && effectiveApprovalStatus === 'pending' && !memberDocExists)}
+          requestingApproval={requestingReapproval}
+          onRequestApproval={
+            user && effectiveApprovalStatus === 'pending' && !memberDocExists
+              ? () => {
+                  if (requestingReapproval) return;
+                  setRequestingReapproval(true);
+                  void (async () => {
+                    try {
+                      await ensureWorkspaceAndJoin(user, () => loadInitialState());
+                      const contact = user.email || user.phoneNumber || accountDisplayName;
+                      const authMethod = getAuthMethod(user);
+                      const viaLabel =
+                        authMethod === 'phone'
+                          ? 'Phone OTP'
+                          : authMethod === 'apple'
+                          ? 'Apple ID'
+                          : 'Gmail';
+                      await publishFleetNotificationCloud({
+                        kind: 'admin',
+                        title: `Approval Requested Again · ${accountDisplayName}`,
+                        body: `${accountDisplayName} requested access again via ${viaLabel} (${contact}). Open Dashboard or Users to approve.`,
+                        actorName: accountDisplayName,
+                      }).catch(() => {});
+                    } catch {
+                      // Error handled by listener / UI
+                    } finally {
+                      setRequestingReapproval(false);
+                    }
+                  })();
+                }
+              : undefined
+          }
           paceMix={paceMetrics.mix}
           onSignOut={() => void handleSignOut()}
         />

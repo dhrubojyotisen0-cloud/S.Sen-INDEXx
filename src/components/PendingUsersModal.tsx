@@ -206,7 +206,7 @@ export function PendingUsersModal({
                     <div className="flex items-start gap-2 text-xs text-rose-800 dark:text-rose-200">
                       <AlertTriangle className="h-4 w-4 shrink-0 mt-0.5 text-rose-600 dark:text-rose-400" />
                       <span>
-                        Remove <strong>{member.displayName || 'this user'}</strong> permanently? All fleet data and past entries stay 100% safe.
+                        Approve full removal of <strong>{member.displayName || 'this user'}</strong>? They will be removed immediately and must get Admin approval again to enter. All fleet data stays 100% safe.
                       </span>
                     </div>
                     <div className="flex items-center justify-end gap-2">
@@ -226,7 +226,7 @@ export function PendingUsersModal({
                         className="inline-flex items-center gap-1 rounded-lg bg-rose-600 px-2.5 py-1 text-xs font-semibold text-white hover:bg-rose-700 cursor-pointer"
                       >
                         <Trash2 className="h-3 w-3" />
-                        <span>Confirm Remove</span>
+                        <span>Approve &amp; Remove</span>
                       </button>
                     </div>
                   </div>
