@@ -80,15 +80,15 @@ function mapFirebaseAuthError(err: unknown, provider: AuthMethod): string {
   }
   if (code === 'auth/operation-not-allowed' || code === 'auth/configuration-not-found') {
     if (provider === 'phone') {
-      return 'SMS OTP is currently turned OFF in Firebase Console (precise-conduit-68spf → Authentication → Sign-in method → Phone → Enable). Please turn it ON or use Gmail to sign in now.';
+      return 'SMS OTP login is temporarily unavailable right now. Please continue with Gmail to sign in.';
     }
     if (provider === 'apple') {
-      return 'Apple Sign-In is currently turned OFF in Firebase Console (Authentication → Sign-in method → Apple → Enable). Please turn it ON or use Gmail to sign in now.';
+      return 'Apple Sign-In is temporarily unavailable right now. Please continue with Gmail to sign in.';
     }
-    return 'Google Sign-In is not enabled yet in Firebase settings.';
+    return 'This sign-in option is temporarily unavailable. Please try again shortly.';
   }
   if (code === 'auth/billing-not-enabled' || code === 'auth/quota-exceeded') {
-    return 'Real SMS OTP requires billing enabled (Blaze plan) in Firebase project precise-conduit-68spf, or add test phone numbers in Firebase Console. Please use Gmail for now.';
+    return 'SMS OTP is temporarily unavailable right now. Please continue with Gmail to sign in.';
   }
   if (code === 'auth/invalid-phone-number') {
     return 'Please enter a valid 10-digit Indian mobile number.';
@@ -103,7 +103,7 @@ function mapFirebaseAuthError(err: unknown, provider: AuthMethod): string {
     return 'Too many attempts. Please wait a minute before trying again.';
   }
   if (code === 'auth/unauthorized-domain') {
-    return 'This website domain is not yet authorized in Firebase Console for this sign-in option.';
+    return 'This sign-in option is unavailable on this link. Please continue with Gmail.';
   }
   if (code === 'auth/captcha-check-failed') {
     return 'Verification check failed. Please refresh and try again, or use Gmail.';
