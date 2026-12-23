@@ -12,8 +12,15 @@ import {
   AlertTriangle,
   WifiOff,
   Lock,
+  UserPlus,
 } from 'lucide-react';
-import type { AppState, PageView, PendingIncomeSubmission } from '../types/fleet';
+import type {
+  AppState,
+  FleetMemberRecord,
+  PageView,
+  PendingIncomeSubmission,
+  UserRole,
+} from '../types/fleet';
 import {
   MONTHS,
   formatCurrency,
@@ -28,6 +35,7 @@ import { computeTargetPaceMetrics, type TargetPaceMetrics } from '../utils/targe
 import { ModuleLogo, type ModuleLogoVariant } from './ModuleLogo';
 import { OdometerNumber } from './OdometerNumber';
 import { ApnaAutoLogo, ApnaAutoWordmark } from './ApnaAutoBrand';
+import { PendingUsersModal } from './PendingUsersModal';
 
 interface DashboardViewProps {
   state: AppState;
@@ -42,9 +50,13 @@ interface DashboardViewProps {
   privacyMode?: boolean;
   onTogglePrivacyMode?: () => void;
   pendingIncome?: PendingIncomeSubmission[];
+  pendingMembers?: FleetMemberRecord[];
   offlinePendingCount?: number;
   onApprovePendingIncome?: (sub: PendingIncomeSubmission) => void;
   onRejectPendingIncome?: (id: string) => void;
+  onApproveMember?: (memberUid: string, displayName: string, role: UserRole) => void;
+  onSetMemberBlockStatus?: (memberUid: string, displayName: string, blocked: boolean) => void;
+  onRemoveMember?: (memberUid: string, displayName: string) => void;
   onNavigate: (
     page: PageView,
     options?: { ym?: string; event?: SyntheticEvent }
@@ -72,12 +84,17 @@ export function DashboardView({
   privacyMode = false,
   onTogglePrivacyMode,
   pendingIncome = [],
+  pendingMembers = [],
   offlinePendingCount = 0,
   onApprovePendingIncome,
   onRejectPendingIncome,
+  onApproveMember,
+  onSetMemberBlockStatus,
+  onRemoveMember,
   onNavigate,
   onPrefetchPage,
 }: DashboardViewProps) {
+  const [pendingUsersOpen, setPendingUsersOpen] = useState(false);
   const now = new Date();
   const activeYm = getLocalYm(now);
   const [cy, cm] = activeYm.split('-').map(Number);
@@ -329,10 +346,26 @@ export function DashboardView({
           <div className="flex items-center gap-3.5 min-w-0">
             <ApnaAutoLogo size="hero" paceMix={pace.mix} />
             <div className="min-w-0 space-y-1.5">
-              <h2 className="leading-none">
-                <span className="sr-only">APNA AUTO</span>
-                <ApnaAutoWordmark onDark className="h-[18px] sm:h-[21px] w-auto" />
-              </h2>
+              <div className="flex items-center gap-2.5">
+                <h2 className="leading-none shrink-0">
+                  <span className="sr-only">APNA AUTO</span>
+                  <ApnaAutoWordmark onDark className="h-[18px] sm:h-[21px] w-auto" />
+                </h2>
+                {pendingMembers.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setPendingUsersOpen(true)}
+                    aria-label={`${pendingMembers.length} pending access request${pendingMembers.length > 1 ? 's' : ''}`}
+                    title={`${pendingMembers.length} new user${pendingMembers.length > 1 ? 's' : ''} waiting for approval — tap to review`}
+                    className="relative inline-flex h-8 w-8 items-center justify-center rounded-xl border border-amber-300/70 bg-amber-400/20 text-amber-200 hover:bg-amber-400/35 hover:text-white shadow-[0_0_16px_rgba(251,191,36,0.35)] transition-all cursor-pointer shrink-0"
+                  >
+                    <UserPlus className="h-4 w-4" />
+                    <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[10px] font-bold leading-none text-white ring-2 ring-[#11190c] tabular-nums">
+                      {pendingMembers.length > 99 ? '99+' : pendingMembers.length}
+                    </span>
+                  </button>
+                )}
+              </div>
               <div className="flex flex-wrap items-center gap-2">
                 <div className="glass-subtile inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-white/90">
                   <span
@@ -604,6 +637,18 @@ export function DashboardView({
           );
         })}
       </div>
+
+      {pendingMembers.length > 0 || pendingUsersOpen ? (
+        <PendingUsersModal
+          open={pendingUsersOpen}
+          onClose={() => setPendingUsersOpen(false)}
+          pendingMembers={pendingMembers}
+          onApproveMember={onApproveMember}
+          onSetMemberBlockStatus={onSetMemberBlockStatus}
+          onRemoveMember={onRemoveMember}
+          onOpenUsersPage={() => onNavigate('users')}
+        />
+      ) : null}
     </div>
   );
 }

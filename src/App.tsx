@@ -2602,6 +2602,86 @@ export default function App() {
     });
   };
 
+  const pendingMembers = useMemo(
+    () =>
+      isSuperAdmin
+        ? members.filter(
+            (m) =>
+              m.email.toLowerCase() !== ADMIN_EMAIL &&
+              m.approvalStatus === 'pending'
+          )
+        : [],
+    [isSuperAdmin, members]
+  );
+
+  const handleApproveMember = (
+    memberUid: string,
+    displayName: string,
+    role: UserRole
+  ) =>
+    runCloudWrite(async () => {
+      await updateFleetMemberApprovalStatusCloud(
+        memberUid,
+        'approved',
+        role,
+        role === 'owner' ? true : undefined
+      );
+      const label =
+        role === 'owner'
+          ? 'Owner'
+          : role === 'manager'
+          ? 'Manager'
+          : 'General (View Only)';
+      logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
+      pushFleetNotification(
+        'admin',
+        `User Approved · ${displayName}`,
+        `${getActorName()} approved ${displayName} as ${label}`
+      );
+      setNoticeMsg(`${displayName} approved as ${label}.`);
+    });
+
+  const handleSetMemberBlockStatus = (
+    memberUid: string,
+    displayName: string,
+    blocked: boolean
+  ) =>
+    runCloudWrite(async () => {
+      await updateFleetMemberApprovalStatusCloud(
+        memberUid,
+        blocked ? 'blocked' : 'approved'
+      );
+      logActivity(
+        `${blocked ? 'Temporarily blocked' : 'Unblocked'} ${displayName}`,
+        'admin',
+        `UID: ${memberUid} (Data preserved)`
+      );
+      pushFleetNotification(
+        'admin',
+        `Account ${blocked ? 'Blocked' : 'Unblocked'} · ${displayName}`,
+        `${getActorName()} ${blocked ? 'paused' : 'restored'} access for ${displayName}. All entries remain safe.`
+      );
+      setNoticeMsg(
+        `${displayName} ${blocked ? 'temporarily blocked — all their entries remain safe.' : 'unblocked and restored.'}`
+      );
+    });
+
+  const handleRemoveMember = (memberUid: string, displayName: string) =>
+    runCloudWrite(async () => {
+      await deleteFleetMemberCloud(memberUid);
+      logActivity(
+        `Permanently removed ${displayName} (data preserved)`,
+        'admin',
+        `UID: ${memberUid}`
+      );
+      pushFleetNotification(
+        'admin',
+        `User Removed · ${displayName}`,
+        `${getActorName()} removed ${displayName}'s access. All fleet entries remain safe.`
+      );
+      setNoticeMsg(`${displayName} removed from app. All their entries remain safe.`);
+    });
+
   const handleAddMaintenance = (entry: MaintenanceEntry) => {
     const queueLocal = () => {
       if (!effectiveUid) return;
@@ -3211,9 +3291,13 @@ export default function App() {
               privacyMode={privacyMode}
               onTogglePrivacyMode={togglePrivacyMode}
               pendingIncome={realIsAdmin ? pendingIncome : []}
+              pendingMembers={canManageUsers ? pendingMembers : []}
               offlinePendingCount={offlineOutbox.length}
               onApprovePendingIncome={handleApprovePendingIncome}
               onRejectPendingIncome={handleRejectPendingIncome}
+              onApproveMember={canManageUsers ? handleApproveMember : undefined}
+              onSetMemberBlockStatus={canManageUsers ? handleSetMemberBlockStatus : undefined}
+              onRemoveMember={canManageUsers ? handleRemoveMember : undefined}
               onNavigate={navigate}
             />
           )}
@@ -3440,57 +3524,9 @@ export default function App() {
                   );
                 })
               }
-              onApproveMember={(memberUid, displayName, role) =>
-                runCloudWrite(async () => {
-                  await updateFleetMemberApprovalStatusCloud(memberUid, 'approved', role, role === 'owner' ? true : undefined);
-                  const label =
-                    role === 'owner' ? 'Owner' : role === 'manager' ? 'Manager' : 'General (View Only)';
-                  logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
-                  pushFleetNotification(
-                    'admin',
-                    `User Approved · ${displayName}`,
-                    `${getActorName()} approved ${displayName} as ${label}`
-                  );
-                  setNoticeMsg(`${displayName} approved as ${label}.`);
-                })
-              }
-              onSetMemberBlockStatus={(memberUid, displayName, blocked) =>
-                runCloudWrite(async () => {
-                  await updateFleetMemberApprovalStatusCloud(
-                    memberUid,
-                    blocked ? 'blocked' : 'approved'
-                  );
-                  logActivity(
-                    `${blocked ? 'Temporarily blocked' : 'Unblocked'} ${displayName}`,
-                    'admin',
-                    `UID: ${memberUid} (Data preserved)`
-                  );
-                  pushFleetNotification(
-                    'admin',
-                    `Account ${blocked ? 'Blocked' : 'Unblocked'} · ${displayName}`,
-                    `${getActorName()} ${blocked ? 'paused' : 'restored'} access for ${displayName}. All entries remain safe.`
-                  );
-                  setNoticeMsg(
-                    `${displayName} ${blocked ? 'temporarily blocked — all their entries remain safe.' : 'unblocked and restored.'}`
-                  );
-                })
-              }
-              onRemoveMember={(memberUid, displayName) =>
-                runCloudWrite(async () => {
-                  await deleteFleetMemberCloud(memberUid);
-                  logActivity(
-                    `Permanently removed ${displayName} (data preserved)`,
-                    'admin',
-                    `UID: ${memberUid}`
-                  );
-                  pushFleetNotification(
-                    'admin',
-                    `User Removed · ${displayName}`,
-                    `${getActorName()} removed ${displayName}'s access. All fleet entries remain safe.`
-                  );
-                  setNoticeMsg(`${displayName} removed from app. All their entries remain safe.`);
-                })
-              }
+              onApproveMember={handleApproveMember}
+              onSetMemberBlockStatus={handleSetMemberBlockStatus}
+              onRemoveMember={handleRemoveMember}
             />
           )}
 
@@ -3818,57 +3854,9 @@ export default function App() {
                   );
                 })
               }
-              onApproveMember={(memberUid, displayName, role) =>
-                runCloudWrite(async () => {
-                  await updateFleetMemberApprovalStatusCloud(memberUid, 'approved', role, role === 'owner' ? true : undefined);
-                  const label =
-                    role === 'owner' ? 'Owner' : role === 'manager' ? 'Manager' : 'General (View Only)';
-                  logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
-                  pushFleetNotification(
-                    'admin',
-                    `User Approved · ${displayName}`,
-                    `${getActorName()} approved ${displayName} as ${label}`
-                  );
-                  setNoticeMsg(`${displayName} approved as ${label}.`);
-                })
-              }
-              onSetMemberBlockStatus={(memberUid, displayName, blocked) =>
-                runCloudWrite(async () => {
-                  await updateFleetMemberApprovalStatusCloud(
-                    memberUid,
-                    blocked ? 'blocked' : 'approved'
-                  );
-                  logActivity(
-                    `${blocked ? 'Temporarily blocked' : 'Unblocked'} ${displayName}`,
-                    'admin',
-                    `UID: ${memberUid} (Data preserved)`
-                  );
-                  pushFleetNotification(
-                    'admin',
-                    `Account ${blocked ? 'Blocked' : 'Unblocked'} · ${displayName}`,
-                    `${getActorName()} ${blocked ? 'paused' : 'restored'} access for ${displayName}. All entries remain safe.`
-                  );
-                  setNoticeMsg(
-                    `${displayName} ${blocked ? 'temporarily blocked — all their entries remain safe.' : 'unblocked and restored.'}`
-                  );
-                })
-              }
-              onRemoveMember={(memberUid, displayName) =>
-                runCloudWrite(async () => {
-                  await deleteFleetMemberCloud(memberUid);
-                  logActivity(
-                    `Permanently removed ${displayName} (data preserved)`,
-                    'admin',
-                    `UID: ${memberUid}`
-                  );
-                  pushFleetNotification(
-                    'admin',
-                    `User Removed · ${displayName}`,
-                    `${getActorName()} removed ${displayName}'s access. All fleet entries remain safe.`
-                  );
-                  setNoticeMsg(`${displayName} removed from app. All their entries remain safe.`);
-                })
-              }
+              onApproveMember={handleApproveMember}
+              onSetMemberBlockStatus={handleSetMemberBlockStatus}
+              onRemoveMember={handleRemoveMember}
               backupSnapshots={backupSnapshots}
               backupLatestAt={backupHealth.latestBackupAt}
               backupLatestUpdatedAt={backupHealth.latestUpdatedAt}
