@@ -1038,7 +1038,13 @@ export default function App() {
           });
 
           unsubNotifs = subscribeFleetNotificationsCloud(
-            (items) => setNotifications(items),
+            (items) => {
+              if (!notifHydratedRef.current) {
+                items.forEach((n) => seenStreamIdsRef.current.add(n.id));
+                notifHydratedRef.current = true;
+              }
+              setNotifications(items);
+            },
             safeAsyncError
           );
 
@@ -1328,14 +1334,7 @@ export default function App() {
     return () => window.removeEventListener('pointerdown', onFirstGesture);
   }, [cloudReady, notifPrefs.enabled, notifPermission]);
 
-  // Mark notification feed hydrated shortly after workspace loads
-  useEffect(() => {
-    if (!cloudReady) return;
-    const timer = window.setTimeout(() => {
-      notifHydratedRef.current = true;
-    }, 1500);
-    return () => window.clearTimeout(timer);
-  }, [cloudReady]);
+  // Real-time incoming notification feed hydrates inside subscribeFleetNotificationsCloud's first snapshot
 
   const routeForNotificationKind = (kind: FleetNotificationKind): PageView => {
     switch (kind) {
@@ -1359,9 +1358,6 @@ export default function App() {
 
     if (!notifHydratedRef.current) {
       notifications.forEach((n) => seenStreamIdsRef.current.add(n.id));
-      if (notifications.length > 0) {
-        notifHydratedRef.current = true;
-      }
       return;
     }
 
@@ -1378,7 +1374,8 @@ export default function App() {
     const livePerm = getNotificationPermission();
 
     for (const n of freshItems) {
-      if (n.createdAt && n.createdAt < sessionStartRef.current - 60000) continue;
+      // Allow pending serverTimestamp (null) and up to 5 min clock skew across phones
+      if (n.createdAt !== null && n.createdAt < sessionStartRef.current - 5 * 60 * 1000) continue;
       if (hasDispatchedNotifId(n.id)) continue;
 
       if (uid && n.actorUid && n.actorUid === uid) {
@@ -1402,8 +1399,13 @@ export default function App() {
         isViewer && (rawTargetPage === 'inc' || rawTargetPage === 'rev' || rawTargetPage === 'admin' || rawTargetPage === 'users' || rawTargetPage === 'quick')
           ? 'home'
           : rawTargetPage;
-      const displayTitle = privacyMode ? 'APNA AUTO' : n.title;
-      const displayBody = privacyMode ? '' : n.body;
+      const hideIncomeAmount = isViewer && n.kind === 'income';
+      const resolvedTitle = hideIncomeAmount ? `${n.vehicle || 'Vehicle'} · Entry Updated` : n.title;
+      const resolvedBody = hideIncomeAmount
+        ? `${n.dateStr ? `${formatEntryDateShort(n.dateStr)} · ` : ''}By ${n.actorName}`
+        : n.body;
+      const displayTitle = privacyMode ? 'APNA AUTO' : resolvedTitle;
+      const displayBody = privacyMode ? '' : resolvedBody;
 
       setLiveToast({
         id: n.id,
@@ -1421,8 +1423,8 @@ export default function App() {
       }
       if (livePerm === 'granted') {
         void showDeviceNotification({
-          title: n.title,
-          body: n.body,
+          title: resolvedTitle,
+          body: resolvedBody,
           tag: `apna-${n.kind}-${n.id}`,
           url: privacyMode ? './#home' : `./#${targetPage}`,
           privacyMode,
@@ -1461,7 +1463,7 @@ export default function App() {
       if (item.submittedBy === uid) continue;
       if (!notifPrefs.enabled) continue;
 
-      const title = 'Admin Approval Needed';
+      const title = 'Approval Needed';
       const body = `${item.submittedByName}: ${item.summary}`;
 
       setLiveToast({
@@ -1522,8 +1524,8 @@ export default function App() {
         .map((u) => `${u.vehicle} (${u.item.docType}: ${u.status.sublabel})`)
         .join(', ');
       void showDeviceNotification({
-        title: `mParivahan Alert · ${docAlerts.expiredCount} expired, ${docAlerts.expiringCount} expiring`,
-        body: topList || 'Check vehicle document expiry dates in APNA AUTO.',
+        title: `Papers Alert · ${docAlerts.expiredCount} expired, ${docAlerts.expiringCount} soon`,
+        body: topList || 'Check vehicle papers.',
         tag: 'apna-auto-doc-alert',
         url: privacyMode ? './#home' : './#docs',
         privacyMode,
@@ -1747,6 +1749,7 @@ export default function App() {
   const getActorName = () => {
     const activeUser = userRef.current;
     return (
+      memberSavedName.trim() ||
       activeUser?.displayName?.trim() ||
       (activeUser?.email ? activeUser.email.split('@')[0] : cachedProfile?.displayName || 'Member')
     );
@@ -1821,10 +1824,11 @@ export default function App() {
     sourceLabel: string
   ) => {
     const actorName = getActorName();
+    const isApproved = /approved/i.test(sourceLabel);
     pushFleetNotification(
       'income',
-      `₹${formatCurrency(amount)} added · ${vehicle}`,
-      `${actorName} entered on ${formatEntryDateShort(dateStr)} (${sourceLabel})`,
+      `${vehicle} · ₹${formatCurrency(amount)} ${isApproved ? 'Approved' : 'Received'}`,
+      `${formatEntryDateShort(dateStr)} · By ${actorName}`,
       { vehicle, amount, dateStr }
     );
   };
@@ -2506,6 +2510,13 @@ export default function App() {
               source: 'Income',
             });
           }
+        } else {
+          pushFleetNotification(
+            'income',
+            `${vehicle} · Income Cleared`,
+            `${formatEntryDateShort(dateStr)} · By ${getActorName()}`,
+            { vehicle, dateStr }
+          );
         }
         logActivity(
           amount === null
@@ -2576,10 +2587,22 @@ export default function App() {
             .join(', ');
           pushFleetNotification(
             'income',
-            `Day Income · ₹${formatCurrency(totalAmt)}`,
-            `${actorName} (${formatEntryDateShort(dateStr)}): ${listStr}`,
+            `Today Total · ₹${formatCurrency(totalAmt)}`,
+            `${listStr} · ${formatEntryDateShort(dateStr)} · By ${actorName}`,
             { amount: totalAmt, dateStr }
           );
+        } else {
+          const clearedVehicles = Object.entries(updates)
+            .filter(([, amt]) => amt === null)
+            .map(([v]) => v);
+          if (clearedVehicles.length > 0) {
+            pushFleetNotification(
+              'income',
+              `${clearedVehicles.join(', ')} · Income Cleared`,
+              `${formatEntryDateShort(dateStr)} · By ${getActorName()}`,
+              { vehicle: clearedVehicles.length === 1 ? clearedVehicles[0] : undefined, dateStr }
+            );
+          }
         }
         logActivity(
           `Updated day Income (${dateStr})`,
@@ -2678,8 +2701,8 @@ export default function App() {
       logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
       pushFleetNotification(
         'admin',
-        `User Approved · ${displayName}`,
-        `${getActorName()} approved ${displayName} as ${label}`
+        `${displayName} Approved`,
+        `Role: ${label} · By ${getActorName()}`
       );
       setNoticeMsg(`${displayName} approved as ${label}.`);
     });
@@ -2701,8 +2724,8 @@ export default function App() {
       );
       pushFleetNotification(
         'admin',
-        `Account ${blocked ? 'Blocked' : 'Unblocked'} · ${displayName}`,
-        `${getActorName()} ${blocked ? 'paused' : 'restored'} access for ${displayName}. All entries remain safe.`
+        `${displayName} ${blocked ? 'Paused' : 'Restored'}`,
+        `Access ${blocked ? 'paused' : 'restored'} · By ${getActorName()}`
       );
       setNoticeMsg(
         `${displayName} ${blocked ? 'blocked (they now see App Under Maintenance — all entries stay safe).' : 'unblocked and restored.'}`
@@ -2719,8 +2742,8 @@ export default function App() {
       );
       pushFleetNotification(
         'admin',
-        `User Removed · ${displayName}`,
-        `${getActorName()} removed ${displayName}'s account. They must get Admin approval again to enter. All entries remain safe.`
+        `${displayName} Removed`,
+        `Account removed · By ${getActorName()}`
       );
       setNoticeMsg(
         `${displayName} completely removed. They will go straight to the Approval page if they open or sign in again. All entries remain safe.`
@@ -2752,8 +2775,8 @@ export default function App() {
         touchLocalUpdatedAt();
         pushFleetNotification(
           'maintenance',
-          `Maintenance · ${entry.v}`,
-          `${getActorName()} added ₹${formatCurrency(entry.k || 0)} (${formatEntryDateShort(entry.d)})${entry.b ? ` · ${entry.b}` : ''}`,
+          `${entry.v} · Service ₹${formatCurrency(entry.k || 0)}`,
+          `${entry.b ? `${entry.b} · ` : ''}${formatEntryDateShort(entry.d)} · By ${getActorName()}`,
           { vehicle: entry.v, amount: entry.k || 0, dateStr: entry.d }
         );
         logActivity(
@@ -2777,8 +2800,8 @@ export default function App() {
       touchLocalUpdatedAt();
       pushFleetNotification(
         'maintenance',
-        `Maintenance Updated · ${entry.v}`,
-        `${getActorName()} updated ₹${formatCurrency(entry.k || 0)} (${formatEntryDateShort(entry.d)})`,
+        `${entry.v} · Service Updated`,
+        `₹${formatCurrency(entry.k || 0)} · ${formatEntryDateShort(entry.d)} · By ${getActorName()}`,
         { vehicle: entry.v, amount: entry.k || 0, dateStr: entry.d }
       );
       logActivity(`Updated Maintenance: ${entry.v}`, 'entry', `Date: ${entry.d}`);
@@ -2798,8 +2821,8 @@ export default function App() {
       touchLocalUpdatedAt();
       pushFleetNotification(
         'maintenance',
-        `Maintenance Removed · ${row.v}`,
-        `${getActorName()} deleted entry from ${formatEntryDateShort(row.d)}`,
+        `${row.v} · Service Deleted`,
+        `${formatEntryDateShort(row.d)} · By ${getActorName()}`,
         { vehicle: row.v, dateStr: row.d }
       );
       logActivity(`Deleted Maintenance: ${row.v}`, 'entry', `Date: ${row.d}`);
@@ -2837,8 +2860,8 @@ export default function App() {
         ].filter(Boolean);
         pushFleetNotification(
           'due',
-          `Due List · ${driver}`,
-          `${getActorName()}: ${parts.join(', ') || 'Updated'} (${formatEntryDateShort(entry.d)})${entry.r ? ` · ${entry.r}` : ''}`,
+          `${driver} · ${parts.join(', ') || 'Due Updated'}`,
+          `${entry.r ? `${entry.r} · ` : ''}${formatEntryDateShort(entry.d)} · By ${getActorName()}`,
           { amount: entry.du > 0 ? entry.du : entry.re || 0, dateStr: entry.d }
         );
         logActivity(
@@ -2864,8 +2887,8 @@ export default function App() {
       ].filter(Boolean);
       pushFleetNotification(
         'due',
-        `Due Approved · ${driver}`,
-        `${getActorName()} approved ${parts.join(', ') || 'entry'}`,
+        `${driver} · Due Approved`,
+        `${parts.join(', ') || 'Entry'} · By ${getActorName()}`,
         { amount: row.du > 0 ? row.du : row.re || 0, dateStr: row.d }
       );
       logActivity(`Approved Due entry: ${driver}`, 'entry');
@@ -2885,8 +2908,8 @@ export default function App() {
       touchLocalUpdatedAt();
       pushFleetNotification(
         'due',
-        `Due Entry Deleted · ${driver}`,
-        `${getActorName()} removed entry from ${formatEntryDateShort(row.d)}`,
+        `${driver} · Due Deleted`,
+        `${formatEntryDateShort(row.d)} · By ${getActorName()}`,
         { dateStr: row.d }
       );
       logActivity(`Deleted Due entry: ${driver}`, 'entry');
@@ -2935,8 +2958,8 @@ export default function App() {
         const label = record.vehicle || vehicleKey;
         pushFleetNotification(
           'docs',
-          `mParivahan ${actionKind === 'edit' ? 'Updated' : 'Scanned'} · ${label}`,
-          `${getActorName()} saved ${record.items?.length || 0} document(s)`,
+          `${label} · Papers Updated`,
+          `${record.items?.length || 0} papers saved · By ${getActorName()}`,
           { vehicle: label, dateStr: record.updatedAt }
         );
         logActivity(
@@ -2955,8 +2978,8 @@ export default function App() {
       touchLocalUpdatedAt();
       pushFleetNotification(
         'docs',
-        `mParivahan Removed · ${vehicleKey}`,
-        `${getActorName()} deleted document record`,
+        `${vehicleKey} · Papers Deleted`,
+        `By ${getActorName()}`,
         { vehicle: vehicleKey }
       );
       logActivity(`Deleted mParivahan: ${vehicleKey}`, 'doc');
@@ -2998,8 +3021,6 @@ export default function App() {
           setMemberOnboardingDone(true);
 
           if (memberApprovalStatus === 'pending') {
-            const contact =
-              user.email || user.phoneNumber || profile.phone || 'New User';
             const viaLabel =
               profile.authMethod === 'phone'
                 ? 'Phone OTP'
@@ -3008,8 +3029,8 @@ export default function App() {
                   : 'Gmail';
             void publishFleetNotificationCloud({
               kind: 'admin',
-              title: `New User Waiting Approval · ${profile.displayName}`,
-              body: `${profile.displayName} signed in via ${viaLabel} (${contact}). Open Users to approve as General, Manager, or Owner.`,
+              title: 'New Login Request',
+              body: `${profile.displayName} (${viaLabel}) waiting for approval`,
               actorName: profile.displayName,
             }).catch(() => {});
           }
@@ -3037,7 +3058,6 @@ export default function App() {
                   void (async () => {
                     try {
                       await ensureWorkspaceAndJoin(user, () => loadInitialState());
-                      const contact = user.email || user.phoneNumber || accountDisplayName;
                       const authMethod = getAuthMethod(user);
                       const viaLabel =
                         authMethod === 'phone'
@@ -3047,8 +3067,8 @@ export default function App() {
                           : 'Gmail';
                       await publishFleetNotificationCloud({
                         kind: 'admin',
-                        title: `Approval Requested Again · ${accountDisplayName}`,
-                        body: `${accountDisplayName} requested access again via ${viaLabel} (${contact}). Open Dashboard or Users to approve.`,
+                        title: 'Login Request Again',
+                        body: `${accountDisplayName} (${viaLabel}) waiting for approval`,
                         actorName: accountDisplayName,
                       }).catch(() => {});
                     } catch {
@@ -3473,8 +3493,8 @@ export default function App() {
                   ].filter(Boolean);
                   pushFleetNotification(
                     'due',
-                    `Due Updated · ${driver}`,
-                    `${getActorName()}: ${parts.join(', ') || 'Updated'} (${formatEntryDateShort(entry.d)})`,
+                    `${driver} · ${parts.join(', ') || 'Due Updated'}`,
+                    `${formatEntryDateShort(entry.d)} · By ${getActorName()}`,
                     { amount: entry.du > 0 ? entry.du : entry.re || 0, dateStr: entry.d }
                   );
                   logActivity(
@@ -3491,8 +3511,8 @@ export default function App() {
                   touchLocalUpdatedAt();
                   pushFleetNotification(
                     'due',
-                    `All Dues Approved · ${driver}`,
-                    `${getActorName()} approved pending entries`
+                    `${driver} · All Dues Approved`,
+                    `By ${getActorName()}`
                   );
                   logActivity(`Approved all Due entries: ${driver}`, 'entry');
                 })
@@ -3507,8 +3527,8 @@ export default function App() {
                   touchLocalUpdatedAt();
                   pushFleetNotification(
                     'due',
-                    `Due Person Added · ${input.name}`,
-                    `${getActorName()} registered ${input.name} in Due List`
+                    `${input.name} · Added to Due List`,
+                    `By ${getActorName()}`
                   );
                   logActivity(`Registered Due person: ${input.name}`, 'entry');
                 })
@@ -3519,8 +3539,8 @@ export default function App() {
                   touchLocalUpdatedAt();
                   pushFleetNotification(
                     'due',
-                    `Due Person Renamed`,
-                    `${getActorName()} renamed ${oldName} → ${newName}`
+                    `${oldName} → ${newName}`,
+                    `Renamed in Due List · By ${getActorName()}`
                   );
                   logActivity(`Renamed Due person: ${oldName} → ${newName}`, 'entry');
                 })
@@ -3531,8 +3551,8 @@ export default function App() {
                   touchLocalUpdatedAt();
                   pushFleetNotification(
                     'due',
-                    `Due Person Removed`,
-                    `${getActorName()} deleted ${name} from Due List`
+                    `${name} · Removed from Due List`,
+                    `By ${getActorName()}`
                   );
                   logActivity(`Deleted Due person: ${name}`, 'entry');
                 })
@@ -3574,11 +3594,50 @@ export default function App() {
               canEdit={canManageOps}
               paceMix={paceMetrics.mix}
               onSaveVehicleLog={async (vehicleName, patch) => {
-                await saveVehicleLogCloud(
-                  vehicleName,
-                  patch,
-                  vehicleLogs[makeVehicleLogKey(vehicleName)]
-                );
+                const existingLog = vehicleLogs[makeVehicleLogKey(vehicleName)];
+                await saveVehicleLogCloud(vehicleName, patch, existingLog);
+                const actor = getActorName();
+                if (patch.dayOverride) {
+                  const dateStr = `${patch.dayOverride.ym}-${String(patch.dayOverride.day).padStart(2, '0')}`;
+                  const statusLabel =
+                    patch.dayOverride.status === 'full'
+                      ? 'Full'
+                      : patch.dayOverride.status === 'half'
+                      ? 'Half'
+                      : patch.dayOverride.status === 'leave'
+                      ? 'Leave'
+                      : patch.dayOverride.status === 'extra'
+                      ? 'Extra'
+                      : 'Cleared';
+                  pushFleetNotification(
+                    'admin',
+                    `${vehicleName} · Marked ${statusLabel}`,
+                    `${formatEntryDateShort(dateStr)} · By ${actor}`,
+                    { vehicle: vehicleName, dateStr }
+                  );
+                } else {
+                  const prevDriver = (existingLog?.currentDriver || '').trim();
+                  const nextDriver =
+                    patch.currentDriver !== undefined ? patch.currentDriver.trim() : prevDriver;
+                  const prevPlate = (existingLog?.plateNumber || '').trim();
+                  const nextPlate =
+                    patch.plateNumber !== undefined ? patch.plateNumber.trim() : prevPlate;
+                  if (patch.currentDriver !== undefined && nextDriver !== prevDriver) {
+                    pushFleetNotification(
+                      'admin',
+                      `${vehicleName} · Driver Changed`,
+                      `${nextDriver ? `Driver: ${nextDriver}` : 'Driver cleared'} · By ${actor}`,
+                      { vehicle: vehicleName }
+                    );
+                  } else if (patch.plateNumber !== undefined && nextPlate !== prevPlate) {
+                    pushFleetNotification(
+                      'admin',
+                      `${vehicleName} · Number Updated`,
+                      `${nextPlate || vehicleName} · By ${actor}`,
+                      { vehicle: vehicleName }
+                    );
+                  }
+                }
                 logActivity(
                   patch.dayOverride
                     ? `Updated Vehicle ${vehicleName} day record`
@@ -3613,8 +3672,8 @@ export default function App() {
                   logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
                   pushFleetNotification(
                     'admin',
-                    `Role Updated · ${displayName}`,
-                    `${getActorName()} set ${displayName} to ${label}`
+                    `${displayName} · Role Changed`,
+                    `Now ${label} · By ${getActorName()}`
                   );
                   setNoticeMsg(`Approved ${displayName} as ${label}.`);
                 })
@@ -3629,8 +3688,8 @@ export default function App() {
                   );
                   pushFleetNotification(
                     'admin',
-                    `Admin Panel ${allowed ? 'Allowed' : 'Blocked'} · ${displayName}`,
-                    `${getActorName()} ${allowed ? 'granted' : 'blocked'} Admin Panel access for ${displayName}`
+                    `${displayName} · Admin ${allowed ? 'On' : 'Off'}`,
+                    `By ${getActorName()}`
                   );
                   setNoticeMsg(
                     `Admin Panel ${allowed ? 'allowed' : 'blocked'} for ${displayName}.`
@@ -3896,8 +3955,8 @@ export default function App() {
                     touchLocalUpdatedAt();
                     pushFleetNotification(
                       'admin',
-                      'Admin Change Applied',
-                      `${getActorName()} approved: ${item.summary}`
+                      'Change Approved',
+                      `${item.summary} · By ${getActorName()}`
                     );
                     logActivity(`Approved Manager change: ${item.summary}`, 'admin');
                     setNoticeMsg(`Approved and applied: ${item.summary}`);
@@ -3943,8 +4002,8 @@ export default function App() {
                   logActivity(`Approved ${displayName} as ${label}`, 'admin', `UID: ${memberUid}`);
                   pushFleetNotification(
                     'admin',
-                    `Role Updated · ${displayName}`,
-                    `${getActorName()} set ${displayName} to ${label}`
+                    `${displayName} · Role Changed`,
+                    `Now ${label} · By ${getActorName()}`
                   );
                   setNoticeMsg(`Approved ${displayName} as ${label}.`);
                 })
@@ -3959,8 +4018,8 @@ export default function App() {
                   );
                   pushFleetNotification(
                     'admin',
-                    `Admin Panel ${allowed ? 'Allowed' : 'Blocked'} · ${displayName}`,
-                    `${getActorName()} ${allowed ? 'granted' : 'blocked'} Admin Panel access for ${displayName}`
+                    `${displayName} · Admin ${allowed ? 'On' : 'Off'}`,
+                    `By ${getActorName()}`
                   );
                   setNoticeMsg(
                     `Admin Panel ${allowed ? 'allowed' : 'blocked'} for ${displayName}.`
@@ -4048,8 +4107,8 @@ export default function App() {
                   touchLocalUpdatedAt();
                   pushFleetNotification(
                     'admin',
-                    `Target Updated · ₹${formatCurrency(nextTarget)}`,
-                    `${getActorName()} set target from ${cleanYm}`,
+                    `Target · ₹${formatCurrency(nextTarget)}`,
+                    `From ${cleanYm} · By ${getActorName()}`,
                     { amount: nextTarget }
                   );
                   logActivity(
@@ -4092,8 +4151,8 @@ export default function App() {
                   touchLocalUpdatedAt();
                   pushFleetNotification(
                     'admin',
-                    `Target Milestone Removed`,
-                    `${getActorName()} removed milestone for ${ymKey}`
+                    `Target Removed · ${ymKey}`,
+                    `By ${getActorName()}`
                   );
                   logActivity(`Removed Monthly Target milestone (${ymKey})`, 'admin');
                 });
@@ -4121,8 +4180,8 @@ export default function App() {
                   touchLocalUpdatedAt();
                   pushFleetNotification(
                     'admin',
-                    `Live Tracking · ${vehicleName}`,
-                    `${getActorName()} updated tracking link`,
+                    `${vehicleName} · Tracking Updated`,
+                    `By ${getActorName()}`,
                     { vehicle: vehicleName }
                   );
                   logActivity(
@@ -4169,8 +4228,8 @@ export default function App() {
                   await clearIncomeMonthCloud(targetYm);
                   pushFleetNotification(
                     'admin',
-                    `Income Cleared · ${targetYm}`,
-                    `${getActorName()} cleared income entries for ${targetYm}`
+                    `${targetYm} · Income Cleared`,
+                    `By ${getActorName()}`
                   );
                 });
               }}
@@ -4192,8 +4251,8 @@ export default function App() {
                   await updateFleetConfigCloud({ qf: nextQf });
                   pushFleetNotification(
                     'admin',
-                    'Quick Entry Updated',
-                    `${getActorName()} updated presets (${nextQf.v.length} vehicles, ${nextQf.a.length} amounts)`
+                    'Quick Buttons Updated',
+                    `${nextQf.v.length} vehicles · ${nextQf.a.length} amounts · By ${getActorName()}`
                   );
                 });
               }}

@@ -181,27 +181,27 @@ export function computeRevenuePaceAlert(
 
   const ord = getOrdinal(dayOfMonth);
 
-  let headline = `Revenue on track (${currentMonthShort} 1–${dayOfMonth})`;
-  let detail = `Rs ${formatCurrency(currentToDate)} collected till ${ord} ${currentMonthShort}`;
+  let headline = `Income on track (${currentMonthShort})`;
+  let detail = `₹${formatCurrency(currentToDate)} till ${ord} ${currentMonthShort}`;
 
   if (behindLastMonth && pctDiffFromPrev !== null) {
     const absDiff = Math.abs(diffFromPrev);
     const absPct = Math.abs(pctDiffFromPrev);
     const pctLabel = absPct === 0 ? '<1%' : `${absPct}%`;
-    headline = `Slow Revenue Pace · ${pctLabel} behind ${prevMonthShort}`;
-    detail = `Till ${ord} ${currentMonthShort}: Rs ${formatCurrency(currentToDate)} vs Rs ${formatCurrency(prevToDate)} till ${ord} ${prevMonthShort} (Rs ${formatCurrency(absDiff)} behind).`;
+    headline = `Income slow · ${pctLabel} behind ${prevMonthShort}`;
+    detail = `₹${formatCurrency(currentToDate)} vs ₹${formatCurrency(prevToDate)} (₹${formatCurrency(absDiff)} less)`;
   } else if (behindTargetPace) {
     const gap = Math.max(0, expectedTargetToDate - currentToDate);
-    headline = `Slow Revenue Pace · Behind Monthly Target`;
-    detail = `Till ${ord} ${currentMonthShort}: Rs ${formatCurrency(currentToDate)} vs expected Rs ${formatCurrency(expectedTargetToDate)} (Rs ${formatCurrency(gap)} behind target pace).`;
+    headline = `Income slow · Behind target`;
+    detail = `₹${formatCurrency(currentToDate)} vs ₹${formatCurrency(expectedTargetToDate)} (₹${formatCurrency(gap)} less)`;
   } else if (prevToDate > 0) {
     const aheadLabel =
       pctDiffFromPrev === null || pctDiffFromPrev === 0 ? '<1%' : `${pctDiffFromPrev}%`;
     headline =
       diffFromPrev > 0
-        ? `Revenue ahead of ${prevMonthShort} (+${aheadLabel})`
-        : `Revenue matching ${prevMonthShort} pace`;
-    detail = `Till ${ord} ${currentMonthShort}: Rs ${formatCurrency(currentToDate)} vs Rs ${formatCurrency(prevToDate)} till ${ord} ${prevMonthShort}.`;
+        ? `Income ahead of ${prevMonthShort} (+${aheadLabel})`
+        : `Income matching ${prevMonthShort}`;
+    detail = `₹${formatCurrency(currentToDate)} vs ₹${formatCurrency(prevToDate)} till ${ord} ${prevMonthShort}`;
   }
 
   return {
