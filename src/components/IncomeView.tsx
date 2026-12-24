@@ -1,5 +1,5 @@
-import React, { useMemo, useState } from 'react';
-import { Plus, TrendingUp, TrendingDown, Clock, WifiOff, Check, X } from 'lucide-react';
+import React, { useMemo, useState, type SyntheticEvent } from 'react';
+import { Plus, TrendingUp, TrendingDown, Clock, WifiOff, Check, X, BarChart3, Wallet } from 'lucide-react';
 import type {
   AppState,
   OfflineOutboxItem,
@@ -33,6 +33,7 @@ interface IncomeViewProps {
   onChangeYm: (ym: string) => void;
   onSetEntry: (ym: string, day: number, vehicle: string, amount: number | null) => void;
   onSetDayEntries: (ym: string, day: number, updates: Record<string, number | null>) => void;
+  onOpenRevenue?: (event?: SyntheticEvent) => void;
   onNotice: (msg: string) => void;
 }
 
@@ -50,6 +51,7 @@ export function IncomeView({
   onChangeYm,
   onSetEntry,
   onSetDayEntries,
+  onOpenRevenue,
   onNotice,
 }: IncomeViewProps) {
   const [y, m] = ym.split('-').map(Number);
@@ -236,86 +238,114 @@ export function IncomeView({
   return (
     <div className="space-y-5">
       {/* Deep Green Glass Hero Filter Toolbar */}
-      <div className="glass-hero card-stagger-in rounded-2xl p-5 text-white flex flex-wrap items-end justify-between gap-4">
-        <div className="flex flex-wrap items-end gap-3">
-          <div>
-            <label
-              htmlFor="income-month"
-              className="block text-xs font-medium text-lime-100/75 mb-1.5"
-            >
-              Month
-            </label>
-            <select
-              id="income-month"
-              value={m}
-              onChange={(e) =>
-                onChangeYm(`${y}-${String(e.target.value).padStart(2, '0')}`)
-              }
-              className="rounded-xl border border-lime-300/25 bg-black/30 px-3.5 py-2 text-sm font-semibold text-white focus:border-lime-400 focus:outline-none backdrop-blur-sm min-w-[140px] cursor-pointer"
-            >
-              {MONTHS.map((label, idx) => (
-                <option key={label} value={idx + 1} className="bg-[#141810] text-white">
-                  {label}
-                </option>
-              ))}
-            </select>
+      <div className="glass-hero rounded-2xl p-5 text-white space-y-4">
+        {onOpenRevenue && (
+          <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3.5">
+            <div className="inline-flex items-center rounded-xl border border-lime-300/20 bg-black/30 p-1 backdrop-blur-sm">
+              <button
+                type="button"
+                aria-current="page"
+                className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-[#0c1206] cursor-default"
+              >
+                <Wallet className="h-3.5 w-3.5" />
+                <span>Income</span>
+              </button>
+              <button
+                type="button"
+                onClick={(e) => onOpenRevenue(e)}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-lime-100/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                <span>Revenue</span>
+              </button>
+            </div>
+            <span className="hidden sm:inline text-xs font-medium text-lime-100/65">
+              {MONTHS[m - 1]} {y}
+            </span>
           </div>
-          <div>
-            <label
-              htmlFor="income-year"
-              className="block text-xs font-medium text-lime-100/75 mb-1.5"
-            >
-              Year
-            </label>
-            <select
-              id="income-year"
-              value={y}
-              onChange={(e) =>
-                onChangeYm(`${e.target.value}-${String(m).padStart(2, '0')}`)
-              }
-              className="rounded-xl border border-lime-300/25 bg-black/30 px-3.5 py-2 text-sm font-mono font-semibold text-white focus:border-lime-400 focus:outline-none backdrop-blur-sm min-w-[100px] cursor-pointer"
-            >
-              {getYearOptions(y).map((yr) => (
-                <option key={yr} value={yr} className="bg-[#141810] text-white">
-                  {yr}
-                </option>
-              ))}
-            </select>
-          </div>
-        </div>
+        )}
 
-        <div className="flex items-center gap-2.5">
-          {isMonthEmpty && latestPopulated !== ym && (
-            <button
-              type="button"
-              onClick={() => onChangeYm(latestPopulated)}
-              className="px-3.5 py-2 text-sm font-medium rounded-xl border border-lime-300/35 bg-white/10 text-lime-100 hover:bg-white/18 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              View Latest ({latestPopulated})
-            </button>
-          )}
-          {isAdmin && !privacyMode && (
-            <button
-              type="button"
-              onClick={() => {
-                const todayNow = new Date();
-                const currentYmNow = getLocalYm(todayNow);
-                setNeYear(y);
-                setNeMonth(m);
-                setNeDay(
-                  ym === currentYmNow
-                    ? todayNow.getDate()
-                    : Math.min(neDay, daysInMonth)
-                );
-                setNeVeh(activeVehicles[0]?.n || '');
-                setNewEntryOpen(true);
-              }}
-              className="inline-flex items-center gap-1.5 rounded-xl glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
-            >
-              <Plus className="h-4 w-4" />
-              <span>New Entry</span>
-            </button>
-          )}
+        <div className="flex flex-wrap items-end justify-between gap-4">
+          <div className="flex flex-wrap items-end gap-3">
+            <div>
+              <label
+                htmlFor="income-month"
+                className="block text-xs font-medium text-lime-100/75 mb-1.5"
+              >
+                Month
+              </label>
+              <select
+                id="income-month"
+                value={m}
+                onChange={(e) =>
+                  onChangeYm(`${y}-${String(e.target.value).padStart(2, '0')}`)
+                }
+                className="rounded-xl border border-lime-300/25 bg-black/30 px-3.5 py-2 text-sm font-semibold text-white focus:border-lime-400 focus:outline-none backdrop-blur-sm min-w-[140px] cursor-pointer"
+              >
+                {MONTHS.map((label, idx) => (
+                  <option key={label} value={idx + 1} className="bg-[#141810] text-white">
+                    {label}
+                  </option>
+                ))}
+              </select>
+            </div>
+            <div>
+              <label
+                htmlFor="income-year"
+                className="block text-xs font-medium text-lime-100/75 mb-1.5"
+              >
+                Year
+              </label>
+              <select
+                id="income-year"
+                value={y}
+                onChange={(e) =>
+                  onChangeYm(`${e.target.value}-${String(m).padStart(2, '0')}`)
+                }
+                className="rounded-xl border border-lime-300/25 bg-black/30 px-3.5 py-2 text-sm font-mono font-semibold text-white focus:border-lime-400 focus:outline-none backdrop-blur-sm min-w-[100px] cursor-pointer"
+              >
+                {getYearOptions(y).map((yr) => (
+                  <option key={yr} value={yr} className="bg-[#141810] text-white">
+                    {yr}
+                  </option>
+                ))}
+              </select>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2.5">
+            {isMonthEmpty && latestPopulated !== ym && (
+              <button
+                type="button"
+                onClick={() => onChangeYm(latestPopulated)}
+                className="px-3.5 py-2 text-sm font-medium rounded-xl border border-lime-300/35 bg-white/10 text-lime-100 hover:bg-white/18 transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                View Latest ({latestPopulated})
+              </button>
+            )}
+            {isAdmin && !privacyMode && (
+              <button
+                type="button"
+                onClick={() => {
+                  const todayNow = new Date();
+                  const currentYmNow = getLocalYm(todayNow);
+                  setNeYear(y);
+                  setNeMonth(m);
+                  setNeDay(
+                    ym === currentYmNow
+                      ? todayNow.getDate()
+                      : Math.min(neDay, daysInMonth)
+                  );
+                  setNeVeh(activeVehicles[0]?.n || '');
+                  setNewEntryOpen(true);
+                }}
+                className="inline-flex items-center gap-1.5 rounded-xl glass-btn-accent px-4 py-2 text-sm font-semibold text-[#0c1206] transition-colors whitespace-nowrap shrink-0 cursor-pointer"
+              >
+                <Plus className="h-4 w-4" />
+                <span>New Entry</span>
+              </button>
+            )}
+          </div>
         </div>
       </div>
 

@@ -2203,7 +2203,12 @@ export default function App() {
 
   const navigate = (
     nextPage: PageView,
-    options?: { ym?: string; event?: SyntheticEvent; origin?: PageTransitionOrigin }
+    options?: {
+      ym?: string;
+      event?: SyntheticEvent;
+      origin?: PageTransitionOrigin;
+      instant?: boolean;
+    }
   ) => {
     if (isViewer && (nextPage === 'admin' || nextPage === 'users' || nextPage === 'inc' || nextPage === 'rev' || nextPage === 'quick' || nextPage === 'tracking')) {
       setMobileNavOpen(false);
@@ -2265,6 +2270,21 @@ export default function App() {
       return;
     }
 
+    const isIncRevSwitch =
+      (pageRef.current === 'inc' && nextPage === 'rev') ||
+      (pageRef.current === 'rev' && nextPage === 'inc');
+
+    if (options?.instant || isIncRevSwitch) {
+      setMobileNavOpen(false);
+      setPendingNavPage(null);
+      if (options?.ym) setYm(options.ym);
+      if (nextPage !== pageRef.current) {
+        pushPageHistory(nextPage);
+        setPage(nextPage);
+      }
+      return;
+    }
+
     runPageNavigationTransition({
       event: options?.event,
       origin: options?.origin,
@@ -2280,7 +2300,8 @@ export default function App() {
     });
   };
 
-  const highlightedNavPage = pendingNavPage ?? page;
+  const rawHighlightedNavPage = pendingNavPage ?? page;
+  const highlightedNavPage = rawHighlightedNavPage === 'rev' ? 'inc' : rawHighlightedNavPage;
 
   useLayoutEffect(() => {
     const syncNavPill = (navEl: HTMLElement | null) => {
@@ -2364,6 +2385,11 @@ export default function App() {
     if (nextPage === pageRef.current) {
       setPendingNavPage(null);
       setMobileNavOpen(false);
+      return;
+    }
+
+    if (pageRef.current === 'rev' && nextPage === 'inc') {
+      navigate('inc', { instant: true });
       return;
     }
 
@@ -3117,8 +3143,7 @@ export default function App() {
     ...(isViewer
       ? [{ id: 'vehicle' as const, label: 'Vehicle', icon: SteeringWheelIcon, logoVariant: 'vehicle' as const }]
       : []),
-    { id: 'inc', label: 'Income', icon: LayoutDashboard, logoVariant: 'inc', locked: isViewer },
-    { id: 'rev', label: 'Revenue', icon: LayoutDashboard, logoVariant: 'rev', locked: isViewer },
+    { id: 'inc', label: 'Income', icon: LayoutDashboard, logoVariant: 'rev', locked: isViewer },
     { id: 'mt', label: 'Maintenance', icon: LayoutDashboard, logoVariant: 'mt' },
     { id: 'due', label: 'Due List', icon: LayoutDashboard, logoVariant: 'due' },
     { id: 'docs', label: 'mParivahan', icon: LayoutDashboard, logoVariant: 'docs' },
@@ -3437,6 +3462,13 @@ export default function App() {
               }}
               onSetEntry={handleSetIncomeEntry}
               onSetDayEntries={handleSetDayEntries}
+              onOpenRevenue={(event) => {
+                const yr = Number(ym.slice(0, 4));
+                if (Number.isFinite(yr) && yr > 2000) {
+                  setFiscalYear(yr);
+                }
+                navigate('rev', { event, instant: true });
+              }}
               onNotice={setNoticeMsg}
             />
           )}
@@ -3452,8 +3484,11 @@ export default function App() {
                 logActivity(`Viewed Revenue (${nextYear})`, 'visit');
               }}
               onOpenMonth={(targetYm, event) => {
-                navigate('inc', { ym: targetYm, event });
+                navigate('inc', { ym: targetYm, event, instant: true });
                 logActivity(`Opened Income (${targetYm}) from Revenue`, 'visit');
+              }}
+              onOpenIncome={(event) => {
+                navigate('inc', { ym, event, instant: true });
               }}
             />
           )}

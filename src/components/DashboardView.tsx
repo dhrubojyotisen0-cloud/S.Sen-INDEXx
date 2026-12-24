@@ -244,6 +244,7 @@ export function DashboardView({
 
   const rawModules: {
     id: PageView & ModuleLogoVariant;
+    logoVariant?: ModuleLogoVariant;
     title: string;
     stat: string;
     statAlert?: 'danger' | 'warn';
@@ -267,22 +268,13 @@ export function DashboardView({
       : []),
     {
       id: 'inc',
+      logoVariant: 'rev',
       title: 'Income',
       stat: isViewer
         ? ''
         : privacyMode
         ? `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: ${maskCurrency(currentMonthTotal)}`
         : `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: Rs ${formatCurrency(currentMonthTotal)}`,
-      locked: isViewer,
-    },
-    {
-      id: 'rev',
-      title: 'Revenue',
-      stat: isViewer
-        ? ''
-        : privacyMode
-        ? `Monthly target: ${maskCurrency(activeTarget)}`
-        : `Monthly target: Rs ${formatCurrency(activeTarget)}`,
       locked: isViewer,
     },
     {
@@ -321,7 +313,7 @@ export function DashboardView({
             title: 'Live Tracking',
             stat: `${linkedTrackingCount} Vehicle${linkedTrackingCount === 1 ? '' : 's'} Linked`,
           },
-          { ...vehicleCard, spanFull: true },
+          { ...vehicleCard, spanFull: false },
         ]
       : []),
     ...(showLockedAdminCard
@@ -330,7 +322,7 @@ export function DashboardView({
             id: 'admin' as const,
             title: 'Admin',
             stat: '',
-            spanFull: true,
+            spanFull: !isViewer,
             locked: true,
           },
         ]
@@ -612,7 +604,7 @@ export function DashboardView({
             >
               <div className="flex items-start justify-between gap-4">
                 <ModuleLogo
-                  variant={mod.id}
+                  variant={mod.logoVariant || mod.id}
                   size="lg"
                   paceMix={pace.mix}
                   className={

@@ -1,5 +1,5 @@
 import { useEffect, useState, type SyntheticEvent } from 'react';
-import { TrendingUp, TrendingDown } from 'lucide-react';
+import { TrendingUp, TrendingDown, BarChart3, Wallet } from 'lucide-react';
 import type { AppState } from '../types/fleet';
 import {
   MONTHS,
@@ -21,6 +21,7 @@ interface RevenueViewProps {
   paceMix?: number;
   onChangeYear: (year: number) => void;
   onOpenMonth: (ym: string, event?: SyntheticEvent) => void;
+  onOpenIncome?: (event?: SyntheticEvent) => void;
 }
 
 const DONUT_GREEN_PALETTE = [
@@ -62,6 +63,7 @@ export function RevenueView({
   paceMix = 0,
   onChangeYear,
   onOpenMonth,
+  onOpenIncome,
 }: RevenueViewProps) {
   const [selectedMonthIdx, setSelectedMonthIdx] = useState<number | null>(null);
   const [barsMounted, setBarsMounted] = useState(false);
@@ -180,46 +182,74 @@ export function RevenueView({
       )}
 
       {/* Deep Green Glass Hero Top KPIs & Year Filter */}
-      <div className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white flex flex-wrap items-center justify-between gap-6">
-        <div>
-          <label
-            htmlFor="rev-year"
-            className="block text-xs font-medium text-lime-100/75 mb-1.5"
-          >
-            Fiscal Year
-          </label>
-          <select
-            id="rev-year"
-            value={year}
-            onChange={(e) => onChangeYear(Number(e.target.value))}
-            className="rounded-xl border border-lime-300/25 bg-black/30 px-3.5 py-2 text-sm font-mono font-semibold text-white focus:border-lime-400 focus:outline-none backdrop-blur-sm min-w-[120px] cursor-pointer"
-          >
-            {getYearOptions(year).map((y) => (
-              <option key={y} value={y} className="bg-[#141810] text-white">
-                {y}
-              </option>
-            ))}
-          </select>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-6 sm:gap-8">
-          <div>
-            <span className="block text-xs font-medium text-lime-100/75">
-              Year Total
-            </span>
-            <span className="mt-1.5 inline-flex items-baseline gap-1.5 font-mono text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-white leading-none">
-              <span className="text-lg sm:text-xl font-semibold text-lime-200/90">Rs</span>
-              {privacyMode ? maskDigits(yearTotal) : <OdometerNumber key={`rev-year-total-${year}`} value={yearTotal} />}
+      <div className="glass-hero rounded-2xl p-5 sm:p-6 text-white space-y-5">
+        {onOpenIncome && (
+          <div className="flex items-center justify-between gap-3 border-b border-white/10 pb-3.5">
+            <div className="inline-flex items-center rounded-xl border border-lime-300/20 bg-black/30 p-1 backdrop-blur-sm">
+              <button
+                type="button"
+                onClick={(e) => onOpenIncome(e)}
+                className="inline-flex items-center gap-1.5 rounded-lg px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-lime-100/80 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+              >
+                <Wallet className="h-3.5 w-3.5" />
+                <span>Income</span>
+              </button>
+              <button
+                type="button"
+                aria-current="page"
+                className="inline-flex items-center gap-1.5 rounded-lg glass-btn-accent px-3.5 py-1.5 text-xs sm:text-sm font-semibold text-[#0c1206] cursor-default"
+              >
+                <BarChart3 className="h-3.5 w-3.5" />
+                <span>Revenue</span>
+              </button>
+            </div>
+            <span className="hidden sm:inline text-xs font-mono font-medium text-lime-100/65">
+              {year} Overview
             </span>
           </div>
-          <div className="sm:border-l sm:border-lime-300/20 sm:pl-8">
-            <span className="block text-xs font-medium text-lime-100/75">
-              {inspectedMonthIdx >= 0 ? `Target (${MONTHS[inspectedMonthIdx].slice(0, 3)})` : 'Monthly Target'}
-            </span>
-            <span className="mt-1.5 inline-flex items-baseline gap-1.5 font-mono text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-lime-200 leading-none">
-              <span className="text-lg sm:text-xl font-semibold text-lime-300/85">Rs</span>
-              {privacyMode ? maskDigits(inspectedTarget) : <OdometerNumber key={`rev-target-${year}`} value={inspectedTarget} />}
-            </span>
+        )}
+
+        <div className="flex flex-wrap items-center justify-between gap-6">
+          <div>
+            <label
+              htmlFor="rev-year"
+              className="block text-xs font-medium text-lime-100/75 mb-1.5"
+            >
+              Fiscal Year
+            </label>
+            <select
+              id="rev-year"
+              value={year}
+              onChange={(e) => onChangeYear(Number(e.target.value))}
+              className="rounded-xl border border-lime-300/25 bg-black/30 px-3.5 py-2 text-sm font-mono font-semibold text-white focus:border-lime-400 focus:outline-none backdrop-blur-sm min-w-[120px] cursor-pointer"
+            >
+              {getYearOptions(year).map((y) => (
+                <option key={y} value={y} className="bg-[#141810] text-white">
+                  {y}
+                </option>
+              ))}
+            </select>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-6 sm:gap-8">
+            <div>
+              <span className="block text-xs font-medium text-lime-100/75">
+                Year Total
+              </span>
+              <span className="mt-1.5 inline-flex items-baseline gap-1.5 font-mono text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-white leading-none">
+                <span className="text-lg sm:text-xl font-semibold text-lime-200/90">Rs</span>
+                {privacyMode ? maskDigits(yearTotal) : <OdometerNumber key={`rev-year-total-${year}`} value={yearTotal} />}
+              </span>
+            </div>
+            <div className="sm:border-l sm:border-lime-300/20 sm:pl-8">
+              <span className="block text-xs font-medium text-lime-100/75">
+                {inspectedMonthIdx >= 0 ? `Target (${MONTHS[inspectedMonthIdx].slice(0, 3)})` : 'Monthly Target'}
+              </span>
+              <span className="mt-1.5 inline-flex items-baseline gap-1.5 font-mono text-2xl sm:text-3xl font-bold tracking-tight tabular-nums text-lime-200 leading-none">
+                <span className="text-lg sm:text-xl font-semibold text-lime-300/85">Rs</span>
+                {privacyMode ? maskDigits(inspectedTarget) : <OdometerNumber key={`rev-target-${year}`} value={inspectedTarget} />}
+              </span>
+            </div>
           </div>
         </div>
       </div>

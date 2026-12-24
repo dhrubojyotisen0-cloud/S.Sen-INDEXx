@@ -79,6 +79,29 @@ export function ApnaAutoWordmark({
           <stop offset="52%" stopColor={onDark ? '#a3e635' : '#65a30d'} />
           <stop offset="100%" stopColor={onDark ? '#4ade80' : '#16a34a'} />
         </linearGradient>
+        <linearGradient
+          id={`${uid}-o-green`}
+          x1="273"
+          y1="4"
+          x2="305"
+          y2="30"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor={onDark ? '#86efac' : '#22c55e'} />
+          <stop offset="100%" stopColor={onDark ? '#22c55e' : '#15803d'} />
+        </linearGradient>
+        <linearGradient
+          id={`${uid}-o-red`}
+          x1="278"
+          y1="36"
+          x2="309"
+          y2="11"
+          gradientUnits="userSpaceOnUse"
+        >
+          <stop offset="0%" stopColor={onDark ? '#fb7185' : '#ef4444'} />
+          <stop offset="55%" stopColor={onDark ? '#ef4444' : '#dc2626'} />
+          <stop offset="100%" stopColor={onDark ? '#dc2626' : '#b91c1c'} />
+        </linearGradient>
       </defs>
 
       {/* APNA */}
@@ -93,7 +116,7 @@ export function ApnaAutoWordmark({
         <path d="M126.8 4H132.4L145.4 36H138.4L135.4 28.4H125.5L128.1 22.4H133.1L129.6 12.8L120.6 36H113.6L126.8 4Z" />
       </g>
 
-      {/* AUTO (Fixed consistent brand gradient — never shifts with paceMix) */}
+      {/* AUTO (Fixed brand gradient with half-green, half-red O) */}
       <g fill={`url(#${uid}-auto-grad)`}>
         {/* A */}
         <path d="M178.8 4H184.4L197.4 36H190.4L187.4 28.4H177.5L180.1 22.4H185.1L181.6 12.8L172.6 36H165.6L178.8 4Z" />
@@ -101,9 +124,16 @@ export function ApnaAutoWordmark({
         <path d="M203.2 4H209.6V23.4C209.6 27.9 212.3 30.6 216.9 30.6C217.9 30.6 218.8 30.5 219.6 30.2V36.1C218.5 36.4 217.3 36.5 216.1 36.5C208.1 36.5 203.2 31.7 203.2 23.4V4ZM224.2 4H230.6V23.4C230.6 28.9 228.1 33.1 223.4 35.1V28.7C224 27.3 224.2 25.5 224.2 23.4V4Z" />
         {/* T */}
         <path d="M236.8 4H267.4V9.9H236.8V4ZM248.9 13.2H255.3V36H248.9V13.2Z" />
-        {/* O */}
-        <path d="M291.2 3.6C296.4 3.6 301.1 5.6 304.4 9.1L299.9 13.6C297.7 11.2 294.7 9.8 291.2 9.8C284.4 9.8 279.6 14.3 279.6 20C279.6 21.8 280.1 23.5 280.9 24.9L276.2 29.6C274.2 26.8 273.1 23.5 273.1 20C273.1 10.6 280.7 3.6 291.2 3.6ZM306.2 11.2C308.1 13.8 309.2 16.8 309.2 20C309.2 29.4 301.6 36.4 291.2 36.4C286.1 36.4 281.6 34.5 278.3 31.3L282.8 26.8C284.9 28.9 287.8 30.2 291.2 30.2C298 30.2 302.7 25.7 302.7 20C302.7 18.3 302.3 16.7 301.5 15.4L306.2 11.2Z" />
       </g>
+      {/* O - half green (top-left), half red (bottom-right) */}
+      <path
+        fill={`url(#${uid}-o-green)`}
+        d="M291.2 3.6C296.4 3.6 301.1 5.6 304.4 9.1L299.9 13.6C297.7 11.2 294.7 9.8 291.2 9.8C284.4 9.8 279.6 14.3 279.6 20C279.6 21.8 280.1 23.5 280.9 24.9L276.2 29.6C274.2 26.8 273.1 23.5 273.1 20C273.1 10.6 280.7 3.6 291.2 3.6Z"
+      />
+      <path
+        fill={`url(#${uid}-o-red)`}
+        d="M306.2 11.2C308.1 13.8 309.2 16.8 309.2 20C309.2 29.4 301.6 36.4 291.2 36.4C286.1 36.4 281.6 34.5 278.3 31.3L282.8 26.8C284.9 28.9 287.8 30.2 291.2 30.2C298 30.2 302.7 25.7 302.7 20C302.7 18.3 302.3 16.7 301.5 15.4L306.2 11.2Z"
+      />
     </svg>
   );
 }
