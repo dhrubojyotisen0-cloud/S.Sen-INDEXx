@@ -24,7 +24,6 @@ import {
   unlockUiAudio,
 } from '../utils/uiSounds';
 import { ApnaAutoWordmark } from './ApnaAutoBrand';
-import { ModuleLogo, type ModuleLogoVariant } from './ModuleLogo';
 import { PWAInstallButton } from './PWAInstallButton';
 import { OfflineIndicator } from './OfflineIndicator';
 
@@ -33,13 +32,6 @@ interface AuthErrorInfo {
   code?: string;
   suggestGmailFallback?: boolean;
 }
-
-const ENTRANCE_MODULES: { variant: ModuleLogoVariant; label: string }[] = [
-  { variant: 'rev', label: 'Income' },
-  { variant: 'vehicle', label: 'Vehicle' },
-  { variant: 'mt', label: 'Service' },
-  { variant: 'docs', label: 'Papers' },
-];
 
 function GoogleGlyph({ className = 'h-4 w-4' }: { className?: string }) {
   return (
@@ -118,7 +110,7 @@ function parseFirebaseAuthError(err: unknown, provider: AuthMethod): AuthErrorIn
   };
 }
 
-function StepDots({ activeStep, total = 4 }: { activeStep: number; total?: number }) {
+function StepDots({ activeStep, total = 3 }: { activeStep: number; total?: number }) {
   return (
     <div
       className="flex items-center justify-center gap-1.5"
@@ -163,7 +155,6 @@ interface OnboardingAuthFlowProps {
 
 export function OnboardingAuthFlow({
   mode,
-  paceMix = 0,
   offlinePendingCount,
   syncingOutbox,
   user,
@@ -339,14 +330,14 @@ export function OnboardingAuthFlow({
   );
 
   // ---------------------------------------------------------------------------
-  // SCREEN 1: GET STARTED — dynamically uses live pace theme & official ModuleLogos
+  // SCREEN 1: GET STARTED
   // ---------------------------------------------------------------------------
   if (mode === 'signin' && signinStep === 'welcome') {
     return (
       <div className="relative glass-canvas min-h-screen min-h-[100svh] min-h-[100dvh] w-full flex flex-col justify-between bg-[#0b0e08] text-white overflow-hidden px-5 pt-[max(1.25rem,env(safe-area-inset-top))] pb-[max(1.25rem,calc(env(safe-area-inset-bottom)+0.75rem))]">
         {/* Top bar: step indicator + sound toggle */}
         <div className="relative z-10 w-full max-w-md mx-auto flex items-center justify-between min-h-[44px]">
-          <StepDots activeStep={1} total={4} />
+          <StepDots activeStep={1} total={3} />
           <button
             type="button"
             onClick={toggleSound}
@@ -382,29 +373,6 @@ export function OnboardingAuthFlow({
               <p className="text-[15px] leading-relaxed text-[#c3ccb2] max-w-sm">
                 Everything from your dashboard synced live in one place.
               </p>
-            </div>
-          </div>
-
-          {/* Compact Live Theme-Synced Strip using official ModuleLogo icons */}
-          <div className="glass-hero rounded-2xl px-3.5 py-3 flex items-center justify-between gap-3 my-auto select-none">
-            <div className="flex items-center gap-2 shrink-0">
-              <span className="h-2 w-2 rounded-full bg-[#4ade80] live-dot-blink" aria-hidden="true" />
-              <span className="text-[11px] font-semibold text-white/80">Live Sync</span>
-            </div>
-
-            <div className="flex items-center gap-2.5">
-              {ENTRANCE_MODULES.map((item) => (
-                <div
-                  key={item.variant}
-                  className="flex flex-col items-center gap-1"
-                  title={item.label}
-                >
-                  <ModuleLogo variant={item.variant} size="xs" paceMix={paceMix} />
-                  <span className="text-[10px] font-medium text-white/75 leading-none">
-                    {item.label}
-                  </span>
-                </div>
-              ))}
             </div>
           </div>
 
@@ -444,7 +412,7 @@ export function OnboardingAuthFlow({
             <ArrowLeft className="h-4 w-4" />
             <span>Back</span>
           </button>
-          <StepDots activeStep={2} total={4} />
+          <StepDots activeStep={2} total={3} />
           <button
             type="button"
             onClick={toggleSound}

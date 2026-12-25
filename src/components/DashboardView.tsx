@@ -12,14 +12,17 @@ import {
   AlertTriangle,
   WifiOff,
   Lock,
+  Bell,
   UserPlus,
 } from 'lucide-react';
 import type {
   AppState,
   FleetMemberRecord,
+  FleetNotificationRecord,
   PageView,
   PendingIncomeSubmission,
   UserRole,
+  VehicleLogRecord,
 } from '../types/fleet';
 import {
   MONTHS,
@@ -36,6 +39,7 @@ import { ModuleLogo, type ModuleLogoVariant } from './ModuleLogo';
 import { OdometerNumber } from './OdometerNumber';
 import { ApnaAutoWordmark } from './ApnaAutoBrand';
 import { PendingUsersModal } from './PendingUsersModal';
+import { ViewerDashboardHero } from './ViewerDashboardHero';
 
 interface DashboardViewProps {
   state: AppState;
@@ -51,6 +55,7 @@ interface DashboardViewProps {
   onTogglePrivacyMode?: () => void;
   pendingIncome?: PendingIncomeSubmission[];
   pendingMembers?: FleetMemberRecord[];
+  showApprovalBell?: boolean;
   offlinePendingCount?: number;
   onApprovePendingIncome?: (sub: PendingIncomeSubmission) => void;
   onRejectPendingIncome?: (id: string) => void;
@@ -62,6 +67,11 @@ interface DashboardViewProps {
     options?: { ym?: string; event?: SyntheticEvent }
   ) => void;
   onPrefetchPage?: (page: PageView) => void;
+  viewerName?: string;
+  viewerEmail?: string;
+  viewerUid?: string;
+  vehicleLogs?: Record<string, VehicleLogRecord>;
+  notifications?: FleetNotificationRecord[];
 }
 
 function formatPendingMonthDay(ym: string, day: number): string {
@@ -85,6 +95,7 @@ export function DashboardView({
   onTogglePrivacyMode,
   pendingIncome = [],
   pendingMembers = [],
+  showApprovalBell = false,
   offlinePendingCount = 0,
   onApprovePendingIncome,
   onRejectPendingIncome,
@@ -93,6 +104,11 @@ export function DashboardView({
   onRemoveMember,
   onNavigate,
   onPrefetchPage,
+  viewerName = 'User',
+  viewerEmail = '',
+  viewerUid = '',
+  vehicleLogs = {},
+  notifications = [],
 }: DashboardViewProps) {
   const [pendingUsersOpen, setPendingUsersOpen] = useState(false);
   const now = new Date();
@@ -116,7 +132,6 @@ export function DashboardView({
   const targetPctRaw = activeTarget > 0 ? (currentMonthTotal / activeTarget) * 100 : 0;
   const targetProgressWidth = Math.min(100, Math.max(0, targetPctRaw));
   const targetPctLabel = `${targetPctRaw.toFixed(1)}%`;
-  const viewerCompleteLabel = `${Math.round(targetProgressWidth)}% complete`;
 
   // Month-to-date pace comparison vs previous month (falls back to target pace if prev month is empty)
   const cutDay = Math.max(1, now.getDate());
@@ -239,7 +254,7 @@ export function DashboardView({
     stat: isViewer
       ? 'Check your driving days, half days, leave & extra total'
       : 'Driver attendance, current driver & extra total record',
-    spanFull: isViewer,
+    spanFull: false,
   };
 
   const rawModules: {
@@ -266,17 +281,19 @@ export function DashboardView({
           },
         ]
       : []),
-    {
-      id: 'inc',
-      logoVariant: 'rev',
-      title: 'Income',
-      stat: isViewer
-        ? ''
-        : privacyMode
-        ? `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: ${maskCurrency(currentMonthTotal)}`
-        : `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: Rs ${formatCurrency(currentMonthTotal)}`,
-      locked: isViewer,
-    },
+    ...(!isViewer
+      ? [
+          {
+            id: 'inc' as const,
+            logoVariant: 'rev' as const,
+            title: 'Income',
+            stat: privacyMode
+              ? `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: ${maskCurrency(currentMonthTotal)}`
+              : `${MONTHS[cm - 1]?.slice(0, 3)} ${cy}: Rs ${formatCurrency(currentMonthTotal)}`,
+            locked: false,
+          },
+        ]
+      : []),
     {
       id: 'mt',
       title: 'Maintenance',
@@ -304,7 +321,7 @@ export function DashboardView({
           : docSummary.expiringCount > 0
           ? 'warn'
           : undefined,
-      spanFull: isViewer,
+      spanFull: false,
     },
     ...(!isViewer
       ? [
@@ -316,22 +333,22 @@ export function DashboardView({
           { ...vehicleCard, spanFull: false },
         ]
       : []),
-    ...(showLockedAdminCard
+    ...(showLockedAdminCard && !isViewer
       ? [
           {
             id: 'admin' as const,
             title: 'Admin',
             stat: '',
-            spanFull: !isViewer,
+            spanFull: true,
             locked: true,
           },
         ]
       : []),
   ];
 
-  // Always keep every unlocked card at the top and every locked card at the bottom for every role
+  // Keep every unlocked card at the top and hide locked modules completely from Viewers
   const unlockedModules = rawModules.filter((m) => !m.locked);
-  const lockedModules = rawModules.filter((m) => m.locked);
+  const lockedModules = isViewer ? [] : rawModules.filter((m) => m.locked);
   const modules = [...unlockedModules, ...lockedModules];
 
   // Count how many pending submissions share the same (ym, day, vehicle)
@@ -344,6 +361,18 @@ export function DashboardView({
   return (
     <div className="space-y-6">
       {/* Olive-Lime Glass Hero Card + Quick Entry */}
+      {isViewer ? (
+        <ViewerDashboardHero
+          state={state}
+          vehicleLogs={vehicleLogs}
+          notifications={notifications}
+          viewerName={viewerName}
+          viewerEmail={viewerEmail}
+          uid={viewerUid}
+          offlinePendingCount={offlinePendingCount}
+          onNavigate={(p) => onNavigate(p)}
+        />
+      ) : (
       <div className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-3">
           <div className="flex items-center gap-3 min-w-0">
@@ -353,18 +382,36 @@ export function DashboardView({
                   <span className="sr-only">Apna360</span>
                   <ApnaAutoWordmark onDark className="h-[21px] sm:h-[24px] w-auto" />
                 </h2>
-                {pendingMembers.length > 0 && (
+                {(showApprovalBell || pendingMembers.length > 0) && (
                   <button
                     type="button"
                     onClick={() => setPendingUsersOpen(true)}
-                    aria-label={`${pendingMembers.length} pending access request${pendingMembers.length > 1 ? 's' : ''}`}
-                    title={`${pendingMembers.length} new user${pendingMembers.length > 1 ? 's' : ''} waiting for approval — tap to review`}
-                    className="relative inline-flex h-8 w-8 items-center justify-center rounded-xl border border-amber-300/70 bg-amber-400/20 text-amber-200 hover:bg-amber-400/35 hover:text-white shadow-[0_0_16px_rgba(251,191,36,0.35)] transition-all cursor-pointer shrink-0"
+                    aria-label={
+                      pendingMembers.length > 0
+                        ? `${pendingMembers.length} pending access request${pendingMembers.length > 1 ? 's' : ''}`
+                        : 'Access requests (0 pending)'
+                    }
+                    title={
+                      pendingMembers.length > 0
+                        ? `${pendingMembers.length} new user${pendingMembers.length > 1 ? 's' : ''} waiting for approval — tap to review`
+                        : 'Access requests — no pending requests right now'
+                    }
+                    className={`relative inline-flex h-8 w-8 items-center justify-center rounded-xl border transition-all cursor-pointer shrink-0 ${
+                      pendingMembers.length > 0
+                        ? 'border-amber-300/75 bg-amber-400/20 text-amber-200 hover:bg-amber-400/35 hover:text-white shadow-[0_0_16px_rgba(251,191,36,0.35)]'
+                        : 'border-white/15 bg-white/[0.06] text-white/70 hover:bg-white/[0.12] hover:text-white'
+                    }`}
                   >
-                    <UserPlus className="h-4 w-4" />
-                    <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[10px] font-bold leading-none text-white ring-2 ring-[#11190c] tabular-nums">
-                      {pendingMembers.length > 99 ? '99+' : pendingMembers.length}
-                    </span>
+                    {pendingMembers.length > 0 ? (
+                      <UserPlus className="h-4 w-4" />
+                    ) : (
+                      <Bell className="h-4 w-4" />
+                    )}
+                    {pendingMembers.length > 0 && (
+                      <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[10px] font-bold leading-none text-white ring-2 ring-[#11190c] tabular-nums">
+                        {pendingMembers.length > 99 ? '99+' : pendingMembers.length}
+                      </span>
+                    )}
                   </button>
                 )}
               </div>
@@ -409,7 +456,7 @@ export function DashboardView({
               <span className="text-xs sm:text-sm font-medium text-white/75">
                 Current Month
               </span>
-              {!isViewer && normalizedGrowthPct !== null && (
+              {normalizedGrowthPct !== null && (
                 <span
                   title={combinedBadgeTitle}
                   className={`inline-flex items-center gap-1 rounded-full border px-2 py-0.5 font-mono text-[11px] font-semibold tabular-nums transition-colors duration-300 ${badgeToneCls}`}
@@ -448,33 +495,21 @@ export function DashboardView({
             )}
           </div>
 
-          {!isViewer ? (
-            <div className="flex items-end justify-between gap-3">
-              <span className="font-mono text-3xl sm:text-4xl font-bold tracking-tight tabular-nums text-white leading-none">
-                {privacyMode ? maskCurrency(currentMonthTotal) : <OdometerNumber value={currentMonthTotal} />}
-              </span>
-              <span className="pace-pct-label font-mono text-xs sm:text-sm font-semibold tabular-nums leading-none pb-0.5">
-                {targetPctLabel}
-              </span>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-3">
-              <span className="pace-pct-label font-mono text-sm sm:text-base font-semibold tabular-nums leading-none">
-                {viewerCompleteLabel}
-              </span>
-            </div>
-          )}
+          <div className="flex items-end justify-between gap-3">
+            <span className="font-mono text-3xl sm:text-4xl font-bold tracking-tight tabular-nums text-white leading-none">
+              {privacyMode ? maskCurrency(currentMonthTotal) : <OdometerNumber value={currentMonthTotal} />}
+            </span>
+            <span className="pace-pct-label font-mono text-xs sm:text-sm font-semibold tabular-nums leading-none pb-0.5">
+              {targetPctLabel}
+            </span>
+          </div>
 
           <div
             role="progressbar"
             aria-valuenow={Math.round(targetProgressWidth)}
             aria-valuemin={0}
             aria-valuemax={100}
-            aria-label={
-              isViewer
-                ? `Monthly progress ${viewerCompleteLabel}`
-                : `Monthly target completion ${targetPctLabel}`
-            }
+            aria-label={`Monthly target completion ${targetPctLabel}`}
             className="h-2.5 w-full overflow-hidden rounded-full bg-white/12"
           >
             <div
@@ -484,6 +519,7 @@ export function DashboardView({
           </div>
         </div>
       </div>
+      )}
 
       {/* Owner Pending Income Approval & Dual-Entry Conflict Queue */}
       {isAdmin && !privacyMode && pendingIncome.length > 0 && (
@@ -640,7 +676,7 @@ export function DashboardView({
         })}
       </div>
 
-      {pendingMembers.length > 0 || pendingUsersOpen ? (
+      {showApprovalBell || pendingMembers.length > 0 || pendingUsersOpen ? (
         <PendingUsersModal
           open={pendingUsersOpen}
           onClose={() => setPendingUsersOpen(false)}

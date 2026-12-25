@@ -93,13 +93,6 @@ export function PendingUsersModal({
     if (!open) setConfirmRemoveUid(null);
   }, [open]);
 
-  // Close cleanly once every pending request has been handled
-  useEffect(() => {
-    if (open && pendingMembers.length === 0) {
-      onClose();
-    }
-  }, [open, pendingMembers.length, onClose]);
-
   const sortedPending = useMemo(() => {
     return [...pendingMembers].sort((a, b) => {
       const aTs = a.approvalRequestedAtMs || a.joinedAt || 0;
@@ -119,12 +112,24 @@ export function PendingUsersModal({
       maxWidthClass="max-w-lg"
     >
       <div className="space-y-4">
-        <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
-          <UserPlus className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
-          <p className="leading-relaxed">
-            These users are waiting for your permission inside the 24-hour approval window. Choose a role to approve, block temporarily, or remove access (fleet data always stays safe).
-          </p>
-        </div>
+        {pendingMembers.length === 0 ? (
+          <div className="rounded-xl border border-slate-200/80 dark:border-white/10 bg-slate-50/70 dark:bg-white/[0.03] px-4 py-6 text-center space-y-2">
+            <ShieldCheck className="h-8 w-8 mx-auto text-emerald-500/80 dark:text-[#a3e635]" />
+            <p className="text-sm font-semibold text-slate-900 dark:text-white">
+              No pending approval requests
+            </p>
+            <p className="text-xs text-slate-500 dark:text-slate-400">
+              When a new user signs in with Gmail or Apple ID, their 24-hour approval request will appear right here.
+            </p>
+          </div>
+        ) : (
+          <div className="flex items-start gap-2.5 rounded-xl border border-amber-500/35 bg-amber-500/10 p-3 text-xs text-amber-800 dark:text-amber-200">
+            <UserPlus className="h-4 w-4 shrink-0 mt-0.5 text-amber-600 dark:text-amber-300" />
+            <p className="leading-relaxed">
+              These users are waiting for your permission inside the 24-hour approval window. Choose a role to approve, block temporarily, or remove access (fleet data always stays safe).
+            </p>
+          </div>
+        )}
 
         <div className="space-y-3">
           {sortedPending.map((member) => {

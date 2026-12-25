@@ -3042,8 +3042,8 @@ export default function App() {
     );
   }
 
-  // First-Time Guided Onboarding (Step 3: Name/Confirm Profile, Step 4: Quick Start Guide — No DP)
-  if (user && !isSuperAdmin && memberAccessResolved && !memberOnboardingDone && effectiveApprovalStatus !== 'blocked') {
+  // Skip extra onboarding forms for pending/blocked users so the 24-hour approval timer starts immediately
+  if (user && !isSuperAdmin && memberAccessResolved && !memberOnboardingDone && effectiveApprovalStatus === 'approved') {
     const authMethod = getAuthMethod(user);
     return (
       <OnboardingAuthFlow
@@ -3161,7 +3161,9 @@ export default function App() {
     ...(isViewer
       ? [{ id: 'vehicle' as const, label: 'Vehicle', icon: SteeringWheelIcon, logoVariant: 'vehicle' as const }]
       : []),
-    { id: 'inc', label: 'Income', icon: LayoutDashboard, logoVariant: 'rev', locked: isViewer },
+    ...(!isViewer
+      ? [{ id: 'inc' as const, label: 'Income', icon: LayoutDashboard, logoVariant: 'rev' as const }]
+      : []),
     { id: 'mt', label: 'Maintenance', icon: LayoutDashboard, logoVariant: 'mt' },
     { id: 'due', label: 'Due List', icon: LayoutDashboard, logoVariant: 'due' },
     { id: 'docs', label: 'mParivahan', icon: LayoutDashboard, logoVariant: 'docs' },
@@ -3174,7 +3176,7 @@ export default function App() {
     ...(canManageUsers
       ? [{ id: 'users' as const, label: 'Users', icon: Users, logoVariant: 'users' as const }]
       : []),
-    ...(canAccessAdminPanel || isAdminCardLocked
+    ...(!isViewer && (canAccessAdminPanel || isAdminCardLocked)
       ? [
           {
             id: 'admin' as const,
@@ -3188,7 +3190,7 @@ export default function App() {
   ];
   const navItems = [
     ...rawNavItems.filter((item) => !item.locked),
-    ...rawNavItems.filter((item) => item.locked),
+    ...(isViewer ? [] : rawNavItems.filter((item) => item.locked)),
   ];
 
   const pendingDueTotal = Object.values(state.dr).reduce(
@@ -3436,14 +3438,20 @@ export default function App() {
               privacyMode={privacyMode}
               onTogglePrivacyMode={togglePrivacyMode}
               pendingIncome={realIsAdmin ? pendingIncome : []}
-              pendingMembers={canManageUsers ? pendingMembers : []}
+              pendingMembers={isSuperAdmin ? pendingMembers : []}
+              showApprovalBell={isSuperAdmin}
               offlinePendingCount={offlineOutbox.length}
               onApprovePendingIncome={handleApprovePendingIncome}
               onRejectPendingIncome={handleRejectPendingIncome}
-              onApproveMember={canManageUsers ? handleApproveMember : undefined}
-              onSetMemberBlockStatus={canManageUsers ? handleSetMemberBlockStatus : undefined}
-              onRemoveMember={canManageUsers ? handleRemoveMember : undefined}
+              onApproveMember={isSuperAdmin ? handleApproveMember : undefined}
+              onSetMemberBlockStatus={isSuperAdmin ? handleSetMemberBlockStatus : undefined}
+              onRemoveMember={isSuperAdmin ? handleRemoveMember : undefined}
               onNavigate={navigate}
+              viewerName={accountDisplayName}
+              viewerEmail={user?.email || cachedProfile?.email || ''}
+              viewerUid={effectiveUid || ''}
+              vehicleLogs={vehicleLogs}
+              notifications={notifications}
             />
           )}
 

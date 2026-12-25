@@ -519,7 +519,7 @@ export async function ensureWorkspaceAndJoin(
       ...(email ? { email } : {}),
       ...(phone ? { phone } : {}),
       authMethod,
-      onboardingCompleted: isPrimaryAdmin,
+      onboardingCompleted: true,
       approvalStatus: initialApprovalStatus,
       approvalRequestedAtMs: requestedAtMs,
       role: initialRole,
@@ -533,7 +533,17 @@ export async function ensureWorkspaceAndJoin(
     try {
       await setDoc(memberRef, memberCreatePayload);
       void appendMemberActivityDoc(user.uid, 'auth', 'Joined Apna360');
-      return { isNewMember: !isPrimaryAdmin };
+      if (!isPrimaryAdmin) {
+        const viaLabel =
+          authMethod === 'phone' ? 'Phone OTP' : authMethod === 'apple' ? 'Apple ID' : 'Gmail';
+        void publishFleetNotificationCloud({
+          kind: 'admin',
+          title: 'New Login Request',
+          body: `${displayName} (${viaLabel}) waiting for approval`,
+          actorName: displayName,
+        }).catch(() => {});
+      }
+      return { isNewMember: false };
     } catch (err) {
       firstJoinErr = err;
       // Re-check server in case the member doc was just created concurrently (avoid turning create into invalid update)
