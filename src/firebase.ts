@@ -1,5 +1,12 @@
 import { initializeApp } from 'firebase/app';
-import { getAuth, GoogleAuthProvider, OAuthProvider, type User } from 'firebase/auth';
+import {
+  browserLocalPersistence,
+  getAuth,
+  GoogleAuthProvider,
+  OAuthProvider,
+  setPersistence,
+  type User,
+} from 'firebase/auth';
 import {
   doc,
   getDocFromServer,
@@ -33,6 +40,11 @@ function createDb(): Firestore {
 // CRITICAL: Always pass the named firestoreDatabaseId from firebase-applet-config.json
 export const db = createDb();
 export const auth = getAuth(app);
+if (typeof window !== 'undefined') {
+  void setPersistence(auth, browserLocalPersistence).catch((err) => {
+    console.warn('[Auth] Failed to set browserLocalPersistence:', err);
+  });
+}
 export const googleProvider = new GoogleAuthProvider();
 googleProvider.setCustomParameters({ prompt: 'select_account' });
 
