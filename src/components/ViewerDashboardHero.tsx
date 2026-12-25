@@ -394,7 +394,11 @@ export function ViewerDashboardHero({
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <div className="inline-flex items-center gap-1.5 text-sm sm:text-base font-semibold text-white/95 truncate max-w-[260px] sm:max-w-md">
               <User className="h-4 w-4 text-lime-300 shrink-0" />
-              <span className="truncate">{viewerName}</span>
+              <span className="truncate">
+                {viewerName && viewerName !== 'User'
+                  ? viewerName
+                  : viewerEmail?.split('@')[0] || viewerName || 'Member'}
+              </span>
             </div>
             {offlinePendingCount > 0 && (
               <div className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
@@ -405,21 +409,16 @@ export function ViewerDashboardHero({
           </div>
         </div>
 
-        <div className="flex items-center gap-2 shrink-0">
-          {displayPlate && (
-            <button
-              type="button"
-              onClick={() => onNavigate('vehicle')}
-              className="inline-flex items-center gap-1.5 rounded-xl border border-lime-300/35 bg-lime-400/15 hover:bg-lime-400/25 px-3 py-1.5 text-xs font-mono font-bold text-lime-200 transition-colors cursor-pointer"
-            >
-              <Car className="h-3.5 w-3.5" />
-              <span>{displayPlate}</span>
-            </button>
-          )}
-          <span className="rounded-xl border border-white/15 bg-black/30 px-2.5 py-1.5 text-[11px] font-semibold text-white/80">
-            {monthShort} {yr}
-          </span>
-        </div>
+        {displayPlate && (
+          <button
+            type="button"
+            onClick={() => onNavigate('vehicle')}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-lime-300/35 bg-lime-400/15 hover:bg-lime-400/25 px-3 py-1.5 text-xs font-mono font-bold text-lime-200 transition-colors cursor-pointer shrink-0"
+          >
+            <Car className="h-3.5 w-3.5" />
+            <span>{displayPlate}</span>
+          </button>
+        )}
       </div>
 
       {/* Advertisement-Banner Style Auto-Sliding Notification & Leave Sequence Carousel */}
