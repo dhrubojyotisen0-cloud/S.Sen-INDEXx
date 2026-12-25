@@ -6,8 +6,11 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
+  Lock,
+  Megaphone,
   Search,
   User,
+  Wallet,
   WifiOff,
   XCircle,
 } from 'lucide-react';
@@ -18,8 +21,9 @@ import type {
   Vehicle,
   VehicleDayStatus,
   VehicleLogRecord,
+  ViewerBannerConfig,
 } from '../types/fleet';
-import { MONTHS, getLocalYm, ikey } from '../data/seed';
+import { MONTHS, formatCurrency, getLocalYm, ikey } from '../data/seed';
 import { makeVehicleLogKey } from '../services/fleetFirestore';
 import { ApnaAutoWordmark } from './ApnaAutoBrand';
 
@@ -30,11 +34,13 @@ interface ViewerDashboardHeroProps {
   viewerName: string;
   viewerEmail?: string;
   uid: string;
+  assignedVehicle?: string;
+  bannerConfig?: ViewerBannerConfig;
+  onRegisterVehicleOnce?: (vehicleKey: string) => Promise<void> | void;
   offlinePendingCount?: number;
   onNavigate: (page: PageView) => void;
 }
 
-const DRIVER_VEH_KEY_PREFIX = 'aa_driver_vehicle_';
 const WEEKDAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'] as const;
 
 function normalizePlate(raw: string): string {
@@ -60,7 +66,7 @@ interface BannerSlide {
   title: string;
   subtitle: string;
   tone: 'green' | 'red' | 'amber' | 'neutral';
-  icon: 'bell' | 'driven' | 'leave' | 'date';
+  icon: 'bell' | 'driven' | 'leave' | 'date' | 'due' | 'notice';
   onClickPage?: PageView;
 }
 
@@ -84,7 +90,9 @@ export function ViewerDashboardHero({
   notifications,
   viewerName,
   viewerEmail = '',
-  uid,
+  assignedVehicle,
+  bannerConfig,
+  onRegisterVehicleOnce,
   offlinePendingCount = 0,
   onNavigate,
 }: ViewerDashboardHeroProps) {
@@ -93,22 +101,23 @@ export function ViewerDashboardHero({
   const [yr, mo] = activeYm.split('-').map(Number);
   const monthLabel = `${MONTHS[(mo || 1) - 1] || ''} ${yr}`;
   const monthShort = (MONTHS[(mo || 1) - 1] || '').slice(0, 3);
-  const storageKey = `${DRIVER_VEH_KEY_PREFIX}${uid || 'guest'}`;
+
+  const showNotifications = bannerConfig?.showNotifications !== false;
+  const showDaysDriven = bannerConfig?.showDaysDriven !== false;
+  const showLeaveCount = bannerConfig?.showLeaveCount !== false;
+  const showLeaveDates = bannerConfig?.showLeaveDates !== false;
+  const showDueAmount = bannerConfig?.showDueAmount === true;
+  const customMessage = (bannerConfig?.customMessage || '').trim();
 
   const availableVehicles = useMemo(
     () => state.veh.filter((v) => v.n && v.n !== 'Other'),
     [state.veh]
   );
 
-  const [savedVehQuery, setSavedVehQuery] = useState<string>(() => {
-    try {
-      return localStorage.getItem(storageKey) || '';
-    } catch {
-      return '';
-    }
-  });
   const [pickerInput, setPickerInput] = useState('');
   const [pickerError, setPickerError] = useState<string | null>(null);
+  const [registering, setRegistering] = useState(false);
+  const [localRegisteredKey, setLocalRegisteredKey] = useState<string>('');
   const [slideIdx, setSlideIdx] = useState(0);
   const [paused, setPaused] = useState(false);
 
@@ -131,37 +140,22 @@ export function ViewerDashboardHero({
     return null;
   };
 
-  // Match viewer's vehicle from saved choice, linked Gmail, or assigned driver name
+  // Locked vehicle source: strictly Admin-assigned / one-time registered value in Firestore.
+  const effectiveAssignedKey = (assignedVehicle || localRegisteredKey || '').trim();
+  const isVehicleLocked = Boolean(effectiveAssignedKey);
+
   const activeVehicle = useMemo<Vehicle | null>(() => {
-    if (savedVehQuery.trim()) {
-      const fromSaved = findMatchingVehicle(savedVehQuery);
-      if (fromSaved) return fromSaved;
-    }
-    const cleanEmail = viewerEmail.trim().toLowerCase();
-    if (cleanEmail) {
-      const byGmail = availableVehicles.find(
-        (v) => v.linkedGmail && v.linkedGmail.trim().toLowerCase() === cleanEmail
-      );
-      if (byGmail) return byGmail;
-    }
-    const cleanName = viewerName.trim().toLowerCase();
-    if (cleanName && cleanName !== 'user') {
-      const byDriver = availableVehicles.find((v) => {
-        const assigned = vehicleLogs[makeVehicleLogKey(v.n)]?.currentDriver?.trim().toLowerCase();
-        return Boolean(assigned && (assigned === cleanName || assigned.includes(cleanName) || cleanName.includes(assigned)));
-      });
-      if (byDriver) return byDriver;
-    }
-    return null;
+    if (!effectiveAssignedKey) return null;
+    return findMatchingVehicle(effectiveAssignedKey);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [savedVehQuery, viewerEmail, viewerName, availableVehicles, vehicleLogs, state.docs]);
+  }, [effectiveAssignedKey, availableVehicles, vehicleLogs, state.docs]);
 
   const activeLog = activeVehicle
     ? vehicleLogs[makeVehicleLogKey(activeVehicle.n)]
     : undefined;
 
   const displayPlate =
-    activeLog?.plateNumber?.trim() || activeVehicle?.n || '';
+    activeLog?.plateNumber?.trim() || activeVehicle?.n || effectiveAssignedKey;
 
   // Compute current month driving days & exact chronological leave dates (ZERO rupee amounts!)
   const attendance = useMemo(() => {
@@ -223,16 +217,53 @@ export function ViewerDashboardHero({
     };
   }, [activeVehicle, activeLog, state.inc, activeYm, yr, mo, monthShort, now]);
 
+  // Compute pending due amount strictly when Admin enables showDueAmount for this viewer
+  const dueSummary = useMemo(() => {
+    if (!showDueAmount) return null;
+    const candidateNames = [
+      activeLog?.currentDriver?.trim().toLowerCase(),
+      viewerName.trim().toLowerCase(),
+    ].filter((x): x is string => Boolean(x && x !== 'user'));
+    if (candidateNames.length === 0) return { driverName: '', balance: 0, matched: false };
+
+    const drEntries = Object.entries(state.dr || {});
+    const found = drEntries.find(([name]) => {
+      const clean = name.trim().toLowerCase();
+      return candidateNames.some((c) => clean === c || clean.includes(c) || c.includes(clean));
+    });
+    if (!found) return { driverName: '', balance: 0, matched: false };
+
+    const [driverName, rows] = found;
+    const balance = rows.reduce(
+      (sum, row) => sum + (Number(row.du) || 0) - (Number(row.re) || 0),
+      0
+    );
+    return { driverName, balance: Math.max(0, Math.round(balance)), matched: true };
+  }, [showDueAmount, activeLog?.currentDriver, viewerName, state.dr]);
+
   // Filter strictly non-income and non-admin notifications for viewers
   const viewerNotifications = useMemo(
-    () => notifications.filter((n) => n.kind !== 'income' && n.kind !== 'admin').slice(0, 5),
-    [notifications]
+    () =>
+      showNotifications
+        ? notifications.filter((n) => n.kind !== 'income' && n.kind !== 'admin').slice(0, 5)
+        : [],
+    [showNotifications, notifications]
   );
 
-  // Build ordered advertisement-banner slides:
-  // 1) Latest Notifications -> 2) Days Driven -> 3) Total Leave -> 4) Each Leave Date step-by-step
+  // Build ordered advertisement-banner slides controlled solely by Admin's bannerConfig
   const slides = useMemo<BannerSlide[]>(() => {
     const list: BannerSlide[] = [];
+
+    if (customMessage) {
+      list.push({
+        id: 'admin_custom_msg',
+        badge: 'Notice',
+        title: customMessage,
+        subtitle: displayPlate ? `For ${displayPlate}` : 'From Admin',
+        tone: 'green',
+        icon: 'notice',
+      });
+    }
 
     viewerNotifications.forEach((n) => {
       list.push({
@@ -261,51 +292,80 @@ export function ViewerDashboardHero({
     });
 
     if (activeVehicle) {
-      list.push({
-        id: 'stat_driven',
-        badge: `${monthShort} · Driven`,
-        title: `${attendance.daysDriven} ${attendance.daysDriven === 1 ? 'Day' : 'Days'} Driven`,
-        subtitle: `${displayPlate} · ${attendance.fullDays} Full${attendance.extraDays > 0 ? ` (${attendance.extraDays} Extra)` : ''}${attendance.halfDays > 0 ? ` · ${attendance.halfDays} Half` : ''}`,
-        tone: 'green',
-        icon: 'driven',
-        onClickPage: 'vehicle',
-      });
-
-      list.push({
-        id: 'stat_leave',
-        badge: `${monthShort} · Leave`,
-        title:
-          attendance.leaveDays === 0
-            ? '0 Leave Days'
-            : `${attendance.leaveDays} ${attendance.leaveDays === 1 ? 'Day' : 'Days'} Leave`,
-        subtitle:
-          attendance.leaveDays === 0
-            ? `Great record for ${displayPlate} in ${monthLabel}`
-            : `Tap to open full ${monthLabel} attendance calendar`,
-        tone: attendance.leaveDays === 0 ? 'green' : 'red',
-        icon: 'leave',
-        onClickPage: 'vehicle',
-      });
-
-      attendance.leaveDates.forEach((ld, idx) => {
+      if (showDueAmount && dueSummary?.matched) {
         list.push({
-          id: `leave_date_${ld.day}`,
-          badge: `Leave ${idx + 1} of ${attendance.leaveDates.length}`,
-          title: ld.fullLabel,
-          subtitle: `${displayPlate} was on Leave / Off on this date`,
-          tone: 'red',
-          icon: 'date',
+          id: 'stat_due',
+          badge: 'Pending Due',
+          title:
+            dueSummary.balance > 0
+              ? `Rs ${formatCurrency(dueSummary.balance)} Due`
+              : 'No Pending Due',
+          subtitle: dueSummary.driverName
+            ? `Ledger: ${dueSummary.driverName}`
+            : displayPlate,
+          tone: dueSummary.balance > 0 ? 'amber' : 'green',
+          icon: 'due',
+          onClickPage: 'due',
+        });
+      }
+
+      if (showDaysDriven) {
+        list.push({
+          id: 'stat_driven',
+          badge: `${monthShort} · Driven`,
+          title: `${attendance.daysDriven} ${attendance.daysDriven === 1 ? 'Day' : 'Days'} Driven`,
+          subtitle: `${displayPlate} · ${attendance.fullDays} Full${attendance.extraDays > 0 ? ` (${attendance.extraDays} Extra)` : ''}${attendance.halfDays > 0 ? ` · ${attendance.halfDays} Half` : ''}`,
+          tone: 'green',
+          icon: 'driven',
           onClickPage: 'vehicle',
         });
-      });
+      }
+
+      if (showLeaveCount) {
+        list.push({
+          id: 'stat_leave',
+          badge: `${monthShort} · Leave`,
+          title:
+            attendance.leaveDays === 0
+              ? '0 Leave Days'
+              : `${attendance.leaveDays} ${attendance.leaveDays === 1 ? 'Day' : 'Days'} Leave`,
+          subtitle:
+            attendance.leaveDays === 0
+              ? `Great record for ${displayPlate} in ${monthLabel}`
+              : `Tap to open full ${monthLabel} attendance calendar`,
+          tone: attendance.leaveDays === 0 ? 'green' : 'red',
+          icon: 'leave',
+          onClickPage: 'vehicle',
+        });
+      }
+
+      if (showLeaveDates) {
+        attendance.leaveDates.forEach((ld, idx) => {
+          list.push({
+            id: `leave_date_${ld.day}`,
+            badge: `Leave ${idx + 1} of ${attendance.leaveDates.length}`,
+            title: ld.fullLabel,
+            subtitle: `${displayPlate} was on Leave / Off on this date`,
+            tone: 'red',
+            icon: 'date',
+            onClickPage: 'vehicle',
+          });
+        });
+      }
     }
 
     if (list.length === 0) {
       list.push({
         id: 'welcome_viewer',
-        badge: 'Updates',
-        title: `Welcome, ${viewerName}`,
-        subtitle: 'Select your vehicle number below to see your driving days and leave dates.',
+        badge: 'Apna360',
+        title: `Welcome, ${
+          viewerName && viewerName !== 'User'
+            ? viewerName
+            : viewerEmail?.split('@')[0] || 'Member'
+        }`,
+        subtitle: isVehicleLocked
+          ? `Registered vehicle: ${displayPlate}`
+          : 'Search your vehicle number below once to register it with your account.',
         tone: 'neutral',
         icon: 'bell',
         onClickPage: 'vehicle',
@@ -313,7 +373,23 @@ export function ViewerDashboardHero({
     }
 
     return list;
-  }, [viewerNotifications, activeVehicle, attendance, displayPlate, monthShort, monthLabel, viewerName]);
+  }, [
+    customMessage,
+    viewerNotifications,
+    activeVehicle,
+    showDueAmount,
+    dueSummary,
+    showDaysDriven,
+    showLeaveCount,
+    showLeaveDates,
+    attendance,
+    displayPlate,
+    monthShort,
+    monthLabel,
+    viewerName,
+    viewerEmail,
+    isVehicleLocked,
+  ]);
 
   const safeIdx = slideIdx % Math.max(1, slides.length);
   const currentSlide = slides[safeIdx] || slides[0];
@@ -333,25 +409,32 @@ export function ViewerDashboardHero({
     return () => window.clearInterval(timer);
   }, [slides.length, paused]);
 
-  const handleBindVehicle = (e: React.FormEvent) => {
+  const handleRegisterOnce = async (e: React.FormEvent) => {
     e.preventDefault();
+    if (isVehicleLocked || registering) return;
     const trimmed = pickerInput.trim();
     if (!trimmed) {
-      setPickerError('Enter your vehicle number or last 4 digits.');
+      setPickerError('Please enter your vehicle number.');
       return;
     }
     const matched = findMatchingVehicle(trimmed);
     if (!matched) {
-      setPickerError('Vehicle not found. Try full plate or last 4 digits.');
+      setPickerError('Vehicle not found. Check the number and try again.');
       return;
     }
     setPickerError(null);
-    setSavedVehQuery(trimmed);
-    setSlideIdx(0);
+    setRegistering(true);
     try {
-      localStorage.setItem(storageKey, trimmed);
+      if (onRegisterVehicleOnce) {
+        await onRegisterVehicleOnce(matched.n);
+      }
+      setLocalRegisteredKey(matched.n);
+      setPickerInput('');
+      setSlideIdx(0);
     } catch {
-      // Ignore storage write errors
+      setPickerError('Could not register vehicle right now. Please try again.');
+    } finally {
+      setRegistering(false);
     }
   };
 
@@ -373,6 +456,10 @@ export function ViewerDashboardHero({
           <XCircle className="h-5 w-5" />
         ) : icon === 'date' ? (
           <Calendar className="h-5 w-5" />
+        ) : icon === 'due' ? (
+          <Wallet className="h-5 w-5" />
+        ) : icon === 'notice' ? (
+          <Megaphone className="h-5 w-5" />
         ) : (
           <Bell className="h-5 w-5" />
         )}
@@ -380,9 +467,14 @@ export function ViewerDashboardHero({
     );
   };
 
+  const resolvedViewerName =
+    viewerName && viewerName !== 'User'
+      ? viewerName
+      : viewerEmail?.split('@')[0] || viewerName || 'Member';
+
   return (
     <div className="glass-hero card-stagger-in rounded-2xl p-5 sm:p-6 text-white space-y-4">
-      {/* Header: Official [A] PNA360 Wordmark + Logged-in Gmail User Name right below */}
+      {/* Clean Green Header: [A] PNA360 + Logged-in Gmail Account Name directly underneath */}
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="min-w-0 space-y-1.5">
           <h2 className="leading-none shrink-0 flex items-center py-0.5">
@@ -390,15 +482,10 @@ export function ViewerDashboardHero({
             <ApnaAutoWordmark onDark className="h-[22px] sm:h-[25px] w-auto" />
           </h2>
 
-          {/* Exact logged-in Gmail account name displayed directly underneath app name */}
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
             <div className="inline-flex items-center gap-1.5 text-sm sm:text-base font-semibold text-white/95 truncate max-w-[260px] sm:max-w-md">
               <User className="h-4 w-4 text-lime-300 shrink-0" />
-              <span className="truncate">
-                {viewerName && viewerName !== 'User'
-                  ? viewerName
-                  : viewerEmail?.split('@')[0] || viewerName || 'Member'}
-              </span>
+              <span className="truncate">{resolvedViewerName}</span>
             </div>
             {offlinePendingCount > 0 && (
               <div className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
@@ -409,14 +496,17 @@ export function ViewerDashboardHero({
           </div>
         </div>
 
-        {displayPlate && (
+        {/* Locked Registered Vehicle Badge (NO change button — Admin-controlled only) */}
+        {isVehicleLocked && displayPlate && (
           <button
             type="button"
             onClick={() => onNavigate('vehicle')}
+            title="Registered vehicle (managed by Admin)"
             className="inline-flex items-center gap-1.5 rounded-xl border border-lime-300/35 bg-lime-400/15 hover:bg-lime-400/25 px-3 py-1.5 text-xs font-mono font-bold text-lime-200 transition-colors cursor-pointer shrink-0"
           >
             <Car className="h-3.5 w-3.5" />
             <span>{displayPlate}</span>
+            <Lock className="h-3 w-3 text-lime-300/80" />
           </button>
         )}
       </div>
@@ -514,47 +604,82 @@ export function ViewerDashboardHero({
         )}
       </div>
 
-      {/* Quick Attendance Strip: Driven Days, Leave Days & Sequential Leave Dates */}
-      {activeVehicle ? (
+      {/* Once registered & locked: show ONLY Admin-enabled stats (no search box ever again!) */}
+      {isVehicleLocked && activeVehicle ? (
         <div className="space-y-3">
-          <div className="grid grid-cols-2 gap-3">
-            <button
-              type="button"
-              onClick={() => onNavigate('vehicle')}
-              className="text-left rounded-xl border border-emerald-400/30 bg-emerald-500/12 hover:bg-emerald-500/18 p-3.5 transition-colors cursor-pointer"
+          {(showDaysDriven || showLeaveCount || (showDueAmount && dueSummary?.matched)) && (
+            <div
+              className={`grid gap-3 ${
+                [showDaysDriven, showLeaveCount, Boolean(showDueAmount && dueSummary?.matched)].filter(
+                  Boolean
+                ).length === 1
+                  ? 'grid-cols-1'
+                  : 'grid-cols-2'
+              }`}
             >
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
-                <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                <span>Days Driven</span>
-              </div>
-              <p className="mt-1 font-mono text-2xl font-extrabold text-white tabular-nums leading-none">
-                {attendance.daysDriven}
-              </p>
-              <p className="mt-1 text-[11px] text-white/65">
-                {attendance.fullDays} Full
-                {attendance.halfDays > 0 ? ` · ${attendance.halfDays} Half` : ''}
-              </p>
-            </button>
+              {showDaysDriven && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('vehicle')}
+                  className="text-left rounded-xl border border-emerald-400/30 bg-emerald-500/12 hover:bg-emerald-500/18 p-3.5 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-emerald-300">
+                    <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
+                    <span>Days Driven</span>
+                  </div>
+                  <p className="mt-1 font-mono text-2xl font-extrabold text-white tabular-nums leading-none">
+                    {attendance.daysDriven}
+                  </p>
+                  <p className="mt-1 text-[11px] text-white/65">
+                    {attendance.fullDays} Full
+                    {attendance.halfDays > 0 ? ` · ${attendance.halfDays} Half` : ''}
+                  </p>
+                </button>
+              )}
 
-            <button
-              type="button"
-              onClick={() => onNavigate('vehicle')}
-              className="text-left rounded-xl border border-rose-400/30 bg-rose-500/12 hover:bg-rose-500/18 p-3.5 transition-colors cursor-pointer"
-            >
-              <div className="flex items-center gap-1.5 text-[11px] font-semibold text-rose-300">
-                <XCircle className="h-3.5 w-3.5 shrink-0" />
-                <span>Leave Taken</span>
-              </div>
-              <p className="mt-1 font-mono text-2xl font-extrabold text-white tabular-nums leading-none">
-                {attendance.leaveDays}
-              </p>
-              <p className="mt-1 text-[11px] text-white/65">
-                {monthLabel}
-              </p>
-            </button>
-          </div>
+              {showLeaveCount && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('vehicle')}
+                  className="text-left rounded-xl border border-rose-400/30 bg-rose-500/12 hover:bg-rose-500/18 p-3.5 transition-colors cursor-pointer"
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-rose-300">
+                    <XCircle className="h-3.5 w-3.5 shrink-0" />
+                    <span>Leave Taken</span>
+                  </div>
+                  <p className="mt-1 font-mono text-2xl font-extrabold text-white tabular-nums leading-none">
+                    {attendance.leaveDays}
+                  </p>
+                  <p className="mt-1 text-[11px] text-white/65">
+                    {monthLabel}
+                  </p>
+                </button>
+              )}
 
-          {attendance.leaveDates.length > 0 && (
+              {showDueAmount && dueSummary?.matched && (
+                <button
+                  type="button"
+                  onClick={() => onNavigate('due')}
+                  className={`text-left rounded-xl border border-amber-400/35 bg-amber-500/12 hover:bg-amber-500/18 p-3.5 transition-colors cursor-pointer ${
+                    showDaysDriven && showLeaveCount ? 'col-span-2' : ''
+                  }`}
+                >
+                  <div className="flex items-center gap-1.5 text-[11px] font-semibold text-amber-300">
+                    <Wallet className="h-3.5 w-3.5 shrink-0" />
+                    <span>Pending Due</span>
+                  </div>
+                  <p className="mt-1 font-mono text-2xl font-extrabold text-white tabular-nums leading-none">
+                    Rs {formatCurrency(dueSummary.balance)}
+                  </p>
+                  <p className="mt-1 text-[11px] text-white/65">
+                    {dueSummary.driverName}
+                  </p>
+                </button>
+              )}
+            </div>
+          )}
+
+          {showLeaveDates && attendance.leaveDates.length > 0 && (
             <div className="rounded-xl border border-white/10 bg-black/30 p-3 space-y-2">
               <div className="flex items-center justify-between gap-2 text-[11px] font-semibold text-rose-200">
                 <span className="inline-flex items-center gap-1.5">
@@ -588,35 +713,38 @@ export function ViewerDashboardHero({
             </div>
           )}
         </div>
-      ) : (
-        <form onSubmit={handleBindVehicle} className="space-y-2">
+      ) : !isVehicleLocked ? (
+        /* One-time vehicle registration search box (disappears forever once registered until Admin unlocks) */
+        <form onSubmit={(e) => void handleRegisterOnce(e)} className="space-y-2">
           <div className="flex items-center gap-2">
             <div className="relative flex-1 min-w-0">
               <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-white/45" />
               <input
                 type="text"
                 value={pickerInput}
+                disabled={registering}
                 onChange={(e) => {
                   setPickerError(null);
                   setPickerInput(e.target.value.toUpperCase());
                 }}
-                placeholder="Enter vehicle number (e.g. 8087)"
+                placeholder="Search your vehicle number"
                 autoCapitalize="characters"
-                className="w-full rounded-xl border border-white/15 bg-black/40 pl-9 pr-3 py-2 text-xs font-mono uppercase text-white placeholder:font-sans placeholder:normal-case placeholder:text-white/45 focus:outline-none focus:ring-2 focus:ring-lime-400/40"
+                className="w-full rounded-xl border border-white/15 bg-black/40 pl-9 pr-3 py-2.5 text-xs font-mono uppercase text-white placeholder:font-sans placeholder:normal-case placeholder:text-gray-400/80 placeholder:tracking-wide focus:outline-none focus:ring-2 focus:ring-lime-400/40 disabled:opacity-60"
               />
             </div>
             <button
               type="submit"
-              className="glass-btn-accent rounded-xl px-3.5 py-2 text-xs font-bold text-[#0c1206] shrink-0 cursor-pointer"
+              disabled={registering}
+              className="glass-btn-accent rounded-xl px-3.5 py-2.5 text-xs font-bold text-[#0c1206] shrink-0 cursor-pointer disabled:opacity-60"
             >
-              Show My Days
+              {registering ? 'Saving…' : 'Register'}
             </button>
           </div>
           {pickerError && (
             <p className="text-[11px] font-medium text-rose-300">{pickerError}</p>
           )}
         </form>
-      )}
+      ) : null}
     </div>
   );
 }

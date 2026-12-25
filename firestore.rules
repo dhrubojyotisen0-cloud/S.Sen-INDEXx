@@ -131,12 +131,27 @@ service cloud.firestore {
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid;
     }
 
+    function isValidBannerConfig(cfg) {
+      return cfg is map &&
+        cfg.size() <= 6 &&
+        cfg.keys().hasOnly([
+          'showNotifications', 'showDaysDriven', 'showLeaveCount', 'showLeaveDates', 'showDueAmount', 'customMessage'
+        ]) &&
+        (!('showNotifications' in cfg) || cfg.showNotifications is bool) &&
+        (!('showDaysDriven' in cfg) || cfg.showDaysDriven is bool) &&
+        (!('showLeaveCount' in cfg) || cfg.showLeaveCount is bool) &&
+        (!('showLeaveDates' in cfg) || cfg.showLeaveDates is bool) &&
+        (!('showDueAmount' in cfg) || cfg.showDueAmount is bool) &&
+        (!('customMessage' in cfg) || (cfg.customMessage is string && cfg.customMessage.size() <= 200));
+    }
+
     function isValidFleetMember(data, fleetId, memberId) {
       return data.keys().hasAll(['fleetId', 'uid', 'displayName', 'role', 'joinedAt']) &&
         data.keys().hasOnly([
           'fleetId', 'uid', 'displayName', 'email', 'phone', 'authMethod',
           'onboardingCompleted', 'approvalStatus', 'approvalRequestedAtMs',
-          'role', 'adminPanelAllowed', 'joinedAt', 'lastActiveAt', 'lastAction'
+          'role', 'adminPanelAllowed', 'assignedVehicle', 'bannerConfig',
+          'joinedAt', 'lastActiveAt', 'lastAction'
         ]) &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
         data.uid is string && data.uid == memberId && data.uid.size() >= 1 && data.uid.size() <= 128 &&
@@ -149,6 +164,8 @@ service cloud.firestore {
         (!('approvalRequestedAtMs' in data) || (data.approvalRequestedAtMs is number && data.approvalRequestedAtMs >= 0)) &&
         data.role in ['viewer', 'manager', 'owner', 'operator', 'admin'] &&
         (!('adminPanelAllowed' in data) || data.adminPanelAllowed is bool) &&
+        (!('assignedVehicle' in data) || (data.assignedVehicle is string && data.assignedVehicle.size() <= 40)) &&
+        (!('bannerConfig' in data) || isValidBannerConfig(data.bannerConfig)) &&
         data.joinedAt is timestamp &&
         (!('lastActiveAt' in data) || data.lastActiveAt is timestamp) &&
         (!('lastAction' in data) || (data.lastAction is string && data.lastAction.size() <= 160));
@@ -503,13 +520,20 @@ service cloud.firestore {
               incoming().role == existing().role &&
               (!('approvalStatus' in incoming()) || incoming().approvalStatus == existing().approvalStatus) &&
               (!('approvalStatus' in existing()) || existing().approvalStatus != 'blocked') &&
+              (
+                !incoming().diff(existing()).affectedKeys().hasAny(['assignedVehicle']) || (
+                  (!('assignedVehicle' in existing()) || existing().assignedVehicle == '') &&
+                  incoming().assignedVehicle is string &&
+                  incoming().assignedVehicle.size() >= 1
+                )
+              ) &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'displayName', 'email', 'phone', 'authMethod', 'onboardingCompleted', 'lastActiveAt', 'lastAction'
+                'displayName', 'email', 'phone', 'authMethod', 'onboardingCompleted', 'assignedVehicle', 'lastActiveAt', 'lastAction'
               ])
             ) || (
               isSuperAdmin() &&
               incoming().diff(existing()).affectedKeys().hasOnly([
-                'displayName', 'email', 'role', 'adminPanelAllowed', 'approvalStatus', 'lastActiveAt', 'lastAction'
+                'displayName', 'email', 'role', 'adminPanelAllowed', 'approvalStatus', 'assignedVehicle', 'bannerConfig', 'lastActiveAt', 'lastAction'
               ]) &&
               (
                 !('email' in existing()) ||

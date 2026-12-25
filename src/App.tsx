@@ -50,6 +50,7 @@ import type {
   UserRole,
   Vehicle,
   VehicleDocRecord,
+  ViewerBannerConfig,
 } from './types/fleet';
 import {
   createSeedState,
@@ -90,6 +91,7 @@ import {
   publishFleetNotificationCloud,
   recordMemberActivityCloud,
   registerDuePersonCloud,
+  registerViewerVehicleOnceCloud,
   rejectPendingIncomeCloud,
   renameDriverCloud,
   resolvePendingAdminChangeCloud,
@@ -118,6 +120,7 @@ import {
   updateFleetMemberApprovalStatusCloud,
   updateFleetMemberRoleCloud,
   updateMaintenanceCloud,
+  updateMemberBannerSettingsCloud,
   clearDocImageSessionCache,
   deletePushSubscriptionCloud,
   disablePushSubscriptionCloud,
@@ -431,6 +434,8 @@ export default function App() {
   const [requestingReapproval, setRequestingReapproval] = useState<boolean>(false);
   const [memberOnboardingDone, setMemberOnboardingDone] = useState<boolean>(true);
   const [memberSavedName, setMemberSavedName] = useState<string>('');
+  const [memberAssignedVehicle, setMemberAssignedVehicle] = useState<string | undefined>(undefined);
+  const [memberBannerConfig, setMemberBannerConfig] = useState<ViewerBannerConfig | undefined>(undefined);
   const [members, setMembers] = useState<FleetMemberRecord[]>([]);
 
   const [page, setPage] = useState<PageView>(() => loadInitialPage());
@@ -1112,11 +1117,15 @@ export default function App() {
             approvalStatus,
             approvalRequestedAtMs,
             displayName,
+            assignedVehicle,
+            bannerConfig,
           }) => {
             setMemberRole(nextRole);
             setMemberAdminPanelAllowed(adminPanelAllowed);
             setMemberApprovalStatus(approvalStatus);
             setMemberApprovalRequestedAtMs(approvalRequestedAtMs);
+            setMemberAssignedVehicle(assignedVehicle);
+            setMemberBannerConfig(bannerConfig);
             setMemberDocExists(isPrimary || exists);
             setMemberAccessResolved(true);
             if (!isPrimary && !exists) {
@@ -3452,6 +3461,17 @@ export default function App() {
               viewerName={accountDisplayName}
               viewerEmail={user?.email || cachedProfile?.email || ''}
               viewerUid={effectiveUid || ''}
+              assignedVehicle={memberAssignedVehicle}
+              bannerConfig={memberBannerConfig}
+              onRegisterVehicleOnce={
+                user && isViewer
+                  ? async (vehicleKey) => {
+                      await registerViewerVehicleOnceCloud(vehicleKey);
+                      setMemberAssignedVehicle(vehicleKey);
+                      setNoticeMsg(`Vehicle ${vehicleKey} registered to your account.`);
+                    }
+                  : undefined
+              }
               vehicleLogs={vehicleLogs}
               notifications={notifications}
             />
@@ -4090,6 +4110,23 @@ export default function App() {
               onApproveMember={handleApproveMember}
               onSetMemberBlockStatus={handleSetMemberBlockStatus}
               onRemoveMember={handleRemoveMember}
+              onSaveMemberBanner={(memberUid, displayName, params) =>
+                runCloudWrite(async () => {
+                  await updateMemberBannerSettingsCloud(memberUid, params);
+                  logActivity(
+                    `Updated Dashboard banner for ${displayName}`,
+                    'admin',
+                    params.assignedVehicle
+                      ? `Locked vehicle: ${params.assignedVehicle}`
+                      : 'Vehicle unlocked'
+                  );
+                  setNoticeMsg(
+                    `Banner updated for ${displayName}${
+                      params.assignedVehicle ? ` (locked to ${params.assignedVehicle})` : ' (vehicle unlocked)'
+                    }.`
+                  );
+                })
+              }
               backupSnapshots={backupSnapshots}
               backupLatestAt={backupHealth.latestBackupAt}
               backupLatestUpdatedAt={backupHealth.latestUpdatedAt}

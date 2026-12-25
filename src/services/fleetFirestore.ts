@@ -56,6 +56,7 @@ import type {
   VehicleDayStatus,
   VehicleDocRecord,
   VehicleLogRecord,
+  ViewerBannerConfig,
 } from '../types/fleet';
 import { getLocalDateStr, ikey } from '../data/seed';
 import { isSafeImageDataUrl } from '../utils/docStatus';
@@ -739,6 +740,19 @@ function normalizeApprovalStatus(raw: unknown, isPrimary: boolean): AccountAppro
   return 'approved';
 }
 
+function normalizeBannerConfig(raw: unknown): ViewerBannerConfig | undefined {
+  if (!raw || typeof raw !== 'object') return undefined;
+  const r = raw as Record<string, unknown>;
+  const out: ViewerBannerConfig = {};
+  if (typeof r.showNotifications === 'boolean') out.showNotifications = r.showNotifications;
+  if (typeof r.showDaysDriven === 'boolean') out.showDaysDriven = r.showDaysDriven;
+  if (typeof r.showLeaveCount === 'boolean') out.showLeaveCount = r.showLeaveCount;
+  if (typeof r.showLeaveDates === 'boolean') out.showLeaveDates = r.showLeaveDates;
+  if (typeof r.showDueAmount === 'boolean') out.showDueAmount = r.showDueAmount;
+  if (typeof r.customMessage === 'string') out.customMessage = r.customMessage.slice(0, 200);
+  return out;
+}
+
 export function subscribeCurrentMemberAccess(
   uid: string,
   userEmail: string | null | undefined,
@@ -751,6 +765,8 @@ export function subscribeCurrentMemberAccess(
     approvalRequestedAtMs: number | null;
     displayName?: string;
     phone?: string;
+    assignedVehicle?: string;
+    bannerConfig?: ViewerBannerConfig;
   }) => void,
   onAsyncError: (error: Error) => void
 ): Unsubscribe {
@@ -788,6 +804,11 @@ export function subscribeCurrentMemberAccess(
         approvalRequestedAtMs: requestedAtMs,
         displayName: typeof d.displayName === 'string' ? d.displayName : undefined,
         phone: typeof d.phone === 'string' ? d.phone : undefined,
+        assignedVehicle:
+          typeof d.assignedVehicle === 'string' && d.assignedVehicle.trim()
+            ? d.assignedVehicle.trim()
+            : undefined,
+        bannerConfig: normalizeBannerConfig(d.bannerConfig),
       });
     },
     (err) => {
@@ -854,6 +875,11 @@ export function subscribeFleetMembersCloud(
           approvalRequestedAtMs,
           role: normalizeUserRole(d.role, email),
           adminPanelAllowed: isPrimary ? true : d.adminPanelAllowed !== false,
+          assignedVehicle:
+            typeof d.assignedVehicle === 'string' && d.assignedVehicle.trim()
+              ? d.assignedVehicle.trim()
+              : undefined,
+          bannerConfig: normalizeBannerConfig(d.bannerConfig),
           joinedAt,
           lastActiveAt,
           lastAction: typeof d.lastAction === 'string' ? d.lastAction : 'Signed in',
@@ -908,6 +934,54 @@ export async function updateFleetMemberAdminAccessCloud(
     await updateDoc(doc(db, 'fleets', FLEET_ID, 'members', memberUid), {
       adminPanelAllowed: Boolean(allowed),
     });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function registerViewerVehicleOnceCloud(vehicleKey: string): Promise<void> {
+  const uid = requireUid();
+  const cleanVehicle = vehicleKey.trim().slice(0, 40);
+  if (!cleanVehicle) return;
+  const path = `fleets/${FLEET_ID}/members/${uid}`;
+  try {
+    await updateDoc(doc(db, 'fleets', FLEET_ID, 'members', uid), {
+      assignedVehicle: cleanVehicle,
+      lastActiveAt: serverTimestamp(),
+      lastAction: `Registered vehicle ${cleanVehicle}`,
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.UPDATE, path);
+  }
+}
+
+export async function updateMemberBannerSettingsCloud(
+  memberUid: string,
+  params: {
+    assignedVehicle?: string;
+    bannerConfig?: ViewerBannerConfig;
+  }
+): Promise<void> {
+  requireUid();
+  const path = `fleets/${FLEET_ID}/members/${memberUid}`;
+  const payload: Record<string, unknown> = {};
+  if (typeof params.assignedVehicle === 'string') {
+    payload.assignedVehicle = params.assignedVehicle.trim().slice(0, 40);
+  }
+  if (params.bannerConfig) {
+    const cleanCfg: Record<string, unknown> = {
+      showNotifications: params.bannerConfig.showNotifications !== false,
+      showDaysDriven: params.bannerConfig.showDaysDriven !== false,
+      showLeaveCount: params.bannerConfig.showLeaveCount !== false,
+      showLeaveDates: params.bannerConfig.showLeaveDates !== false,
+      showDueAmount: params.bannerConfig.showDueAmount === true,
+      customMessage: (params.bannerConfig.customMessage || '').trim().slice(0, 200),
+    };
+    payload.bannerConfig = cleanCfg;
+  }
+  if (Object.keys(payload).length === 0) return;
+  try {
+    await updateDoc(doc(db, 'fleets', FLEET_ID, 'members', memberUid), payload);
   } catch (err) {
     handleFirestoreError(err, OperationType.UPDATE, path);
   }

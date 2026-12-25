@@ -43,6 +43,8 @@
         "approvalRequestedAtMs": { "type": "number" },
         "role": { "type": "string", "enum": ["viewer", "manager", "owner", "operator", "admin"] },
         "adminPanelAllowed": { "type": "boolean", "description": "Admin-controlled flag deciding whether an Owner can open the Admin Panel (defaults to true; ignored for lower roles)." },
+        "assignedVehicle": { "type": "string", "maxLength": 40, "description": "One-time registered/locked vehicle identifier for a Viewer's dashboard banner. Only Admin can change or unlock once set." },
+        "bannerConfig": { "type": "object", "description": "Admin-controlled advertisement banner visibility toggles and optional custom message for a Viewer's dashboard." },
         "joinedAt": { "type": "string", "format": "date-time" },
         "lastActiveAt": { "type": "string", "format": "date-time" },
         "lastAction": { "type": "string", "maxLength": 160 }

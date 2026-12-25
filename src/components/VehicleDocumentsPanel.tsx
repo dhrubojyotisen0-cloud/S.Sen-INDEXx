@@ -685,7 +685,7 @@ export function VehicleDocumentsPanel({
               type="text"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              placeholder="Search vehicle number (e.g. WB01BE8087)"
+              placeholder="Search your vehicle number"
               aria-label="Search vehicle number"
               className="w-full rounded-xl border border-slate-300/80 dark:border-slate-700/80 bg-white/80 dark:bg-slate-900/80 pl-10 pr-9 py-2.5 text-sm font-mono text-slate-900 dark:text-slate-100 placeholder:font-sans placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-lime-500/40"
             />
@@ -1364,7 +1364,7 @@ export function VehicleDocumentsPanel({
                   plateInput: e.target.value,
                 })
               }
-              placeholder="e.g. WB01BE8087"
+              placeholder="Enter vehicle number"
               className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono uppercase text-slate-900 dark:text-slate-100"
             />
             <div className="flex justify-end gap-2">

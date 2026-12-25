@@ -31,6 +31,15 @@ export interface MemberActivityRecord {
 
 export type AccountApprovalStatus = 'pending' | 'approved' | 'blocked';
 
+export interface ViewerBannerConfig {
+  showNotifications?: boolean;
+  showDaysDriven?: boolean;
+  showLeaveCount?: boolean;
+  showLeaveDates?: boolean;
+  showDueAmount?: boolean;
+  customMessage?: string;
+}
+
 export interface FleetMemberRecord {
   uid: string;
   displayName: string;
@@ -42,6 +51,8 @@ export interface FleetMemberRecord {
   approvalRequestedAtMs?: number;
   role: UserRole;
   adminPanelAllowed?: boolean;
+  assignedVehicle?: string;
+  bannerConfig?: ViewerBannerConfig;
   joinedAt: number | null;
   lastActiveAt: number | null;
   lastAction: string;

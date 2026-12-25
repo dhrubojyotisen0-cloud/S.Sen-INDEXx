@@ -22,6 +22,7 @@ import type {
   PendingIncomeSubmission,
   UserRole,
   VehicleLogRecord,
+  ViewerBannerConfig,
 } from '../types/fleet';
 import {
   MONTHS,
@@ -68,6 +69,9 @@ interface DashboardViewProps {
   viewerName?: string;
   viewerEmail?: string;
   viewerUid?: string;
+  assignedVehicle?: string;
+  bannerConfig?: ViewerBannerConfig;
+  onRegisterVehicleOnce?: (vehicleKey: string) => Promise<void> | void;
   vehicleLogs?: Record<string, VehicleLogRecord>;
   notifications?: FleetNotificationRecord[];
 }
@@ -104,6 +108,9 @@ export function DashboardView({
   viewerName = 'User',
   viewerEmail = '',
   viewerUid = '',
+  assignedVehicle,
+  bannerConfig,
+  onRegisterVehicleOnce,
   vehicleLogs = {},
   notifications = [],
 }: DashboardViewProps) {
@@ -366,6 +373,9 @@ export function DashboardView({
           viewerName={viewerName}
           viewerEmail={viewerEmail}
           uid={viewerUid}
+          assignedVehicle={assignedVehicle}
+          bannerConfig={bannerConfig}
+          onRegisterVehicleOnce={onRegisterVehicleOnce}
           offlinePendingCount={offlinePendingCount}
           onNavigate={(p) => onNavigate(p)}
         />

@@ -15,6 +15,7 @@ import type {
   FleetMemberRecord,
   QuickEntryConfig,
   UserRole,
+  ViewerBannerConfig,
 } from '../types/fleet';
 import {
   MONTHS,
@@ -38,9 +39,10 @@ import { GoogleSheetsBackupPanel } from './GoogleSheetsBackupPanel';
 import { StorageAnalyticsPanel } from './StorageAnalyticsPanel';
 import { ModuleLogo, type ModuleLogoVariant } from './ModuleLogo';
 import { UsersView } from './UsersView';
+import { ViewerBannerAdminPanel } from './ViewerBannerAdminPanel';
 import { pushBackOverlay } from '../utils/appHistory';
 
-type AdminBoardId = 'inc' | 'rev' | 'tracking' | 'quick' | 'backup' | 'users';
+type AdminBoardId = 'inc' | 'rev' | 'tracking' | 'quick' | 'backup' | 'users' | 'banner';
 
 interface AdminViewProps {
   state: AppState;
@@ -58,6 +60,11 @@ interface AdminViewProps {
   onApproveMember?: (memberUid: string, displayName: string, role: UserRole) => void;
   onSetMemberBlockStatus?: (memberUid: string, displayName: string, blocked: boolean) => void;
   onRemoveMember?: (memberUid: string, displayName: string) => void;
+  onSaveMemberBanner?: (
+    memberUid: string,
+    displayName: string,
+    params: { assignedVehicle: string; bannerConfig: ViewerBannerConfig }
+  ) => void;
   backupSnapshots: FleetBackupSnapshot[];
   backupLatestAt: number | null;
   backupLatestUpdatedAt: number | null;
@@ -151,6 +158,7 @@ export function AdminView({
   onApproveMember,
   onSetMemberBlockStatus,
   onRemoveMember,
+  onSaveMemberBanner,
   backupSnapshots,
   backupLatestAt,
   backupLatestUpdatedAt,
@@ -393,6 +401,12 @@ export function AdminView({
     },
     ...(isSuperAdmin
       ? [
+          {
+            id: 'banner' as const,
+            title: 'Viewer Banner',
+            logoVariant: 'vehicle' as const,
+            summary: `${viewerCount} View Only account${viewerCount === 1 ? '' : 's'} · Lock vehicle & ad slides`,
+          },
           {
             id: 'users' as const,
             title: 'Users',
@@ -1321,6 +1335,15 @@ export function AdminView({
                 </p>
               </div>
             )
+          )}
+
+          {/* 07. VIEWER BANNER (ADMIN-ONLY) */}
+          {activeBoard === 'banner' && isSuperAdmin && onSaveMemberBanner && (
+            <ViewerBannerAdminPanel
+              members={members}
+              vehicles={state.veh}
+              onSaveMemberBanner={onSaveMemberBanner}
+            />
           )}
         </div>
       )}
