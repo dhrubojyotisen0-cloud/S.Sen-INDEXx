@@ -7,6 +7,7 @@ import {
 import { ADMIN_EMAIL, auth, sheetsProvider } from '../firebase';
 import { MONTHS, getTargetForMonth } from '../data/seed';
 import type { AppState } from '../types/fleet';
+import { fetchWithTimeout } from '../utils/networkGuard';
 
 const SHEETS_API_BASE = 'https://sheets.googleapis.com/v4/spreadsheets';
 const META_STORAGE_PREFIX = 'va_gsheets_meta_v1_';
@@ -119,7 +120,7 @@ export function loadSheetsLinkMeta(uid: string): GoogleSheetsLinkMeta | null {
       spreadsheetTitle:
         typeof parsed.spreadsheetTitle === 'string' && parsed.spreadsheetTitle.trim()
           ? parsed.spreadsheetTitle.trim()
-          : 'APNA AUTO — Income & Revenue Backup',
+          : 'Apna360 — Income & Revenue Backup',
       ownerEmail:
         typeof parsed.ownerEmail === 'string' && parsed.ownerEmail.trim()
           ? parsed.ownerEmail.trim().toLowerCase()
@@ -327,8 +328,10 @@ async function sheetsFetch<T>(
   accessToken: string,
   init?: RequestInit
 ): Promise<T> {
-  const res = await fetch(url, {
+  const res = await fetchWithTimeout(url, {
     ...init,
+    timeoutMs: 20_000,
+    retries: 2,
     headers: {
       Authorization: `Bearer ${accessToken}`,
       'Content-Type': 'application/json',
@@ -437,7 +440,7 @@ export async function createIncomeBackupSheet(
   accessToken: string,
   ownerEmail: string
 ): Promise<GoogleSheetsLinkMeta> {
-  const title = 'APNA AUTO — Income & Revenue Backup';
+  const title = 'Apna360 — Income & Revenue Backup';
   const created = await sheetsFetch<{
     spreadsheetId: string;
     spreadsheetUrl: string;
@@ -616,7 +619,7 @@ async function ensureRequiredTabs(
   }
 
   return {
-    title: meta.properties?.title || 'APNA AUTO — Income & Revenue Backup',
+    title: meta.properties?.title || 'Apna360 — Income & Revenue Backup',
     url:
       meta.spreadsheetUrl ||
       `https://docs.google.com/spreadsheets/d/${spreadsheetId}/edit`,

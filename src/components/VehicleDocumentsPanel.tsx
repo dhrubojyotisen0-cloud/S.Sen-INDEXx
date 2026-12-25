@@ -21,6 +21,8 @@ import {
   Eye,
   HardDrive,
 } from 'lucide-react';
+import { fetchWithTimeout } from '../utils/networkGuard';
+import { createIdempotencyKey } from '../utils/idempotency';
 import type {
   AppState,
   VehicleDocRecord,
@@ -342,8 +344,12 @@ export function VehicleDocumentsPanel({
       const mimeMatch = ocrDataUrl.match(/^data:([^;]+);base64,/);
       const resolvedMime = mimeMatch?.[1] || file.type || 'image/jpeg';
 
-      const response = await fetch('/api/analyze-vehicle-doc', {
+      const idempotencyKey = createIdempotencyKey('docscan');
+      const response = await fetchWithTimeout('/api/analyze-vehicle-doc', {
         method: 'POST',
+        timeoutMs: 45_000,
+        retries: 1,
+        idempotencyKey,
         headers: {
           'Content-Type': 'application/json',
           Authorization: `Bearer ${idToken}`,

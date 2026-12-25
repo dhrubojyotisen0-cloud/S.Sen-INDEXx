@@ -401,11 +401,23 @@ export function computeBackupHealthStatus(params: {
   };
 }
 
+/** Computes a deterministic FNV-1a 32-bit hex integrity checksum for backup verification. */
+export function computeBackupChecksum(data: unknown): string {
+  const serialized = JSON.stringify(data) ?? '';
+  let hash = 0x811c9dc5;
+  for (let i = 0; i < serialized.length; i++) {
+    hash ^= serialized.charCodeAt(i);
+    hash = Math.imul(hash, 0x01000193);
+  }
+  return `fnv1a_${(hash >>> 0).toString(16).padStart(8, '0')}`;
+}
+
 export function exportBackupAsJson(
   state: AppState,
   meta?: { label?: string; source?: BackupSource; createdAtMs?: number }
 ): void {
   const nowMs = meta?.createdAtMs ?? Date.now();
+  const checksum = computeBackupChecksum(state);
   const payload = {
     schema: 'apna-auto-backup-v1',
     version: 1,
@@ -413,6 +425,7 @@ export function exportBackupAsJson(
     exportedAtIst: formatIstDateTime(nowMs),
     source: meta?.source || 'local',
     label: meta?.label || 'Manual JSON Export',
+    checksum,
     summary: computeBackupSummary(state),
     data: state,
   };
@@ -420,7 +433,7 @@ export function exportBackupAsJson(
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `apna-auto-backup-${getLocalDateStr(new Date(nowMs))}.json`;
+  a.download = `apna360-backup-${getLocalDateStr(new Date(nowMs))}.json`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -445,7 +458,7 @@ export function exportBackupAsCsv(state: AppState): void {
   const nowMs = Date.now();
   const lines: string[] = [];
 
-  lines.push(csvRow(['APNA AUTO BACKUP EXPORT', formatIstDateTime(nowMs)]));
+  lines.push(csvRow(['Apna360 BACKUP EXPORT', formatIstDateTime(nowMs)]));
   lines.push(
     csvRow([
       'Current Monthly Target (Rs)',
@@ -573,7 +586,7 @@ export function exportBackupAsCsv(state: AppState): void {
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
-  a.download = `apna-auto-ledger-${getLocalDateStr(new Date(nowMs))}.csv`;
+  a.download = `apna360-ledger-${getLocalDateStr(new Date(nowMs))}.csv`;
   a.click();
   URL.revokeObjectURL(url);
 }
@@ -594,6 +607,18 @@ export function parseImportedBackupJson(rawText: string): {
 
   const candidate = (isEnvelope ? parsedRaw.data : parsedRaw) as Partial<AppState>;
   if (
+    isEnvelope &&
+    typeof parsedRaw.checksum === 'string' &&
+    parsedRaw.checksum.startsWith('fnv1a_')
+  ) {
+    const actualChecksum = computeBackupChecksum(parsedRaw.data);
+    if (actualChecksum !== parsedRaw.checksum) {
+      throw new Error(
+        'Backup integrity check failed (file may be corrupted or modified). Restore cancelled.'
+      );
+    }
+  }
+  if (
     !candidate ||
     typeof candidate !== 'object' ||
     Array.isArray(candidate) ||
@@ -602,7 +627,7 @@ export function parseImportedBackupJson(rawText: string): {
     typeof candidate.inc !== 'object' ||
     Array.isArray(candidate.inc)
   ) {
-    throw new Error('Invalid backup JSON format. Select a valid APNA AUTO backup file.');
+    throw new Error('Invalid backup JSON format. Select a valid Apna360 backup file.');
   }
 
   const validVehicles = candidate.veh.filter(

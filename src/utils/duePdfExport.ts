@@ -162,7 +162,7 @@ export async function downloadDueListPdf({
   doc.setTextColor(255, 255, 255);
   doc.setFont('helvetica', 'bold');
   doc.setFontSize(16);
-  doc.text('APNA AUTO', marginX, 12.5);
+  doc.text('Apna360', marginX, 12.5);
 
   doc.setFont('helvetica', 'normal');
   doc.setFontSize(9);
@@ -407,7 +407,7 @@ export async function downloadDueListPdf({
       doc.setFont('helvetica', 'normal');
       doc.setFontSize(7.5);
       doc.setTextColor(148, 163, 184);
-      doc.text('APNA AUTO · Fleet Management System', marginX, pageHeight - 8);
+      doc.text('Apna360 · Fleet Management System', marginX, pageHeight - 8);
       doc.text(`Page ${pageNum}`, pageWidth - marginX, pageHeight - 8, { align: 'right' });
     },
   });
@@ -423,7 +423,7 @@ export async function downloadDueListPdf({
     doc.setFont('helvetica', 'normal');
     doc.setFontSize(7.5);
     doc.setTextColor(148, 163, 184);
-    doc.text('APNA AUTO · Fleet Management System', marginX, pageHeight - 8);
+    doc.text('Apna360 · Fleet Management System', marginX, pageHeight - 8);
     doc.text(`Page ${doc.getNumberOfPages()}`, pageWidth - marginX, pageHeight - 8, {
       align: 'right',
     });
@@ -499,7 +499,7 @@ export async function downloadDueListPdf({
     : month === 'ALL'
     ? 'all-months'
     : month;
-  const filename = `apna-auto-due-${safeDriverSlug}-${periodSlug}.pdf`;
+  const filename = `apna360-due-${safeDriverSlug}-${periodSlug}.pdf`;
 
   doc.save(filename);
 

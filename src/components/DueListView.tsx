@@ -9,10 +9,15 @@ import {
   Bell,
   Download,
   FileText,
+  Search,
+  X,
 } from 'lucide-react';
 import type { AppState, DueEntry } from '../types/fleet';
 import { formatCurrency, formatDateDisplay, getLocalDateStr, maskCurrency } from '../data/seed';
 import { downloadDueListPdf } from '../utils/duePdfExport';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { usePagination } from '../hooks/usePagination';
+import { PaginationControls } from './PaginationControls';
 import { Modal } from './Modal';
 
 export interface DuePersonRegistrationInput {
@@ -83,13 +88,25 @@ export function DueListView({
   const drivers = Object.keys(state.dr);
   const currentDriver = drivers.includes(activeDriver) ? activeDriver : drivers[0] || '';
   const entries = state.dr[currentDriver] || [];
-  const visibleEntries = useMemo(
-    () =>
-      isAdmin
-        ? entries
-        : entries.filter((r) => r.ok || (typeof r.id === 'string' && r.id.startsWith('off_'))),
-    [entries, isAdmin]
-  );
+  const [searchInput, setSearchInput] = useState('');
+  const debouncedSearch = useDebouncedValue(searchInput.trim().toLowerCase(), 350);
+  const [savingNewEntry, setSavingNewEntry] = useState(false);
+
+  const visibleEntries = useMemo(() => {
+    const base = isAdmin
+      ? entries
+      : entries.filter((r) => r.ok || (typeof r.id === 'string' && r.id.startsWith('off_')));
+    if (!debouncedSearch) return base;
+    return base.filter((r) => {
+      const hay = `${r.d || ''} ${r.r || ''} ${r.du || ''} ${r.re || ''}`.toLowerCase();
+      return hay.includes(debouncedSearch);
+    });
+  }, [entries, isAdmin, debouncedSearch]);
+
+  const pagination = usePagination(visibleEntries, {
+    initialPageSize: 30,
+    resetKey: `${currentDriver}|${debouncedSearch}`,
+  });
 
   // New Entry Modal state
   const [newOpen, setNewOpen] = useState(false);
@@ -262,7 +279,7 @@ export function DueListView({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!allowAdd) return;
+    if (!allowAdd || savingNewEntry) return;
     const targetDriver = entryDriver || currentDriver;
     if (!targetDriver) {
       onNotice('Register or select a person first.');
@@ -277,6 +294,7 @@ export function DueListView({
       onNotice('Enter a valid amount.');
       return;
     }
+    setSavingNewEntry(true);
     onAddEntry(targetDriver, {
       d: entryDate,
       du: entryType === 'du' ? amount : 0,
@@ -284,6 +302,7 @@ export function DueListView({
       r: entryRemarks.trim(),
       ok: isAdmin,
     });
+    window.setTimeout(() => setSavingNewEntry(false), 600);
     onSelectDriver(targetDriver);
     setEntryAmount('');
     setEntryRemarks('');
@@ -486,7 +505,7 @@ export function DueListView({
         ? 'all-drivers'
         : (currentDriver || 'driver').replace(/[^a-zA-Z0-9_-]/g, '-').toLowerCase();
     const periodSlug = exportMonth === 'ALL' ? 'all-months' : exportMonth;
-    const filename = `apna-auto-due-ledger-${safeDriverSlug}-${periodSlug}.csv`;
+    const filename = `apna360-due-ledger-${safeDriverSlug}-${periodSlug}.csv`;
 
     const link = document.createElement('a');
     link.href = url;
@@ -743,6 +762,34 @@ export function DueListView({
 
       {/* Ledger Table */}
       <div className="glass-panel rounded-2xl overflow-hidden">
+        {entries.length > 0 && (
+          <div className="px-4 py-2.5 border-b border-slate-100 dark:border-white/10 flex flex-wrap items-center justify-between gap-2">
+            <div className="relative flex-1 min-w-[180px] max-w-xs">
+              <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-slate-400" />
+              <input
+                type="text"
+                value={searchInput}
+                onChange={(e) => setSearchInput(e.target.value)}
+                placeholder="Search date, remarks, amount…"
+                aria-label="Search due ledger entries"
+                className="w-full rounded-lg border border-slate-300 dark:border-white/15 bg-white/80 dark:bg-black/30 pl-8 pr-7 py-1.5 text-xs text-slate-900 dark:text-white placeholder:text-slate-400 focus:outline-none focus:ring-2 focus:ring-lime-400/40"
+              />
+              {searchInput && (
+                <button
+                  type="button"
+                  onClick={() => setSearchInput('')}
+                  aria-label="Clear ledger search"
+                  className="absolute right-2 top-1/2 -translate-y-1/2 text-slate-400 hover:text-white cursor-pointer"
+                >
+                  <X className="h-3.5 w-3.5" />
+                </button>
+              )}
+            </div>
+            <span className="text-[11px] font-mono tabular-nums text-slate-500 dark:text-slate-400">
+              {visibleEntries.length} matching
+            </span>
+          </div>
+        )}
         {visibleEntries.length === 0 ? (
           <div className="p-10 text-center">
             <p className="text-sm text-slate-500 dark:text-slate-400">
@@ -775,7 +822,7 @@ export function DueListView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {visibleEntries.map((row) => {
+                {pagination.items.map((row) => {
                   const sourceIdx = entries.indexOf(row);
                   return (
                   <tr
@@ -880,6 +927,14 @@ export function DueListView({
             </table>
           </div>
         )}
+        <PaginationControls
+          totalItems={pagination.totalItems}
+          visibleCount={pagination.visibleCount}
+          remainingCount={pagination.remainingCount}
+          hasMore={pagination.hasMore}
+          onLoadMore={pagination.loadMore}
+          label="ledger entries"
+        />
       </div>
 
       {/* Fixed / Sticky Bottom TOTAL Bar (remains pinned while scrolling up/down) */}
@@ -1003,9 +1058,10 @@ export function DueListView({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
+              disabled={savingNewEntry}
+              className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] disabled:opacity-60 cursor-pointer"
             >
-              Save
+              {savingNewEntry ? 'Saving…' : 'Save'}
             </button>
           </div>
         </form>

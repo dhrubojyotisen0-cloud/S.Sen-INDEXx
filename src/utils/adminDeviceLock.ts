@@ -248,12 +248,12 @@ async function runVerifyWithDeviceBiometric(params: {
       publicKey: {
         challenge,
         rp: {
-          name: 'APNA AUTO Admin',
+          name: 'Apna360 Admin',
         },
         user: {
           id: userIdBytes,
           name: (params.userEmail || params.userName || 'admin').slice(0, 64),
-          displayName: (params.userName || params.userEmail || 'APNA AUTO Admin').slice(0, 64),
+          displayName: (params.userName || params.userEmail || 'Apna360 Admin').slice(0, 64),
         },
         pubKeyCredParams: [
           { type: 'public-key', alg: -7 }, // ES256

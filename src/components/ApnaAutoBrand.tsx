@@ -1,5 +1,3 @@
-import { useId } from 'react';
-
 export type ApnaAutoLogoSize = 'sm' | 'md' | 'hero' | 'xl';
 
 interface ApnaAutoLogoProps {
@@ -17,9 +15,9 @@ const LOGO_CONTAINER_SIZE: Record<ApnaAutoLogoSize, string> = {
 };
 
 /**
- * Single official APNA AUTO emblem used identically everywhere (inside app,
- * favicon, Android/iOS Home Screen, notifications, login, and dashboard).
- * Never mutates color with monthly revenue pace.
+ * Single official Apna360 emblem used identically everywhere (inside dashboard,
+ * favicon, Android/iOS Home Screen, notifications, login, and splash).
+ * Borderless Dashboard dark black (#0b0e08) with exact Dashboard green & red.
  */
 export function ApnaAutoLogo({
   size = 'hero',
@@ -27,11 +25,11 @@ export function ApnaAutoLogo({
 }: ApnaAutoLogoProps) {
   return (
     <div
-      className={`relative shrink-0 overflow-hidden select-none bg-[#171c10] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.65)] ${LOGO_CONTAINER_SIZE[size]} ${className}`}
+      className={`relative shrink-0 overflow-hidden select-none bg-[#0b0e08] shadow-[0_8px_22px_-8px_rgba(0,0,0,0.75)] ${LOGO_CONTAINER_SIZE[size]} ${className}`}
     >
       <img
-        src="/logo.png"
-        alt="APNA AUTO"
+        src="/logo.png?v=4"
+        alt="Apna360"
         draggable={false}
         decoding="async"
         className="h-full w-full block object-cover select-none"
@@ -41,99 +39,60 @@ export function ApnaAutoLogo({
 }
 
 interface ApnaAutoWordmarkProps {
-  /** Force crisp white "APNA" for dark hero surfaces; otherwise adapts to light/dark canvas */
+  /** Force crisp white "PNA360" for dark hero surfaces; otherwise adapts to light/dark canvas */
   onDark?: boolean;
   className?: string;
 }
 
 /**
- * Single consistent geometric "APNA AUTO" wordmark with fixed brand color grading
- * (matching the official green/lime brand identity across every screen and state).
+ * Unified "Apna360" brand lockup:
+ * - Prominent borderless dark-black square box holding the official green & red 'A'
+ *   emblem directly in place of the first letter 'A' (no duplicate separate left logo)
+ * - Clean ~2mm breathing gap before broad, bold solid white "PNA360".
  */
 export function ApnaAutoWordmark({
   onDark = false,
   className = 'h-5 w-auto',
 }: ApnaAutoWordmarkProps) {
-  const uid = useId().replace(/[^a-zA-Z0-9_-]/g, '');
-  const apnaColor = onDark ? '#ffffff' : undefined;
-  const apnaCls = onDark ? '' : 'text-slate-950 dark:text-white';
+  const fillClass = onDark ? 'text-white' : 'text-slate-950 dark:text-white';
 
   return (
-    <svg
-      viewBox="0 0 318 40"
-      fill="none"
-      xmlns="http://www.w3.org/2000/svg"
-      className={`block shrink-0 ${className}`}
+    <span
+      className={`inline-flex items-center gap-[8px] shrink-0 select-none ${className}`}
       aria-hidden="true"
     >
-      <defs>
-        <linearGradient
-          id={`${uid}-auto-grad`}
-          x1="165"
-          y1="4"
-          x2="310"
-          y2="36"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor={onDark ? '#bef264' : '#84cc16'} />
-          <stop offset="52%" stopColor={onDark ? '#a3e635' : '#65a30d'} />
-          <stop offset="100%" stopColor={onDark ? '#4ade80' : '#16a34a'} />
-        </linearGradient>
-        <linearGradient
-          id={`${uid}-o-green`}
-          x1="273"
-          y1="4"
-          x2="305"
-          y2="30"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor={onDark ? '#86efac' : '#22c55e'} />
-          <stop offset="100%" stopColor={onDark ? '#22c55e' : '#15803d'} />
-        </linearGradient>
-        <linearGradient
-          id={`${uid}-o-red`}
-          x1="278"
-          y1="36"
-          x2="309"
-          y2="11"
-          gradientUnits="userSpaceOnUse"
-        >
-          <stop offset="0%" stopColor={onDark ? '#fb7185' : '#ef4444'} />
-          <stop offset="55%" stopColor={onDark ? '#ef4444' : '#dc2626'} />
-          <stop offset="100%" stopColor={onDark ? '#dc2626' : '#b91c1c'} />
-        </linearGradient>
-      </defs>
-
-      {/* APNA */}
-      <g className={apnaCls} fill={apnaColor ?? 'currentColor'}>
-        {/* A */}
-        <path d="M15.8 4H21.4L34.4 36H27.4L24.4 28.4H14.5L17.1 22.4H22.1L18.6 12.8L9.6 36H2.6L15.8 4Z" />
-        {/* P */}
-        <path d="M40.5 4H46.8V36H40.5V4ZM49.6 4H59.5C66.6 4 71.2 8.2 71.2 14.5C71.2 20.9 66.6 25.1 59.5 25.1H49.6V19.4H58.8C62.5 19.4 64.7 17.5 64.7 14.5C64.7 11.5 62.5 9.7 58.8 9.7H49.6V4Z" />
-        {/* N */}
-        <path d="M77.5 4H83.8V36H77.5V4ZM86.6 7.8L102.2 31.8V4H108.5V36H101.8L86.6 13.4V7.8Z" />
-        {/* A */}
-        <path d="M126.8 4H132.4L145.4 36H138.4L135.4 28.4H125.5L128.1 22.4H133.1L129.6 12.8L120.6 36H113.6L126.8 4Z" />
-      </g>
-
-      {/* AUTO (Fixed brand gradient with half-green, half-red O) */}
-      <g fill={`url(#${uid}-auto-grad)`}>
-        {/* A */}
-        <path d="M178.8 4H184.4L197.4 36H190.4L187.4 28.4H177.5L180.1 22.4H185.1L181.6 12.8L172.6 36H165.6L178.8 4Z" />
-        {/* U */}
-        <path d="M203.2 4H209.6V23.4C209.6 27.9 212.3 30.6 216.9 30.6C217.9 30.6 218.8 30.5 219.6 30.2V36.1C218.5 36.4 217.3 36.5 216.1 36.5C208.1 36.5 203.2 31.7 203.2 23.4V4ZM224.2 4H230.6V23.4C230.6 28.9 228.1 33.1 223.4 35.1V28.7C224 27.3 224.2 25.5 224.2 23.4V4Z" />
-        {/* T */}
-        <path d="M236.8 4H267.4V9.9H236.8V4ZM248.9 13.2H255.3V36H248.9V13.2Z" />
-      </g>
-      {/* O - half green (top-left), half red (bottom-right) */}
-      <path
-        fill={`url(#${uid}-o-green)`}
-        d="M291.2 3.6C296.4 3.6 301.1 5.6 304.4 9.1L299.9 13.6C297.7 11.2 294.7 9.8 291.2 9.8C284.4 9.8 279.6 14.3 279.6 20C279.6 21.8 280.1 23.5 280.9 24.9L276.2 29.6C274.2 26.8 273.1 23.5 273.1 20C273.1 10.6 280.7 3.6 291.2 3.6Z"
-      />
-      <path
-        fill={`url(#${uid}-o-red)`}
-        d="M306.2 11.2C308.1 13.8 309.2 16.8 309.2 20C309.2 29.4 301.6 36.4 291.2 36.4C286.1 36.4 281.6 34.5 278.3 31.3L282.8 26.8C284.9 28.9 287.8 30.2 291.2 30.2C298 30.2 302.7 25.7 302.7 20C302.7 18.3 302.3 16.7 301.5 15.4L306.2 11.2Z"
-      />
-    </svg>
+      {/* Prominent black square 'A' emblem right before 'P' */}
+      <span className="relative h-[168%] aspect-square shrink-0 overflow-hidden rounded-[26%] bg-[#0b0e08] shadow-[0_8px_20px_-8px_rgba(0,0,0,0.85)]">
+        <img
+          src="/logo.png?v=4"
+          alt=""
+          draggable={false}
+          decoding="async"
+          className="h-full w-full block object-cover select-none"
+        />
+      </span>
+      {/* Broad bold solid PNA360 SVG matching exact baseline and cap height */}
+      <svg
+        viewBox="0 0 218 36"
+        fill="none"
+        xmlns="http://www.w3.org/2000/svg"
+        className={`h-[92%] w-auto shrink-0 block ${fillClass}`}
+      >
+        <g fill="currentColor">
+          {/* P */}
+          <path d="M2 2H18.8C26.2 2 30.8 6.3 30.8 12.8C30.8 19.3 26.2 23.6 18.8 23.6H9.6V34H2V2ZM9.6 8.2V17.4H17.8C21.3 17.4 23.2 15.6 23.2 12.8C23.2 10 21.3 8.2 17.8 8.2H9.6Z" />
+          {/* N */}
+          <path d="M36.5 2H44.2L59.4 23.2V2H66.8V34H59.3L43.9 12.6V34H36.5V2Z" />
+          {/* A */}
+          <path d="M84.6 2H92.8L107.6 34H99.2L96.2 27H81.2L78.2 34H69.8L84.6 2ZM93.6 20.8L88.7 9.4L83.8 20.8H93.6Z" />
+          {/* 3 */}
+          <path d="M114.2 8.9C115.6 4.4 119.8 1.6 126.4 1.6C134.1 1.6 139.2 5.4 139.2 11.2C139.2 14.8 137.1 17.4 133.5 18.4C137.9 19.4 140.4 22.4 140.4 26.5C140.4 32.1 135 35.4 126.5 35.4C119.6 35.4 114.8 32.4 113.5 27.5L120.7 25.8C121.6 28.1 123.8 29.3 126.7 29.3C130.5 29.3 132.8 27.8 132.8 25.1C132.8 22.3 130.3 20.8 125.9 20.8H122.4V15.1H125.6C129.6 15.1 131.7 13.7 131.7 11.3C131.7 9.1 129.7 7.6 126.4 7.6C123.6 7.6 121.6 8.8 120.8 10.9L114.2 8.9Z" />
+          {/* 6 */}
+          <path d="M166.2 2.2L169.8 7.7C163.2 8.6 158.6 11.7 157.4 16.3C159.2 14.6 162.1 13.6 165.4 13.6C172.6 13.6 177.6 17.9 177.6 24.4C177.6 31.1 172.2 35.4 164.1 35.4C155.1 35.4 149.4 29.7 149.4 20.5C149.4 9.7 155.9 3.3 166.2 2.2ZM163.8 19.3C160.2 19.3 157.6 21.5 157.6 24.6C157.6 27.7 160.2 29.6 163.9 29.6C167.5 29.6 170 27.6 170 24.5C170 21.4 167.5 19.3 163.8 19.3Z" />
+          {/* 0 */}
+          <path d="M200.6 1.6C211.2 1.6 217 8.4 217 18.5C217 28.6 211.2 35.4 200.6 35.4C190 35.4 184.2 28.6 184.2 18.5C184.2 8.4 190 1.6 200.6 1.6ZM200.6 7.8C194.6 7.8 192.2 12.1 192.2 18.5C192.2 24.9 194.6 29.2 200.6 29.2C206.6 29.2 209 24.9 209 18.5C209 12.1 206.6 7.8 200.6 7.8Z" />
+        </g>
+      </svg>
+    </span>
   );
 }

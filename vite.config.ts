@@ -235,6 +235,7 @@ export default defineConfig(() => {
         injectRegister: false,
         includeAssets: [
           'logo.png',
+          'aa-mark.png',
           'aa-icon.svg',
           'aa-apple-touch-icon.png',
           'aa-icon-192.png',
@@ -248,8 +249,8 @@ export default defineConfig(() => {
         ],
         manifest: {
           id: '/',
-          name: 'APNA AUTO',
-          short_name: 'APNA AUTO',
+          name: 'Apna360',
+          short_name: 'Apna360',
           description:
             'Fleet income tracking, revenue analytics, engine oil maintenance logs, and mParivahan document tracker.',
           theme_color: '#0b0e08',
@@ -260,19 +261,19 @@ export default defineConfig(() => {
           scope: '/',
           icons: [
             {
-              src: '/aa-icon-192.png',
+              src: '/aa-icon-192.png?v=4',
               sizes: '192x192',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/aa-icon-512.png',
+              src: '/aa-icon-512.png?v=4',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'any',
             },
             {
-              src: '/aa-icon-maskable-512.png',
+              src: '/aa-icon-maskable-512.png?v=4',
               sizes: '512x512',
               type: 'image/png',
               purpose: 'maskable',

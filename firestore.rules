@@ -359,6 +359,21 @@ service cloud.firestore {
         data.docs is map && data.docs.size() <= 200;
     }
 
+    function isValidIdempotencyKey(data, fleetId, keyId) {
+      return data.keys().hasAll([
+          'key', 'fleetId', 'operation', 'actorUid', 'createdAt'
+        ]) &&
+        data.keys().hasOnly([
+          'key', 'fleetId', 'operation', 'actorUid', 'targetId', 'createdAt'
+        ]) &&
+        data.key is string && data.key == keyId && data.key.size() >= 16 && data.key.size() <= 128 &&
+        data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
+        data.operation is string && data.operation.size() >= 1 && data.operation.size() <= 64 &&
+        data.actorUid is string && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
+        (!('targetId' in data) || (data.targetId is string && data.targetId.size() <= 128)) &&
+        data.createdAt is timestamp;
+    }
+
     function isValidPendingIncome(data, fleetId, submissionId) {
       return data.keys().hasAll([
           'id', 'fleetId', 'ym', 'day', 'vehicle', 'amount', 'source',
@@ -780,6 +795,22 @@ service cloud.firestore {
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(subId) && (
           existing().uid == request.auth.uid || isAdmin()
         );
+      }
+
+      // Immutable idempotency ledger preventing duplicate critical writes across retries
+      match /idempotencyKeys/{keyId} {
+        allow get: if isVerifiedUser() && isValidId(fleetId) && isValidId(keyId) && (
+          isAdmin() || isManagerOrAdmin(fleetId) || existing().actorUid == request.auth.uid
+        );
+        allow list: if isVerifiedUser() && isAdmin() && existing().fleetId == fleetId;
+        allow create: if isVerifiedUser() && isValidId(fleetId) && isValidId(keyId) &&
+          isValidIdempotencyKey(incoming(), fleetId, keyId) &&
+          incoming().actorUid == request.auth.uid &&
+          incoming().createdAt == request.time &&
+          exists(/databases/$(database)/documents/fleets/$(fleetId)) &&
+          (isAdmin() || isFleetMember(fleetId));
+        allow update: if false;
+        allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(keyId) && isAdmin();
       }
     }
   }

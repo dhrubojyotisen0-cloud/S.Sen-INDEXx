@@ -9,7 +9,7 @@ import {
   Wrench,
 } from 'lucide-react';
 import type { AccountApprovalStatus } from '../types/fleet';
-import { ApnaAutoLogo, ApnaAutoWordmark } from './ApnaAutoBrand';
+import { ApnaAutoWordmark } from './ApnaAutoBrand';
 
 const APPROVAL_WINDOW_MS = 24 * 60 * 60 * 1000; // 24-hour countdown
 
@@ -45,7 +45,6 @@ export function AccessGateScreen({
   needsReRequest = false,
   requestingApproval = false,
   onRequestApproval,
-  paceMix,
   onSignOut,
 }: AccessGateScreenProps) {
   const [nowMs, setNowMs] = useState(() => Date.now());
@@ -69,9 +68,8 @@ export function AccessGateScreen({
   return (
     <div className="relative glass-canvas min-h-screen min-h-[100svh] min-h-[100dvh] w-full flex flex-col items-center justify-center px-4 py-8 text-slate-900 dark:text-slate-100 overflow-x-hidden">
       <div className="glass-panel max-w-md w-full rounded-3xl p-6 sm:p-7 space-y-5 text-center view-enter">
-        <div className="flex flex-col items-center gap-2">
-          <ApnaAutoLogo size="md" paceMix={paceMix} />
-          <ApnaAutoWordmark className="h-4.5 w-auto" />
+        <div className="flex flex-col items-center py-1">
+          <ApnaAutoWordmark className="h-5 w-auto" />
         </div>
 
         {status === 'pending' ? (
@@ -87,7 +85,7 @@ export function AccessGateScreen({
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
                 {needsReRequest ? (
                   <>
-                    Hello <span className="font-bold text-slate-900 dark:text-white">{userName}</span>, your account has been removed from <span className="font-bold text-slate-900 dark:text-white">APNA AUTO</span>. You need fresh Admin approval before entering the app again.
+                    Hello <span className="font-bold text-slate-900 dark:text-white">{userName}</span>, your account has been removed from <span className="font-bold text-slate-900 dark:text-white">Apna360</span>. You need fresh Admin approval before entering the app again.
                   </>
                 ) : (
                   <>
@@ -194,7 +192,7 @@ export function AccessGateScreen({
                 App Under Maintenance
               </h1>
               <p className="text-xs text-slate-600 dark:text-slate-300 leading-relaxed">
-                We&apos;re currently fixing a temporary system issue and updating <span className="font-bold text-slate-900 dark:text-white">APNA AUTO</span>. The app is temporarily closed during this maintenance period.
+                We&apos;re currently fixing a temporary system issue and updating <span className="font-bold text-slate-900 dark:text-white">Apna360</span>. The app is temporarily closed during this maintenance period.
               </p>
             </div>
 

@@ -178,8 +178,11 @@ import { OfflineIndicator } from './components/OfflineIndicator';
 import { ModuleLogo, type ModuleLogoVariant } from './components/ModuleLogo';
 import { ApnaAutoLogo, ApnaAutoWordmark } from './components/ApnaAutoBrand';
 import { AppBootLoader } from './components/AppBootLoader';
+import { FIRST_SPLASH_STORAGE_KEY, FirstOpenSplash } from './components/FirstOpenSplash';
 import { OnboardingAuthFlow } from './components/OnboardingAuthFlow';
 import { AccessGateScreen } from './components/AccessGateScreen';
+import { SectionErrorBoundary } from './components/SectionErrorBoundary';
+import { createIdempotencyKey } from './utils/idempotency';
 import {
   computeMparivahanAlerts,
   computeRevenuePaceAlert,
@@ -276,7 +279,7 @@ function loadLastUserName(): string {
   } catch {
     // Ignore storage read errors
   }
-  return 'APNA AUTO';
+  return 'Apna360';
 }
 
 function loadInitialPage(): PageView {
@@ -456,6 +459,13 @@ export default function App() {
   const [loginOpen, setLoginOpen] = useState(false);
   const [settingsOpen, setSettingsOpen] = useState(false);
   const [bootDone, setBootDone] = useState(false);
+  const [firstSplashDone, setFirstSplashDone] = useState(() => {
+    try {
+      return window.localStorage.getItem(FIRST_SPLASH_STORAGE_KEY) === '1';
+    } catch {
+      return true;
+    }
+  });
   const [cachedDisplayName, setCachedDisplayName] = useState<string>(() => loadLastUserName());
   const [tapSoundEnabled, setTapSoundEnabled] = useState<boolean>(() => loadUiTapSoundEnabled());
   const [notifications, setNotifications] = useState<FleetNotificationRecord[]>([]);
@@ -665,7 +675,7 @@ export default function App() {
       if (nextUser) {
         const name =
           nextUser.displayName?.trim() ||
-          (nextUser.email ? nextUser.email.split('@')[0] : 'APNA AUTO');
+          (nextUser.email ? nextUser.email.split('@')[0] : 'Apna360');
         setCachedDisplayName(name);
         try {
           localStorage.setItem(LAST_USER_NAME_KEY, name);
@@ -706,7 +716,7 @@ export default function App() {
       email: user.email || '',
       displayName:
         user.displayName?.trim() ||
-        (user.email ? user.email.split('@')[0] : 'APNA AUTO'),
+        (user.email ? user.email.split('@')[0] : 'Apna360'),
       role: isVerifiedAdminUser(user) ? 'owner' : memberRole,
       adminPanelAllowed: isVerifiedAdminUser(user) ? true : memberAdminPanelAllowed,
       approvalStatus: isVerifiedAdminUser(user) ? 'approved' : memberApprovalStatus,
@@ -1404,7 +1414,7 @@ export default function App() {
       const resolvedBody = hideIncomeAmount
         ? `${n.dateStr ? `${formatEntryDateShort(n.dateStr)} · ` : ''}By ${n.actorName}`
         : n.body;
-      const displayTitle = privacyMode ? 'APNA AUTO' : resolvedTitle;
+      const displayTitle = privacyMode ? 'Apna360' : resolvedTitle;
       const displayBody = privacyMode ? '' : resolvedBody;
 
       setLiveToast({
@@ -1468,7 +1478,7 @@ export default function App() {
 
       setLiveToast({
         id: item.id,
-        title: privacyMode ? 'APNA AUTO' : title,
+        title: privacyMode ? 'Apna360' : title,
         body: privacyMode ? '' : body,
         page: privacyMode ? 'home' : 'admin',
       });
@@ -1508,7 +1518,7 @@ export default function App() {
       void showDeviceNotification({
         title: revenuePace.headline,
         body: revenuePace.detail,
-        tag: 'apna-auto-rev-pace',
+        tag: 'apna360-rev-pace',
         url: privacyMode ? './#home' : './#rev',
         privacyMode,
       });
@@ -1526,7 +1536,7 @@ export default function App() {
       void showDeviceNotification({
         title: `Papers Alert · ${docAlerts.expiredCount} expired, ${docAlerts.expiringCount} soon`,
         body: topList || 'Check vehicle papers.',
-        tag: 'apna-auto-doc-alert',
+        tag: 'apna360-doc-alert',
         url: privacyMode ? './#home' : './#docs',
         privacyMode,
       });
@@ -1601,7 +1611,7 @@ export default function App() {
           setNoticeMsg('Notifications are blocked in your browser/phone settings. Please allow them to receive alerts.');
         } else if (livePerm === 'default') {
           if (isIOSDevice() && !isStandalonePWA()) {
-            setNoticeMsg('On iPhone, add APNA AUTO to your Home Screen first to enable background notifications.');
+            setNoticeMsg('On iPhone, add Apna360 to your Home Screen first to enable background notifications.');
           } else {
             void requestPhoneNotificationPermission().then(setNotifPermission);
           }
@@ -1655,7 +1665,7 @@ export default function App() {
         saveLastAccountRole(userRole);
       }
       if (uid && emailVerified) {
-        await recordMemberActivityCloud(uid, 'Signed out of APNA AUTO', 'auth').catch(() => {});
+        await recordMemberActivityCloud(uid, 'Signed out of Apna360', 'auth').catch(() => {});
       }
       const targetUid = uid || effectiveUid;
       if (targetUid) {
@@ -1802,7 +1812,7 @@ export default function App() {
   ) => {
     if (!isOnline) return;
     const actorName = getActorName();
-    const cleanTitle = title.trim().slice(0, 120) || 'APNA AUTO Update';
+    const cleanTitle = title.trim().slice(0, 120) || 'Apna360 Update';
     const fp = `${kind}|${meta?.vehicle || ''}|${meta?.amount !== undefined ? Math.round(meta.amount) : ''}|${meta?.dateStr || ''}|${cleanTitle}`;
     selfNotifRef.current.set(fp, Date.now());
     void publishFleetNotificationCloud({
@@ -1921,11 +1931,12 @@ export default function App() {
             await addDueEntryCloud(
               item.driver,
               item.entry,
-              item.isAdminAtCreation && realIsAdmin
+              item.isAdminAtCreation && realIsAdmin,
+              `outbox_idem_${item.id}`.slice(0, 128)
             );
             syncedCount += 1;
           } else if (item.kind === 'maintenance') {
-            await addMaintenanceCloud(item.entry);
+            await addMaintenanceCloud(item.entry, `outbox_idem_${item.id}`.slice(0, 128));
             syncedCount += 1;
           } else if (item.kind === 'doc') {
             await saveVehicleDocCloud(item.vehicleKey, item.record);
@@ -1939,7 +1950,7 @@ export default function App() {
           const total = syncedCount + heldForApprovalCount;
           setLiveToast({
             id: `sync_${Date.now()}`,
-            title: privacyMode ? 'APNA AUTO' : `Offline Sync Complete (${total})`,
+            title: privacyMode ? 'Apna360' : `Offline Sync Complete (${total})`,
             body: privacyMode
               ? ''
               : heldForApprovalCount > 0
@@ -2795,9 +2806,10 @@ export default function App() {
       return;
     }
 
+    const idemKey = createIdempotencyKey('mt');
     runCloudWrite(
       async () => {
-        await addMaintenanceCloud(entry);
+        await addMaintenanceCloud(entry, idemKey);
         touchLocalUpdatedAt();
         pushFleetNotification(
           'maintenance',
@@ -2876,9 +2888,10 @@ export default function App() {
       return;
     }
 
+    const idemKey = createIdempotencyKey('due');
     runCloudWrite(
       async () => {
-        await addDueEntryCloud(driver, entry, realIsAdmin);
+        await addDueEntryCloud(driver, entry, realIsAdmin, idemKey);
         touchLocalUpdatedAt();
         const parts = [
           entry.du > 0 ? `Due ₹${formatCurrency(entry.du)}` : '',
@@ -3012,15 +3025,20 @@ export default function App() {
     });
   };
 
-  // 3-Option Guided Sign-In Flow (Android Phone SMS OTP, iPhone Apple ID, Gmail — No DP)
+  // First-time Splash Popup (GetYourGuide-style) + 2-Step Get Started & Gmail/Apple Login
   if (authReady && !effectiveUid) {
     return (
-      <OnboardingAuthFlow
-        mode="signin"
-        paceMix={paceMetrics.mix}
-        offlinePendingCount={offlineOutbox.length}
-        syncingOutbox={syncingOutbox}
-      />
+      <>
+        <OnboardingAuthFlow
+          mode="signin"
+          paceMix={paceMetrics.mix}
+          offlinePendingCount={offlineOutbox.length}
+          syncingOutbox={syncingOutbox}
+        />
+        {!firstSplashDone && (
+          <FirstOpenSplash onFinish={() => setFirstSplashDone(true)} />
+        )}
+      </>
     );
   }
 
@@ -3272,16 +3290,13 @@ export default function App() {
           <button
             type="button"
             onClick={(e) => navigate('home', { event: e })}
-            className="flex items-center gap-2.5 text-left min-w-0"
+            className="flex flex-col justify-center text-left min-w-0 gap-1"
           >
-            <ApnaAutoLogo size="sm" paceMix={paceMetrics.mix} />
-            <div className="min-w-0 leading-tight space-y-0.5">
-              <span className="sr-only">APNA AUTO</span>
-              <ApnaAutoWordmark className="h-[13px] w-auto" />
-              <span className="block text-[11px] font-semibold tracking-wide text-lime-700 dark:text-lime-300 truncate">
-                Fleet Manager
-              </span>
-            </div>
+            <span className="sr-only">Apna360</span>
+            <ApnaAutoWordmark className="h-[15px] w-auto" />
+            <span className="block text-[10px] font-semibold tracking-wide text-lime-700 dark:text-lime-300 leading-none truncate">
+              Fleet Manager
+            </span>
           </button>
         </div>
         {renderSidebarLinks(desktopNavRef)}
@@ -3322,15 +3337,12 @@ export default function App() {
           }`}
         >
           <div className="h-14 flex items-center justify-between px-4 border-b border-slate-200/70 dark:border-slate-800/80">
-            <div className="flex items-center gap-2.5 min-w-0">
-              <ApnaAutoLogo size="sm" paceMix={paceMetrics.mix} />
-              <div className="min-w-0 leading-tight space-y-0.5">
-                <span className="sr-only">APNA AUTO</span>
-                <ApnaAutoWordmark className="h-[13px] w-auto" />
-                <span className="block text-[11px] font-semibold text-lime-700 dark:text-lime-300 truncate">
-                  Fleet Manager
-                </span>
-              </div>
+            <div className="flex flex-col justify-center min-w-0 gap-1">
+              <span className="sr-only">Apna360</span>
+              <ApnaAutoWordmark className="h-[15px] w-auto" />
+              <span className="block text-[10px] font-semibold text-lime-700 dark:text-lime-300 leading-none truncate">
+                Fleet Manager
+              </span>
             </div>
             <button
               type="button"
@@ -3402,6 +3414,10 @@ export default function App() {
           ref={mainRubberRef}
           className="flex-1 w-full max-w-[1200px] mx-auto p-4 sm:p-6 overflow-x-clip"
         >
+          <SectionErrorBoundary
+            key={`eb_${page}`}
+            sectionName={page.toUpperCase()}
+          >
           <div key={page} className="view-enter">
           {(page === 'home' ||
             (page === 'users' && !canManageUsers) ||
@@ -4297,6 +4313,7 @@ export default function App() {
             </div>
           )}
           </div>
+          </SectionErrorBoundary>
         </main>
       </div>
 
@@ -4417,7 +4434,7 @@ export default function App() {
               className="flex-1 text-left min-w-0 cursor-pointer"
             >
               <p className="text-xs font-bold tracking-wide text-slate-900 dark:text-slate-100 truncate">
-                {privacyMode ? 'APNA AUTO' : liveToast.title}
+                {privacyMode ? 'Apna360' : liveToast.title}
               </p>
               {!privacyMode && liveToast.body && (
                 <p className="mt-0.5 text-[11px] text-slate-600 dark:text-slate-300 line-clamp-2">

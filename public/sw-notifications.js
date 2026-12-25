@@ -59,18 +59,18 @@ self.addEventListener('push', (event) => {
     try {
       payload = event.data.json();
     } catch {
-      payload = { title: 'APNA AUTO', body: event.data.text() };
+      payload = { title: 'Apna360', body: event.data.text() };
     }
   }
   const privacyMode = Boolean(payload && payload.privacyMode);
   const title = privacyMode
-    ? 'APNA AUTO'
+    ? 'Apna360'
     : typeof payload.title === 'string' && payload.title
       ? payload.title
-      : 'APNA AUTO';
+      : 'Apna360';
   const body = privacyMode ? '' : typeof payload.body === 'string' ? payload.body : '';
   const url = typeof payload.url === 'string' ? payload.url : './';
-  const logoUrl = resolveSwUrl('aa-icon-192.png');
+  const logoUrl = resolveSwUrl('aa-icon-192.png?v=4');
 
   event.waitUntil(
     self.registration.showNotification(title, {
@@ -79,7 +79,7 @@ self.addEventListener('push', (event) => {
       badge: logoUrl,
       renotify: true,
       vibrate: [120, 60, 120],
-      tag: typeof payload.tag === 'string' && payload.tag ? payload.tag : `apna-auto-${Date.now()}`,
+      tag: typeof payload.tag === 'string' && payload.tag ? payload.tag : `apna360-${Date.now()}`,
       data: { url: resolveSwUrl(url) },
     })
   );

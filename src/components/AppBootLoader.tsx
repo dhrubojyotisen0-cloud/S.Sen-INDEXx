@@ -47,7 +47,7 @@ export function AppBootLoader({
 }: AppBootLoaderProps) {
   const cleanName = useMemo(() => {
     const trimmed = userName.trim();
-    return trimmed.length > 0 ? trimmed : 'APNA AUTO';
+    return trimmed.length > 0 ? trimmed : 'Apna360';
   }, [userName]);
 
   const chars = useMemo(() => Array.from(cleanName), [cleanName]);

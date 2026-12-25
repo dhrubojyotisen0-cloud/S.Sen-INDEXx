@@ -1,0 +1,39 @@
+{
+  "rules": {
+    ".read": false,
+    ".write": false,
+    "fleets": {
+      "$fleetId": {
+        "liveLocations": {
+          ".read": "auth != null && (auth.token.email_verified == true || auth.token.phone_number != null) && (root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'owner' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'admin' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'manager' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'viewer')",
+          "$vehicleId": {
+            ".write": "auth != null && (auth.token.email_verified == true || auth.token.phone_number != null) && (root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'owner' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'admin' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'manager' || (root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'driver' && root.child('fleets/' + $fleetId + '/assignments/' + $vehicleId + '/uid').val() == auth.uid))",
+            ".validate": "newData.hasChildren(['lat', 'lng', 'updatedAt', 'updatedBy']) && newData.child('lat').isNumber() && newData.child('lat').val() >= -90 && newData.child('lat').val() <= 90 && newData.child('lng').isNumber() && newData.child('lng').val() >= -180 && newData.child('lng').val() <= 180 && (!newData.hasChild('speedKmh') || (newData.child('speedKmh').isNumber() && newData.child('speedKmh').val() >= 0 && newData.child('speedKmh').val() <= 240)) && (!newData.hasChild('heading') || (newData.child('heading').isNumber() && newData.child('heading').val() >= 0 && newData.child('heading').val() <= 360)) && newData.child('updatedAt').val() == now && newData.child('updatedBy').val() == auth.uid"
+          }
+        },
+        "presence": {
+          "$uid": {
+            ".read": "auth != null && (auth.uid == $uid || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'owner' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'admin' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'manager')",
+            ".write": "auth != null && auth.uid == $uid && (auth.token.email_verified == true || auth.token.phone_number != null)",
+            ".validate": "newData.hasChildren(['online', 'lastSeen']) && newData.child('online').isBoolean() && newData.child('lastSeen').val() == now"
+          }
+        },
+        "roles": {
+          ".read": "auth != null && (root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'owner' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'admin')",
+          "$uid": {
+            ".read": "auth != null && auth.uid == $uid",
+            ".write": "auth != null && auth.token.email_verified == true && auth.token.email == 'dhrubojyoti.sen2003@gmail.com'",
+            ".validate": "newData.isString() && (newData.val() == 'owner' || newData.val() == 'admin' || newData.val() == 'manager' || newData.val() == 'driver' || newData.val() == 'viewer')"
+          }
+        },
+        "assignments": {
+          ".read": "auth != null && (root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'owner' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'admin' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'manager')",
+          "$vehicleId": {
+            ".write": "auth != null && (root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'owner' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'admin' || root.child('fleets/' + $fleetId + '/roles/' + auth.uid).val() == 'manager')",
+            ".validate": "newData.hasChildren(['uid', 'updatedAt']) && newData.child('uid').isString() && newData.child('updatedAt').val() == now"
+          }
+        }
+      }
+    }
+  }
+}

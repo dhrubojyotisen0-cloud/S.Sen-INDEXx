@@ -57,7 +57,7 @@ export class ErrorBoundary extends React.Component<
                   {isQuota ? 'Database Daily Limit Reached' : 'Sync Interrupted'}
                 </h2>
                 <p className="text-xs text-slate-500 dark:text-slate-400">
-                  APNA AUTO
+                  Apna360
                 </p>
               </div>
             </div>

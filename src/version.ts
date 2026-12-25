@@ -1,3 +1,5 @@
+import { fetchWithTimeout } from './utils/networkGuard';
+
 declare const __APP_VERSION__: string | undefined;
 
 const FALLBACK_APP_VERSION = '01.002.04';
@@ -67,8 +69,9 @@ function resolveClientAppVersion(): string {
 export async function fetchLiveAppVersion(signal?: AbortSignal): Promise<string | null> {
   if (typeof fetch === 'undefined') return null;
   try {
-    const res = await fetch(`./version.json?t=${Date.now()}`, {
+    const res = await fetchWithTimeout(`./version.json?t=${Date.now()}`, {
       cache: 'no-store',
+      timeoutMs: 8000,
       headers: {Accept: 'application/json'},
       signal,
     });

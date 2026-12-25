@@ -57,7 +57,9 @@ async function getFirebasePublicCerts(
     return cachedCerts.keys;
   }
 
-  const res = await fetch(GOOGLE_CERTS_URL);
+  const res = await fetch(GOOGLE_CERTS_URL, {
+    signal: AbortSignal.timeout(10_000),
+  });
   if (!res.ok) {
     throw new AnalyzeDocError(503, 'Unable to verify session right now. Please try again.');
   }

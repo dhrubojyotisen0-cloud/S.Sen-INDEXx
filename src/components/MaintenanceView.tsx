@@ -1,8 +1,11 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Plus, Eye, AlertTriangle, CheckCircle2, ImagePlus, Trash2, RefreshCw } from 'lucide-react';
+import { Plus, Eye, AlertTriangle, CheckCircle2, ImagePlus, Trash2, RefreshCw, Search, X } from 'lucide-react';
 import type { AppState, MaintenanceEntry } from '../types/fleet';
 import { formatCurrency, formatDateDisplay, getLocalDateStr, maskCurrency } from '../data/seed';
 import { isSafeImageDataUrl } from '../utils/docStatus';
+import { useDebouncedValue } from '../hooks/useDebouncedValue';
+import { usePagination } from '../hooks/usePagination';
+import { PaginationControls } from './PaginationControls';
 import { Modal } from './Modal';
 
 interface MaintenanceViewProps {
@@ -28,6 +31,9 @@ export function MaintenanceView({
 }: MaintenanceViewProps) {
   const [vehFilter, setVehFilter] = useState<string>('ALL');
   const [statusFilter, setStatusFilter] = useState<'ALL' | 'OK' | 'OVERDUE'>('ALL');
+  const [searchInput, setSearchInput] = useState('');
+  const debouncedSearch = useDebouncedValue(searchInput.trim().toLowerCase(), 350);
+  const [savingEntry, setSavingEntry] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editIndex, setEditIndex] = useState<number | null>(null);
   const [photoPreview, setPhotoPreview] = useState<string | null>(null);
@@ -154,7 +160,7 @@ export function MaintenanceView({
 
   const handleSave = (e: React.FormEvent) => {
     e.preventDefault();
-    if (!isAdmin) return;
+    if (!isAdmin || savingEntry) return;
     if (!formState.v) {
       onNotice('Select a vehicle first.');
       return;
@@ -167,6 +173,7 @@ export function MaintenanceView({
       onNotice('Current KM cannot be less than Past KM.');
       return;
     }
+    setSavingEntry(true);
     const cleanEntry: MaintenanceEntry = {
       ...formState,
       p: Math.max(0, Number(formState.p) || 0),
@@ -181,6 +188,7 @@ export function MaintenanceView({
       onAddEntry(cleanEntry);
     }
     setFormOpen(false);
+    window.setTimeout(() => setSavingEntry(false), 600);
   };
 
   const filteredRows = useMemo(() => {
@@ -191,9 +199,18 @@ export function MaintenanceView({
         const left = row.l - (row.c - row.p);
         if (statusFilter === 'OVERDUE' && left >= 0) return false;
         if (statusFilter === 'OK' && left < 0) return false;
+        if (debouncedSearch) {
+          const hay = `${row.v} ${row.d} ${row.b} ${row.g} ${row.k}`.toLowerCase();
+          if (!hay.includes(debouncedSearch)) return false;
+        }
         return true;
       });
-  }, [state.mt, vehFilter, statusFilter]);
+  }, [state.mt, vehFilter, statusFilter, debouncedSearch]);
+
+  const pagination = usePagination(filteredRows, {
+    initialPageSize: 25,
+    resetKey: `${vehFilter}|${statusFilter}|${debouncedSearch}`,
+  });
 
   return (
     <div className="space-y-5">
@@ -238,6 +255,28 @@ export function MaintenanceView({
                 {s.label}
               </button>
             ))}
+          </div>
+
+          <div className="relative flex-1 min-w-[170px] max-w-xs">
+            <Search className="pointer-events-none absolute left-3 top-1/2 -translate-y-1/2 h-3.5 w-3.5 text-lime-100/60" />
+            <input
+              type="text"
+              value={searchInput}
+              onChange={(e) => setSearchInput(e.target.value)}
+              placeholder="Search vehicle, brand, garage…"
+              aria-label="Search maintenance records"
+              className="w-full rounded-xl border border-lime-300/20 bg-black/35 pl-8 pr-7 py-1.5 text-xs text-white placeholder:text-lime-100/45 focus:outline-none focus:ring-2 focus:ring-lime-300/40"
+            />
+            {searchInput && (
+              <button
+                type="button"
+                onClick={() => setSearchInput('')}
+                aria-label="Clear search"
+                className="absolute right-2 top-1/2 -translate-y-1/2 text-lime-100/60 hover:text-white cursor-pointer"
+              >
+                <X className="h-3.5 w-3.5" />
+              </button>
+            )}
           </div>
         </div>
 
@@ -295,7 +334,7 @@ export function MaintenanceView({
                 </tr>
               </thead>
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
-                {filteredRows.map(({ row, idx }) => {
+                {pagination.items.map(({ row, idx }) => {
                   const driven = row.c - row.p;
                   const left = row.l - driven;
                   const overdue = left < 0;
@@ -410,6 +449,14 @@ export function MaintenanceView({
             </table>
           </div>
         )}
+        <PaginationControls
+          totalItems={pagination.totalItems}
+          visibleCount={pagination.visibleCount}
+          remainingCount={pagination.remainingCount}
+          hasMore={pagination.hasMore}
+          onLoadMore={pagination.loadMore}
+          label="service logs"
+        />
         <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
           Changes are saved directly and notify the Owner automatically.
         </div>
@@ -602,9 +649,10 @@ export function MaintenanceView({
             </button>
             <button
               type="submit"
-              className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
+              disabled={savingEntry}
+              className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] disabled:opacity-60 cursor-pointer"
             >
-              Save
+              {savingEntry ? 'Saving…' : 'Save'}
             </button>
           </div>
         </form>

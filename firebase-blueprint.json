@@ -311,6 +311,20 @@
         "updatedAt": { "type": "string", "format": "date-time" }
       },
       "required": ["id", "fleetId", "uid", "endpoint", "p256dh", "auth", "enabled", "privacyMode", "createdAt", "updatedAt"]
+    },
+    "IdempotencyKeyRecord": {
+      "title": "IdempotencyKeyRecord",
+      "description": "Immutable deduplication key created inside Firestore transactions to prevent duplicate critical writes on retries or double-clicks.",
+      "type": "object",
+      "properties": {
+        "key": { "type": "string", "maxLength": 128 },
+        "fleetId": { "type": "string", "maxLength": 64 },
+        "operation": { "type": "string", "maxLength": 64 },
+        "actorUid": { "type": "string", "maxLength": 128 },
+        "targetId": { "type": "string", "maxLength": 128 },
+        "createdAt": { "type": "string", "format": "date-time" }
+      },
+      "required": ["key", "fleetId", "operation", "actorUid", "createdAt"]
     }
   },
   "firestore": {
@@ -369,6 +383,10 @@
     "/fleets/{fleetId}/pushSubscriptions/{subId}": {
       "schema": { "$ref": "#/entities/PushSubscription" },
       "description": "Per-user device Web Push subscriptions for background closed-app alerts."
+    },
+    "/fleets/{fleetId}/idempotencyKeys/{keyId}": {
+      "schema": { "$ref": "#/entities/IdempotencyKeyRecord" },
+      "description": "Immutable deduplication ledger guaranteeing at-most-once execution for duplicate-sensitive writes."
     }
   }
 }

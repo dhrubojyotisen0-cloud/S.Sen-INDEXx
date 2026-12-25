@@ -13,11 +13,13 @@ import {
   onSnapshot,
   orderBy,
   query,
+  runTransaction,
   serverTimestamp,
   setDoc,
   updateDoc,
   where,
   writeBatch,
+  type Transaction,
   type Unsubscribe,
 } from 'firebase/firestore';
 import {
@@ -60,6 +62,52 @@ import { isSafeImageDataUrl } from '../utils/docStatus';
 import { normalizeSafeTrackingUrl, sanitizeLinkedGmail } from '../utils/trackingUrl';
 import { computeBackupSummary, compactStateForSnapshot } from './backupManager';
 import { measureUtf8Bytes, recordBackendUsage } from '../utils/usageTracker';
+import {
+  validateDueEntryInput,
+  validateIdempotencyKey,
+  validateMaintenanceInput,
+} from '../utils/validation';
+
+/**
+ * Executes a critical Firestore write strictly once per idempotency key using a
+ * transaction backed by /fleets/{fleetId}/idempotencyKeys/{key}.
+ * Duplicate retries or double-taps return `{ duplicate: true }` without rewriting data.
+ */
+export async function runIdempotentFleetWrite(params: {
+  idempotencyKey: string;
+  operation: string;
+  targetId?: string;
+  write: (tx: Transaction, uid: string) => void | Promise<void>;
+}): Promise<{ duplicate: boolean }> {
+  const uid = requireUid();
+  const keyCheck = validateIdempotencyKey(params.idempotencyKey);
+  if (!keyCheck.ok || !keyCheck.value) {
+    throw new Error(keyCheck.error || 'Invalid idempotency key.');
+  }
+  const key = keyCheck.value;
+  const keyRef = doc(db, 'fleets', FLEET_ID, 'idempotencyKeys', key);
+  const path = `fleets/${FLEET_ID}/idempotencyKeys/${key}`;
+  try {
+    return await runTransaction(db, async (tx) => {
+      const existing = await tx.get(keyRef);
+      if (existing.exists()) {
+        return { duplicate: true };
+      }
+      await params.write(tx, uid);
+      tx.set(keyRef, {
+        key,
+        fleetId: FLEET_ID,
+        operation: params.operation.slice(0, 64),
+        actorUid: uid,
+        ...(params.targetId ? { targetId: params.targetId.slice(0, 128) } : {}),
+        createdAt: serverTimestamp(),
+      });
+      return { duplicate: false };
+    });
+  } catch (err) {
+    handleFirestoreError(err, OperationType.WRITE, path);
+  }
+}
 
 function recordSnapshotChanges(
   changes: Array<{ type: string; doc: { data: () => unknown } }>
@@ -410,7 +458,7 @@ export async function ensureWorkspaceAndJoin(
       const updatePayload: Record<string, unknown> = {
         displayName: resolvedName,
         lastActiveAt: serverTimestamp(),
-        lastAction: 'Opened APNA AUTO',
+        lastAction: 'Opened Apna360',
       };
       if (email) {
         updatePayload.email = email;
@@ -425,7 +473,7 @@ export async function ensureWorkspaceAndJoin(
         updatePayload.role = 'owner';
       }
       void updateDoc(memberRef, updatePayload).catch(() => {});
-      void appendMemberActivityDoc(user.uid, 'auth', 'Signed in / Opened APNA AUTO');
+      void appendMemberActivityDoc(user.uid, 'auth', 'Signed in / Opened Apna360');
     };
 
     // Use IndexedDB cache shortcut only while offline so removed users always check the server when online
@@ -477,14 +525,14 @@ export async function ensureWorkspaceAndJoin(
       role: initialRole,
       joinedAt: serverTimestamp(),
       lastActiveAt: serverTimestamp(),
-      lastAction: 'Joined APNA AUTO',
+      lastAction: 'Joined Apna360',
     };
 
     // Attempt to join an already-initialized main fleet workspace
     let firstJoinErr: unknown = null;
     try {
       await setDoc(memberRef, memberCreatePayload);
-      void appendMemberActivityDoc(user.uid, 'auth', 'Joined APNA AUTO');
+      void appendMemberActivityDoc(user.uid, 'auth', 'Joined Apna360');
       return { isNewMember: !isPrimaryAdmin };
     } catch (err) {
       firstJoinErr = err;
@@ -521,10 +569,10 @@ export async function ensureWorkspaceAndJoin(
       });
       batch.set(memberRef, {
         ...memberCreatePayload,
-        lastAction: 'Initialized APNA AUTO workspace',
+        lastAction: 'Initialized Apna360 workspace',
       });
       await batch.commit();
-      void appendMemberActivityDoc(user.uid, 'auth', 'Initialized APNA AUTO workspace');
+      void appendMemberActivityDoc(user.uid, 'auth', 'Initialized Apna360 workspace');
       await seedFleetCollections(user.uid, seedData);
       return { isNewMember: !isPrimaryAdmin };
     } catch (initErr) {
@@ -541,7 +589,7 @@ export async function ensureWorkspaceAndJoin(
       }
       try {
         await setDoc(memberRef, memberCreatePayload);
-        void appendMemberActivityDoc(user.uid, 'auth', 'Joined APNA AUTO');
+        void appendMemberActivityDoc(user.uid, 'auth', 'Joined Apna360');
         return { isNewMember: !isPrimaryAdmin };
       } catch (joinErr) {
         handleFirestoreError(
@@ -1198,13 +1246,40 @@ export async function saveDayIncomeEntriesCloud(
   }
 }
 
-export async function addMaintenanceCloud(entry: MaintenanceEntry): Promise<void> {
+export async function addMaintenanceCloud(
+  entry: MaintenanceEntry,
+  idempotencyKey?: string
+): Promise<void> {
   const uid = requireUid();
+  const checked = validateMaintenanceInput(entry);
+  if (!checked.ok || !checked.value) {
+    throw new Error(checked.error || 'Invalid maintenance entry.');
+  }
   const id = makeSafeDocId('mt');
   const path = `fleets/${FLEET_ID}/maintenance/${id}`;
   try {
-    const payload = sanitizeMaintenancePayload(id, entry);
-    await setDoc(doc(db, 'fleets', FLEET_ID, 'maintenance', id), {
+    const payload = sanitizeMaintenancePayload(id, { ...entry, ...checked.value });
+    const docRef = doc(db, 'fleets', FLEET_ID, 'maintenance', id);
+    if (idempotencyKey) {
+      const { duplicate } = await runIdempotentFleetWrite({
+        idempotencyKey,
+        operation: 'add_maintenance',
+        targetId: id,
+        write: (tx) => {
+          tx.set(docRef, {
+            ...payload,
+            createdBy: uid,
+            createdAt: serverTimestamp(),
+            updatedAt: serverTimestamp(),
+          });
+        },
+      });
+      if (!duplicate) {
+        recordBackendUsage({ kind: 'write', bytes: measureUtf8Bytes(payload) });
+      }
+      return;
+    }
+    await setDoc(docRef, {
       ...payload,
       createdBy: uid,
       createdAt: serverTimestamp(),
@@ -1253,26 +1328,48 @@ export async function deleteMaintenanceCloud(id: string): Promise<void> {
 export async function addDueEntryCloud(
   driver: string,
   entry: DueEntry,
-  isAdmin: boolean
+  isAdmin: boolean,
+  idempotencyKey?: string
 ): Promise<void> {
   const uid = requireUid();
+  const checked = validateDueEntryInput({
+    driver,
+    d: entry.d,
+    du: entry.du,
+    re: entry.re,
+    r: entry.r,
+    ok: isAdmin ? Boolean(entry.ok) : false,
+  });
+  if (!checked.ok || !checked.value) {
+    throw new Error(checked.error || 'Invalid due entry.');
+  }
   const id = makeSafeDocId('due');
   const path = `fleets/${FLEET_ID}/dueEntries/${id}`;
   try {
     const duePayload = {
       id,
       fleetId: FLEET_ID,
-      driver: driver.trim().toUpperCase().slice(0, 60),
-      d: String(entry.d || '').slice(0, 16),
-      du: Math.max(0, Math.min(10000000, Number(entry.du) || 0)),
-      re: Math.max(0, Math.min(10000000, Number(entry.re) || 0)),
-      r: String(entry.r || '').trim().slice(0, 300),
-      ok: isAdmin ? Boolean(entry.ok) : false,
+      ...checked.value,
       createdBy: uid,
       createdAt: serverTimestamp(),
       updatedAt: serverTimestamp(),
     };
-    await setDoc(doc(db, 'fleets', FLEET_ID, 'dueEntries', id), duePayload);
+    const docRef = doc(db, 'fleets', FLEET_ID, 'dueEntries', id);
+    if (idempotencyKey) {
+      const { duplicate } = await runIdempotentFleetWrite({
+        idempotencyKey,
+        operation: 'add_due_entry',
+        targetId: id,
+        write: (tx) => {
+          tx.set(docRef, duePayload);
+        },
+      });
+      if (!duplicate) {
+        recordBackendUsage({ kind: 'write', bytes: measureUtf8Bytes(duePayload) });
+      }
+      return;
+    }
+    await setDoc(docRef, duePayload);
     recordBackendUsage({ kind: 'write', bytes: measureUtf8Bytes(duePayload) });
   } catch (err) {
     handleFirestoreError(err, OperationType.CREATE, path);
@@ -2105,7 +2202,7 @@ export async function publishFleetNotificationCloud(params: {
     id: notifId,
     fleetId: FLEET_ID,
     kind,
-    title: params.title.trim().slice(0, 120) || 'APNA AUTO Update',
+    title: params.title.trim().slice(0, 120) || 'Apna360 Update',
     body: params.body.trim().slice(0, 240) || 'Fleet record updated.',
     actorUid: user.uid,
     actorName: params.actorName.trim().slice(0, 80) || 'Member',
@@ -2153,7 +2250,7 @@ export function subscribeFleetNotificationsCloud(
           id: docSnap.id,
           fleetId: String(d.fleetId || FLEET_ID),
           kind: normalizeNotificationKind(d.kind),
-          title: String(d.title || 'APNA AUTO Update'),
+          title: String(d.title || 'Apna360 Update'),
           body: String(d.body || ''),
           actorUid: String(d.actorUid || ''),
           actorName: String(d.actorName || 'Member'),

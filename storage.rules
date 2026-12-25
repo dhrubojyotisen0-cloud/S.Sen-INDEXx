@@ -1,0 +1,86 @@
+rules_version = '2';
+service firebase.storage {
+  match /b/{bucket}/o {
+    // Global safety net — deny all unmatched paths
+    match /{allPaths=**} {
+      allow read, write: if false;
+    }
+
+    function isSignedIn() {
+      return request.auth != null;
+    }
+
+    function isVerifiedUser() {
+      return isSignedIn() && (
+        request.auth.token.email_verified == true ||
+        (request.auth.token.phone_number is string && request.auth.token.phone_number.size() >= 8)
+      );
+    }
+
+    function isPrimaryOwner() {
+      return isSignedIn() &&
+        request.auth.token.email_verified == true &&
+        request.auth.token.email == 'dhrubojyoti.sen2003@gmail.com';
+    }
+
+    function memberDoc(fleetId) {
+      return firestore.get(/databases/(default)/documents/fleets/$(fleetId)/members/$(request.auth.uid));
+    }
+
+    function isApprovedMember(fleetId) {
+      return isVerifiedUser() &&
+        firestore.exists(/databases/(default)/documents/fleets/$(fleetId)/members/$(request.auth.uid)) &&
+        (!('approvalStatus' in memberDoc(fleetId).data) || memberDoc(fleetId).data.approvalStatus == 'approved');
+    }
+
+    function isAdmin(fleetId) {
+      return isPrimaryOwner() || (
+        isApprovedMember(fleetId) &&
+        memberDoc(fleetId).data.role in ['owner', 'admin'] &&
+        (!('adminPanelAllowed' in memberDoc(fleetId).data) || memberDoc(fleetId).data.adminPanelAllowed == true)
+      );
+    }
+
+    function isManagerOrAdmin(fleetId) {
+      return isAdmin(fleetId) || (
+        isApprovedMember(fleetId) &&
+        memberDoc(fleetId).data.role in ['manager', 'owner']
+      );
+    }
+
+    function isValidImageUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 5 * 1024 * 1024 &&
+        request.resource.contentType.matches('image/(jpeg|jpg|png|webp|heic|heif)');
+    }
+
+    function isValidBackupUpload() {
+      return request.resource != null &&
+        request.resource.size > 0 &&
+        request.resource.size <= 25 * 1024 * 1024 &&
+        request.resource.contentType in ['application/json', 'text/csv'];
+    }
+
+    // mParivahan & vehicle document photos
+    match /fleets/{fleetId}/vehicleDocs/{plateKey}/{fileName} {
+      allow read: if isApprovedMember(fleetId) || isPrimaryOwner();
+      allow create, update: if isManagerOrAdmin(fleetId) && isValidImageUpload();
+      allow delete: if isAdmin(fleetId);
+    }
+
+    // Maintenance odometer & receipt images
+    match /fleets/{fleetId}/maintenance/{entryId}/{fileName} {
+      allow read: if isApprovedMember(fleetId) || isPrimaryOwner();
+      allow create, update: if isManagerOrAdmin(fleetId) && isValidImageUpload();
+      allow delete: if isAdmin(fleetId);
+    }
+
+    // Exported fleet backup archives (Owner / Admin only)
+    match /fleets/{fleetId}/backups/{fileName} {
+      allow read: if isAdmin(fleetId);
+      allow create: if isAdmin(fleetId) && isValidBackupUpload();
+      allow delete: if isPrimaryOwner();
+    }
+  }
+}

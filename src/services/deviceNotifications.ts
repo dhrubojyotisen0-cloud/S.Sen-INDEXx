@@ -1,3 +1,6 @@
+import { fetchWithTimeout } from '../utils/networkGuard';
+import { createIdempotencyKey } from '../utils/idempotency';
+
 const NOTIF_PREF_KEY = 'va_notif_pref_v1';
 const NOTIF_SEEN_AT_KEY = 'va_notif_seen_at_v1';
 const NOTIF_SENT_IDS_KEY = 'va_notif_sent_ids_v1';
@@ -152,9 +155,9 @@ export async function showDeviceNotification(params: {
   }
 
   const isPrivate = Boolean(params.privacyMode);
-  const title = isPrivate ? 'APNA AUTO' : params.title.trim() || 'APNA AUTO';
+  const title = isPrivate ? 'Apna360' : params.title.trim() || 'Apna360';
   const body = isPrivate ? '' : params.body.trim();
-  const logoUrl = resolveAppUrl('aa-icon-192.png');
+  const logoUrl = resolveAppUrl('aa-icon-192.png?v=4');
   const rawUrl = params.url || './';
   const targetUrl = rawUrl.startsWith('#')
     ? resolveAppUrl(`./${rawUrl}`)
@@ -166,7 +169,7 @@ export async function showDeviceNotification(params: {
     body,
     icon: logoUrl,
     badge: logoUrl,
-    tag: params.tag || `apna-auto-${Date.now()}`,
+    tag: params.tag || `apna360-${Date.now()}`,
     renotify: true,
     data: { url: targetUrl },
   };
@@ -276,7 +279,12 @@ function arrayBufferToBase64(buf: ArrayBuffer | null): string {
 export async function fetchPushConfig(): Promise<PushPublicConfig> {
   if (cachedPushConfig?.configured) return cachedPushConfig;
   try {
-    const res = await fetch('/api/push-config', { method: 'GET', cache: 'no-store' });
+    const res = await fetchWithTimeout('/api/push-config', {
+      method: 'GET',
+      cache: 'no-store',
+      timeoutMs: 8000,
+      retries: 1,
+    });
     if (!res.ok) return { configured: false, publicKey: null };
     const data = (await res.json()) as { configured?: unknown; publicKey?: unknown };
     const parsed: PushPublicConfig = {
@@ -377,8 +385,12 @@ export async function sendBackgroundWebPush(params: {
     return { configured: true, expiredIds: [] };
   }
   try {
-    const res = await fetch('/api/send-push', {
+    const idempotencyKey = createIdempotencyKey('push');
+    const res = await fetchWithTimeout('/api/send-push', {
       method: 'POST',
+      timeoutMs: 12000,
+      retries: 1,
+      idempotencyKey,
       headers: {
         'Content-Type': 'application/json',
         Authorization: `Bearer ${params.idToken}`,

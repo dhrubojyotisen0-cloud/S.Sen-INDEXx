@@ -116,7 +116,7 @@ export async function sendWebPushBatch(input: {
   const title =
     typeof input.title === 'string' && input.title.trim()
       ? input.title.trim().slice(0, 120)
-      : 'APNA AUTO';
+      : 'Apna360';
   const body =
     typeof input.body === 'string' ? input.body.trim().slice(0, 240) : '';
   const url =
@@ -126,7 +126,7 @@ export async function sendWebPushBatch(input: {
   const tag =
     typeof input.tag === 'string' && input.tag.trim()
       ? input.tag.trim().slice(0, 80)
-      : `apna-auto-${Date.now()}`;
+      : `apna360-${Date.now()}`;
 
   const targets = normalizeSubscriptions(input.subscriptions).filter(
     (sub) => !sub.uid || sub.uid !== input.senderUid
@@ -143,7 +143,7 @@ export async function sendWebPushBatch(input: {
         sub.privacyMode
           ? {
               privacyMode: true,
-              title: 'APNA AUTO',
+              title: 'Apna360',
               body: '',
               url: './#home',
               tag,
