@@ -93,6 +93,13 @@ export function PendingUsersModal({
     if (!open) setConfirmRemoveUid(null);
   }, [open]);
 
+  // Close cleanly once every pending request has been handled
+  useEffect(() => {
+    if (open && pendingMembers.length === 0) {
+      onClose();
+    }
+  }, [open, pendingMembers.length, onClose]);
+
   const sortedPending = useMemo(() => {
     return [...pendingMembers].sort((a, b) => {
       const aTs = a.approvalRequestedAtMs || a.joinedAt || 0;
@@ -255,7 +262,7 @@ export function PendingUsersModal({
                         }
                         className="rounded-lg border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-2 py-1.5 text-xs font-medium text-slate-800 dark:text-slate-100 focus:outline-none focus:ring-2 focus:ring-lime-500/50 cursor-pointer"
                       >
-                        <option value="viewer">View Only</option>
+                        <option value="viewer">General (View Only)</option>
                         <option value="manager">Manager</option>
                         <option value="owner">Owner</option>
                       </select>
@@ -299,11 +306,12 @@ export function PendingUsersModal({
                         <button
                           type="button"
                           onClick={() => setConfirmRemoveUid(member.uid)}
-                          title="Remove permanently (data stays safe)"
-                          aria-label={`Remove ${member.displayName || 'user'}`}
-                          className="inline-flex h-7 w-7 items-center justify-center rounded-lg border border-rose-300/80 dark:border-rose-900/60 text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
+                          title="Reject request & remove user"
+                          aria-label={`Reject ${member.displayName || 'user'}`}
+                          className="inline-flex items-center gap-1 rounded-lg border border-rose-300/80 dark:border-rose-900/60 px-2.5 py-1.5 text-xs font-medium text-rose-600 dark:text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                         >
                           <Trash2 className="h-3.5 w-3.5" />
+                          <span>Reject</span>
                         </button>
                       )}
                     </div>

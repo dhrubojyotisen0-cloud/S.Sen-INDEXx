@@ -12,7 +12,6 @@ import {
   AlertTriangle,
   WifiOff,
   Lock,
-  Bell,
   UserPlus,
 } from 'lucide-react';
 import type {
@@ -55,7 +54,6 @@ interface DashboardViewProps {
   onTogglePrivacyMode?: () => void;
   pendingIncome?: PendingIncomeSubmission[];
   pendingMembers?: FleetMemberRecord[];
-  showApprovalBell?: boolean;
   offlinePendingCount?: number;
   onApprovePendingIncome?: (sub: PendingIncomeSubmission) => void;
   onRejectPendingIncome?: (id: string) => void;
@@ -95,7 +93,6 @@ export function DashboardView({
   onTogglePrivacyMode,
   pendingIncome = [],
   pendingMembers = [],
-  showApprovalBell = false,
   offlinePendingCount = 0,
   onApprovePendingIncome,
   onRejectPendingIncome,
@@ -304,14 +301,6 @@ export function DashboardView({
       statAlert: overdueMaint.length > 0 ? 'warn' : undefined,
     },
     {
-      id: 'due',
-      title: 'Due List',
-      stat:
-        isAdmin && pendingDues > 0
-          ? `${pendingDues} pending approval${pendingDues > 1 ? 's' : ''}`
-          : `${Object.keys(state.dr).length} active driver ledgers`,
-    },
-    {
       id: 'docs',
       title: 'mParivahan',
       stat: docStatLine,
@@ -322,6 +311,14 @@ export function DashboardView({
           ? 'warn'
           : undefined,
       spanFull: false,
+    },
+    {
+      id: 'due',
+      title: 'Due List',
+      stat:
+        isAdmin && pendingDues > 0
+          ? `${pendingDues} pending approval${pendingDues > 1 ? 's' : ''}`
+          : `${Object.keys(state.dr).length} active driver ledgers`,
     },
     ...(!isViewer
       ? [
@@ -382,36 +379,18 @@ export function DashboardView({
                   <span className="sr-only">Apna360</span>
                   <ApnaAutoWordmark onDark className="h-[21px] sm:h-[24px] w-auto" />
                 </h2>
-                {(showApprovalBell || pendingMembers.length > 0) && (
+                {pendingMembers.length > 0 && (
                   <button
                     type="button"
                     onClick={() => setPendingUsersOpen(true)}
-                    aria-label={
-                      pendingMembers.length > 0
-                        ? `${pendingMembers.length} pending access request${pendingMembers.length > 1 ? 's' : ''}`
-                        : 'Access requests (0 pending)'
-                    }
-                    title={
-                      pendingMembers.length > 0
-                        ? `${pendingMembers.length} new user${pendingMembers.length > 1 ? 's' : ''} waiting for approval — tap to review`
-                        : 'Access requests — no pending requests right now'
-                    }
-                    className={`relative inline-flex h-8 w-8 items-center justify-center rounded-xl border transition-all cursor-pointer shrink-0 ${
-                      pendingMembers.length > 0
-                        ? 'border-amber-300/75 bg-amber-400/20 text-amber-200 hover:bg-amber-400/35 hover:text-white shadow-[0_0_16px_rgba(251,191,36,0.35)]'
-                        : 'border-white/15 bg-white/[0.06] text-white/70 hover:bg-white/[0.12] hover:text-white'
-                    }`}
+                    aria-label={`${pendingMembers.length} pending access request${pendingMembers.length > 1 ? 's' : ''}`}
+                    title={`${pendingMembers.length} new user${pendingMembers.length > 1 ? 's' : ''} waiting for approval — tap to review`}
+                    className="relative inline-flex h-8 w-8 items-center justify-center rounded-xl border border-amber-300/75 bg-amber-400/20 text-amber-200 hover:bg-amber-400/35 hover:text-white shadow-[0_0_16px_rgba(251,191,36,0.35)] transition-all cursor-pointer shrink-0"
                   >
-                    {pendingMembers.length > 0 ? (
-                      <UserPlus className="h-4 w-4" />
-                    ) : (
-                      <Bell className="h-4 w-4" />
-                    )}
-                    {pendingMembers.length > 0 && (
-                      <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[10px] font-bold leading-none text-white ring-2 ring-[#11190c] tabular-nums">
-                        {pendingMembers.length > 99 ? '99+' : pendingMembers.length}
-                      </span>
-                    )}
+                    <UserPlus className="h-4 w-4" />
+                    <span className="absolute -top-1.5 -right-1.5 flex h-[18px] min-w-[18px] items-center justify-center rounded-full bg-rose-500 px-1 font-mono text-[10px] font-bold leading-none text-white ring-2 ring-[#11190c] tabular-nums">
+                      {pendingMembers.length > 99 ? '99+' : pendingMembers.length}
+                    </span>
                   </button>
                 )}
               </div>
@@ -676,7 +655,7 @@ export function DashboardView({
         })}
       </div>
 
-      {showApprovalBell || pendingMembers.length > 0 || pendingUsersOpen ? (
+      {pendingMembers.length > 0 || pendingUsersOpen ? (
         <PendingUsersModal
           open={pendingUsersOpen}
           onClose={() => setPendingUsersOpen(false)}

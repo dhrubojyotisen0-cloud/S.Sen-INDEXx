@@ -223,9 +223,9 @@ export function ViewerDashboardHero({
     };
   }, [activeVehicle, activeLog, state.inc, activeYm, yr, mo, monthShort, now]);
 
-  // Filter strictly non-income notifications for viewers
+  // Filter strictly non-income and non-admin notifications for viewers
   const viewerNotifications = useMemo(
-    () => notifications.filter((n) => n.kind !== 'income').slice(0, 5),
+    () => notifications.filter((n) => n.kind !== 'income' && n.kind !== 'admin').slice(0, 5),
     [notifications]
   );
 

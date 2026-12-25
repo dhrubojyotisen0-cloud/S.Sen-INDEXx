@@ -1401,6 +1401,12 @@ export default function App() {
         continue;
       }
 
+      // Admin & login-approval notifications are strictly for Admin / Manager only (never normal users)
+      if (n.kind === 'admin' && !isSuperAdmin && !realIsAdmin && !isManager) {
+        markDispatchedNotifId(n.id);
+        continue;
+      }
+
       markDispatchedNotifId(n.id);
       if (!notifPrefs.enabled) continue;
 
@@ -1441,7 +1447,7 @@ export default function App() {
         });
       }
     }
-  }, [cloudReady, notifications, notifPrefs.enabled, notifPrefs.sound, privacyMode, uid, isViewer]);
+  }, [cloudReady, notifications, notifPrefs.enabled, notifPrefs.sound, privacyMode, uid, isViewer, isSuperAdmin, realIsAdmin, isManager]);
 
   // Auto-dismiss live in-app toast banner
   useEffect(() => {
@@ -3158,6 +3164,17 @@ export default function App() {
     locked?: boolean;
   }[] = [
     { id: 'home', label: 'Dashboard', icon: LayoutDashboard, logoVariant: 'home' },
+    ...(!isViewer && (canAccessAdminPanel || isAdminCardLocked)
+      ? [
+          {
+            id: 'admin' as const,
+            label: 'Admin',
+            icon: ShieldCheck,
+            logoVariant: 'admin' as const,
+            locked: isAdminCardLocked,
+          },
+        ]
+      : []),
     ...(isViewer
       ? [{ id: 'vehicle' as const, label: 'Vehicle', icon: SteeringWheelIcon, logoVariant: 'vehicle' as const }]
       : []),
@@ -3165,26 +3182,12 @@ export default function App() {
       ? [{ id: 'inc' as const, label: 'Income', icon: LayoutDashboard, logoVariant: 'rev' as const }]
       : []),
     { id: 'mt', label: 'Maintenance', icon: LayoutDashboard, logoVariant: 'mt' },
-    { id: 'due', label: 'Due List', icon: LayoutDashboard, logoVariant: 'due' },
     { id: 'docs', label: 'mParivahan', icon: LayoutDashboard, logoVariant: 'docs' },
+    { id: 'due', label: 'Due List', icon: LayoutDashboard, logoVariant: 'due' },
     ...(!isViewer
       ? [
           { id: 'tracking' as const, label: 'Live Tracking', icon: MapPin, logoVariant: 'tracking' as const },
           { id: 'vehicle' as const, label: 'Vehicle', icon: SteeringWheelIcon, logoVariant: 'vehicle' as const },
-        ]
-      : []),
-    ...(canManageUsers
-      ? [{ id: 'users' as const, label: 'Users', icon: Users, logoVariant: 'users' as const }]
-      : []),
-    ...(!isViewer && (canAccessAdminPanel || isAdminCardLocked)
-      ? [
-          {
-            id: 'admin' as const,
-            label: 'Admin Panel',
-            icon: ShieldCheck,
-            logoVariant: 'admin' as const,
-            locked: isAdminCardLocked,
-          },
         ]
       : []),
   ];
@@ -3439,7 +3442,6 @@ export default function App() {
               onTogglePrivacyMode={togglePrivacyMode}
               pendingIncome={realIsAdmin ? pendingIncome : []}
               pendingMembers={isSuperAdmin ? pendingMembers : []}
-              showApprovalBell={isSuperAdmin}
               offlinePendingCount={offlineOutbox.length}
               onApprovePendingIncome={handleApprovePendingIncome}
               onRejectPendingIncome={handleRejectPendingIncome}
