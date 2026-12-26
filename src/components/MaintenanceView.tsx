@@ -1,8 +1,14 @@
 import React, { useMemo, useRef, useState } from 'react';
-import { Plus, Eye, AlertTriangle, CheckCircle2, ImagePlus, Trash2, RefreshCw, Search, X } from 'lucide-react';
+import { Plus, Paperclip, Trash2, Search, X } from 'lucide-react';
 import type { AppState, MaintenanceEntry } from '../types/fleet';
-import { formatCurrency, formatDateDisplay, getLocalDateStr, maskCurrency } from '../data/seed';
+import { formatCurrency, formatDateDisplay, getLocalDateStr } from '../data/seed';
 import { isSafeImageDataUrl } from '../utils/docStatus';
+import {
+  DEFAULT_MAINTENANCE_LIMIT_KM,
+  DEFAULT_MAINTENANCE_LIMIT_MONTHS,
+  evaluateMaintenanceEntry,
+  getMaintenanceAlerts,
+} from '../utils/maintenanceStatus';
 import { useDebouncedValue } from '../hooks/useDebouncedValue';
 import { usePagination } from '../hooks/usePagination';
 import { PaginationControls } from './PaginationControls';
@@ -22,7 +28,6 @@ interface MaintenanceViewProps {
 export function MaintenanceView({
   state,
   isAdmin,
-  privacyMode = false,
   onAddEntry,
   onUpdateEntry,
   onDeleteEntry,
@@ -30,14 +35,14 @@ export function MaintenanceView({
   onNotice,
 }: MaintenanceViewProps) {
   const [vehFilter, setVehFilter] = useState<string>('ALL');
-  const [statusFilter, setStatusFilter] = useState<'ALL' | 'OK' | 'OVERDUE'>('ALL');
   const [searchInput, setSearchInput] = useState('');
   const debouncedSearch = useDebouncedValue(searchInput.trim().toLowerCase(), 350);
   const [savingEntry, setSavingEntry] = useState(false);
   const [formOpen, setFormOpen] = useState(false);
   const [editIndex, setEditIndex] = useState<number | null>(null);
-  const [photoPreview, setPhotoPreview] = useState<string | null>(null);
-  const [attachRowIdx, setAttachRowIdx] = useState<number | null>(null);
+  const [editRowId, setEditRowId] = useState<string | null>(null);
+  const [photoPreview, setPhotoPreview] = useState<{ src: string; rowIdx: number | null; rowId?: string } | null>(null);
+  const attachTargetRef = useRef<{ idx: number; id?: string } | null>(null);
   const galleryInputRef = useRef<HTMLInputElement | null>(null);
   const quickAttachInputRef = useRef<HTMLInputElement | null>(null);
 
@@ -49,25 +54,49 @@ export function MaintenanceView({
     p: 0,
     c: 0,
     b: '',
-    l: 5000,
+    l: DEFAULT_MAINTENANCE_LIMIT_KM,
+    lm: DEFAULT_MAINTENANCE_LIMIT_MONTHS,
     g: '',
     k: 0,
     y: 'No',
     ph: '',
   });
 
+  const resolveRowIndex = (idx: number | null, id?: string | null): number => {
+    if (id) {
+      const found = state.mt.findIndex((r) => r.id === id);
+      if (found >= 0) return found;
+    }
+    return idx !== null && state.mt[idx] ? idx : -1;
+  };
+
+  const getPreviousCurrentKm = (vehicleName: string, onOrBeforeDate?: string): number => {
+    if (!vehicleName) return 0;
+    let best: MaintenanceEntry | null = null;
+    for (const r of state.mt) {
+      if (r.v !== vehicleName) continue;
+      if (onOrBeforeDate && r.d > onOrBeforeDate) continue;
+      if (!best || r.d > best.d || (r.d === best.d && r.c >= best.c)) {
+        best = r;
+      }
+    }
+    return best ? best.c : 0;
+  };
+
   const openNewForm = () => {
     if (!isAdmin) return;
     const defaultVeh = vehicles[0] || '';
-    const lastForVeh = [...state.mt].reverse().find((r) => r.v === defaultVeh);
+    const today = getLocalDateStr();
     setEditIndex(null);
+    setEditRowId(null);
     setFormState({
       v: defaultVeh,
-      d: getLocalDateStr(),
-      p: lastForVeh ? lastForVeh.c : 0,
+      d: today,
+      p: getPreviousCurrentKm(defaultVeh, today),
       c: 0,
       b: '',
-      l: 5000,
+      l: DEFAULT_MAINTENANCE_LIMIT_KM,
+      lm: DEFAULT_MAINTENANCE_LIMIT_MONTHS,
       g: '',
       k: 0,
       y: 'No',
@@ -77,22 +106,39 @@ export function MaintenanceView({
   };
 
   const openEditForm = (idx: number) => {
-    if (!isAdmin) return;
+    if (!isAdmin || !state.mt[idx]) return;
+    const existing = state.mt[idx];
     setEditIndex(idx);
-    setFormState({ ...state.mt[idx] });
+    setEditRowId(existing.id || null);
+    setFormState({
+      ...existing,
+      l: existing.l || DEFAULT_MAINTENANCE_LIMIT_KM,
+      lm: existing.lm || DEFAULT_MAINTENANCE_LIMIT_MONTHS,
+    });
     setFormOpen(true);
   };
 
   const handleVehicleChange = (newVeh: string) => {
     if (editIndex === null) {
-      const lastForVeh = [...state.mt].reverse().find((r) => r.v === newVeh);
       setFormState((prev) => ({
         ...prev,
         v: newVeh,
-        p: lastForVeh ? lastForVeh.c : 0,
+        p: getPreviousCurrentKm(newVeh, prev.d),
       }));
     } else {
       setFormState((prev) => ({ ...prev, v: newVeh }));
+    }
+  };
+
+  const handleDateChange = (newDate: string) => {
+    if (editIndex === null) {
+      setFormState((prev) => ({
+        ...prev,
+        d: newDate,
+        p: getPreviousCurrentKm(prev.v, newDate),
+      }));
+    } else {
+      setFormState((prev) => ({ ...prev, d: newDate }));
     }
   };
 
@@ -100,30 +146,48 @@ export function MaintenanceView({
     const img = new Image();
     const url = URL.createObjectURL(file);
     img.onload = () => {
-      const scale = Math.min(1, 640 / img.width);
-      const canvas = document.createElement('canvas');
-      canvas.width = Math.max(1, Math.round(img.width * scale));
-      canvas.height = Math.max(1, Math.round(img.height * scale));
-      const ctx = canvas.getContext('2d');
-      if (ctx) {
+      try {
+        if (!img.width || !img.height) {
+          throw new Error('Invalid image');
+        }
+        const scale = Math.min(1, 640 / img.width);
+        const canvas = document.createElement('canvas');
+        canvas.width = Math.max(1, Math.round(img.width * scale));
+        canvas.height = Math.max(1, Math.round(img.height * scale));
+        const ctx = canvas.getContext('2d');
+        if (!ctx) {
+          onNotice('Could not process image. Please try another photo.');
+          return;
+        }
         ctx.drawImage(img, 0, 0, canvas.width, canvas.height);
         let out = canvas.toDataURL('image/jpeg', 0.68);
         for (const q of [0.54, 0.42, 0.32]) {
           if (out.length <= 165000) break;
           out = canvas.toDataURL('image/jpeg', q);
         }
-        onDone(out);
+        if (isSafeImageDataUrl(out)) {
+          onDone(out);
+        } else {
+          onNotice('Selected image could not be saved. Please try another.');
+        }
+      } catch {
+        onNotice('Could not process image. Please try another photo.');
+      } finally {
+        URL.revokeObjectURL(url);
       }
-      URL.revokeObjectURL(url);
     };
     img.onerror = () => {
       URL.revokeObjectURL(url);
       const reader = new FileReader();
       reader.onload = () => {
-        if (typeof reader.result === 'string' && reader.result.length <= 190000) {
+        if (
+          typeof reader.result === 'string' &&
+          reader.result.length <= 190000 &&
+          isSafeImageDataUrl(reader.result)
+        ) {
           onDone(reader.result);
         } else {
-          onNotice('Selected image is too large. Please pick a smaller image.');
+          onNotice('Selected image is too large or unsupported. Please pick a smaller image.');
         }
       };
       reader.readAsDataURL(file);
@@ -135,10 +199,10 @@ export function MaintenanceView({
     if (!isAdmin) return;
     const inputEl = e.currentTarget;
     const file = inputEl.files?.[0];
+    inputEl.value = '';
     if (!file) return;
     compressImageFile(file, (dataUrl) => {
       setFormState((prev) => ({ ...prev, ph: dataUrl }));
-      inputEl.value = '';
     });
   };
 
@@ -146,15 +210,22 @@ export function MaintenanceView({
     if (!isAdmin) return;
     const inputEl = e.currentTarget;
     const file = inputEl.files?.[0];
-    const targetIdx = attachRowIdx;
-    if (!file || targetIdx === null || !state.mt[targetIdx]) {
-      inputEl.value = '';
-      return;
-    }
+    const target = attachTargetRef.current;
+    attachTargetRef.current = null;
+    inputEl.value = '';
+    if (!file || !target) return;
     compressImageFile(file, (dataUrl) => {
-      onUpdateEntry(targetIdx, { ...state.mt[targetIdx], ph: dataUrl });
-      setAttachRowIdx(null);
-      inputEl.value = '';
+      const resolvedIdx = resolveRowIndex(target.idx, target.id);
+      if (resolvedIdx < 0 || !state.mt[resolvedIdx]) {
+        onNotice('This maintenance row was updated or removed. Please try again.');
+        return;
+      }
+      onUpdateEntry(resolvedIdx, { ...state.mt[resolvedIdx], ph: dataUrl });
+      setPhotoPreview((prev) =>
+        prev && (prev.rowId && target.id ? prev.rowId === target.id : prev.rowIdx === resolvedIdx)
+          ? { src: dataUrl, rowIdx: resolvedIdx, rowId: state.mt[resolvedIdx].id }
+          : prev
+      );
     });
   };
 
@@ -169,47 +240,71 @@ export function MaintenanceView({
       onNotice('Enter a valid date and Current KM.');
       return;
     }
-    if (Number(formState.c) < Number(formState.p)) {
-      onNotice('Current KM cannot be less than Past KM.');
+    const autoPastKm =
+      editIndex === null ? getPreviousCurrentKm(formState.v, formState.d) : Math.max(0, Number(formState.p) || 0);
+    if (Number(formState.c) < autoPastKm) {
+      onNotice(`Current KM cannot be less than previous reading (${formatCurrency(autoPastKm)} km).`);
       return;
     }
     setSavingEntry(true);
     const cleanEntry: MaintenanceEntry = {
       ...formState,
-      p: Math.max(0, Number(formState.p) || 0),
-      c: Math.max(0, Number(formState.c) || 0),
-      l: Math.max(100, Number(formState.l) || 5000),
-      k: Math.max(0, Number(formState.k) || 0),
+      b: formState.b.trim(),
+      g: formState.g.trim(),
+      p: Math.max(0, Math.round(autoPastKm)),
+      c: Math.max(0, Math.round(Number(formState.c) || 0)),
+      l: Math.max(100, Math.min(1000000, Math.round(Number(formState.l) || DEFAULT_MAINTENANCE_LIMIT_KM))),
+      lm: Math.max(1, Math.min(60, Math.round(Number(formState.lm) || DEFAULT_MAINTENANCE_LIMIT_MONTHS))),
+      k: Math.max(0, Math.round(Number(formState.k) || 0)),
       ph: isSafeImageDataUrl(formState.ph) ? formState.ph : '',
     };
     if (editIndex !== null) {
-      onUpdateEntry(editIndex, cleanEntry);
+      const resolvedIdx = resolveRowIndex(editIndex, editRowId);
+      if (resolvedIdx < 0) {
+        onNotice('This maintenance entry was already removed.');
+        setSavingEntry(false);
+        setFormOpen(false);
+        return;
+      }
+      onUpdateEntry(resolvedIdx, cleanEntry);
     } else {
       onAddEntry(cleanEntry);
     }
     setFormOpen(false);
+    setEditIndex(null);
+    setEditRowId(null);
     window.setTimeout(() => setSavingEntry(false), 600);
   };
+
+  const maintAlerts = useMemo(() => getMaintenanceAlerts(state.mt), [state.mt]);
+
+  const formPreviewEval = useMemo(
+    () =>
+      evaluateMaintenanceEntry({
+        ...formState,
+        c: Number(formState.c) || 0,
+        l: Number(formState.l) || DEFAULT_MAINTENANCE_LIMIT_KM,
+        lm: Number(formState.lm) || DEFAULT_MAINTENANCE_LIMIT_MONTHS,
+      }),
+    [formState]
+  );
 
   const filteredRows = useMemo(() => {
     return state.mt
       .map((row, idx) => ({ row, idx }))
       .filter(({ row }) => {
         if (vehFilter !== 'ALL' && row.v !== vehFilter) return false;
-        const left = row.l - (row.c - row.p);
-        if (statusFilter === 'OVERDUE' && left >= 0) return false;
-        if (statusFilter === 'OK' && left < 0) return false;
         if (debouncedSearch) {
-          const hay = `${row.v} ${row.d} ${row.b} ${row.g} ${row.k}`.toLowerCase();
+          const hay = `${row.v} ${row.d} ${row.b} ${row.g}`.toLowerCase();
           if (!hay.includes(debouncedSearch)) return false;
         }
         return true;
       });
-  }, [state.mt, vehFilter, statusFilter, debouncedSearch]);
+  }, [state.mt, vehFilter, debouncedSearch]);
 
   const pagination = usePagination(filteredRows, {
     initialPageSize: 25,
-    resetKey: `${vehFilter}|${statusFilter}|${debouncedSearch}`,
+    resetKey: `${vehFilter}|${debouncedSearch}`,
   });
 
   return (
@@ -230,29 +325,6 @@ export function MaintenanceView({
                 }`}
               >
                 {v === 'ALL' ? 'All Vehicles' : v}
-              </button>
-            ))}
-          </div>
-
-          <div className="flex items-center gap-1 rounded-xl border border-lime-300/20 bg-black/30 p-1 backdrop-blur-sm">
-            {(
-              [
-                { id: 'ALL', label: 'All Status' },
-                { id: 'OK', label: 'OK' },
-                { id: 'OVERDUE', label: 'Overdue' },
-              ] as const
-            ).map((s) => (
-              <button
-                key={s.id}
-                type="button"
-                onClick={() => setStatusFilter(s.id)}
-                className={`px-3 py-1.5 text-xs font-semibold rounded-lg transition-colors whitespace-nowrap shrink-0 cursor-pointer ${
-                  statusFilter === s.id
-                    ? 'bg-lime-300 text-[#0c1206] shadow-sm'
-                    : 'text-lime-100/80 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                {s.label}
               </button>
             ))}
           </div>
@@ -321,13 +393,9 @@ export function MaintenanceView({
                   <th className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">Current KM</th>
                   <th className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">Driven</th>
                   <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">Oil Brand</th>
-                  <th className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">Limit</th>
-                  <th className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">Left / Over</th>
-                  <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">Status</th>
                   <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">Garage</th>
-                  <th className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">Cost</th>
-                  <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">Changed?</th>
-                  <th className="py-2.5 px-3 text-center font-semibold whitespace-nowrap">Photo</th>
+                  <th className="py-2.5 px-3 text-left font-semibold whitespace-nowrap">Filter</th>
+                  <th className="py-2.5 px-3 text-center font-semibold whitespace-nowrap">Attachment</th>
                   {isAdmin && (
                     <th className="py-2.5 px-3 text-right font-semibold whitespace-nowrap">Admin</th>
                   )}
@@ -336,16 +404,47 @@ export function MaintenanceView({
               <tbody className="divide-y divide-slate-100 dark:divide-slate-800">
                 {pagination.items.map(({ row, idx }) => {
                   const driven = row.c - row.p;
-                  const left = row.l - driven;
-                  const overdue = left < 0;
+                  const latestForVeh = maintAlerts.latestByVehicleKey.get(row.v);
+                  const isLatestRow = Boolean(
+                    latestForVeh &&
+                      (row.id && latestForVeh.id
+                        ? row.id === latestForVeh.id
+                        : row.d === latestForVeh.d && row.c === latestForVeh.c)
+                  );
+                  const latestEval = isLatestRow ? maintAlerts.byVehicle.get(row.v) : null;
+                  const rowStatus = latestEval?.status ?? 'ok';
 
                   return (
                     <tr
-                      key={`${row.v}-${row.d}-${idx}`}
+                      key={row.id || `${row.v}-${row.d}-${idx}`}
+                      title={
+                        latestEval && rowStatus !== 'ok'
+                          ? `${latestEval.label} · ${latestEval.detail}`
+                          : undefined
+                      }
                       className="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"
                     >
                       <td className="py-2.5 px-3 font-mono font-semibold text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                        {row.v}
+                        <span className="inline-flex items-center gap-1.5">
+                          <span>{row.v}</span>
+                          {rowStatus === 'overdue' && (
+                            <span
+                              className="relative flex h-2 w-2 shrink-0"
+                              title={latestEval?.label}
+                              aria-label={latestEval?.label}
+                            >
+                              <span className="absolute inline-flex h-full w-full animate-ping rounded-full bg-red-500 opacity-75" />
+                              <span className="relative inline-flex h-2 w-2 rounded-full bg-red-500" />
+                            </span>
+                          )}
+                          {rowStatus === 'soon' && (
+                            <span
+                              className="inline-block h-2 w-2 rounded-full bg-amber-400 shrink-0"
+                              title={latestEval?.label}
+                              aria-label={latestEval?.label}
+                            />
+                          )}
+                        </span>
                       </td>
                       <td className="py-2.5 px-3 font-mono tabular-nums text-slate-600 dark:text-slate-300 whitespace-nowrap">
                         {formatDateDisplay(row.d)}
@@ -362,36 +461,8 @@ export function MaintenanceView({
                       <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {row.b || '—'}
                       </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-600 dark:text-slate-400 whitespace-nowrap">
-                        {formatCurrency(row.l)}
-                      </td>
-                      <td
-                        className={`py-2.5 px-3 text-right font-mono tabular-nums font-semibold whitespace-nowrap ${
-                          overdue
-                            ? 'text-red-600 dark:text-red-400'
-                            : 'text-slate-800 dark:text-slate-200'
-                        }`}
-                      >
-                        {formatCurrency(left)}
-                      </td>
-                      <td className="py-2.5 px-3 whitespace-nowrap">
-                        {overdue ? (
-                          <span className="inline-flex items-center gap-1 text-red-600 dark:text-red-400 font-semibold">
-                            <AlertTriangle className="h-3.5 w-3.5" />
-                            OVERDUE
-                          </span>
-                        ) : (
-                          <span className="inline-flex items-center gap-1 text-emerald-600 dark:text-emerald-400 font-semibold">
-                            <CheckCircle2 className="h-3.5 w-3.5" />
-                            OK
-                          </span>
-                        )}
-                      </td>
                       <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {row.g || '—'}
-                      </td>
-                      <td className="py-2.5 px-3 text-right font-mono tabular-nums text-slate-900 dark:text-slate-100 whitespace-nowrap">
-                        {privacyMode ? maskCurrency(row.k) : `Rs ${formatCurrency(row.k)}`}
                       </td>
                       <td className="py-2.5 px-3 text-slate-700 dark:text-slate-300 whitespace-nowrap">
                         {row.y}
@@ -400,45 +471,38 @@ export function MaintenanceView({
                         {isSafeImageDataUrl(row.ph) ? (
                           <button
                             type="button"
-                            onClick={() => setPhotoPreview(row.ph!)}
-                            className="inline-flex items-center gap-1 text-lime-700 dark:text-lime-300 hover:underline font-medium"
+                            onClick={() => setPhotoPreview({ src: row.ph!, rowIdx: idx, rowId: row.id })}
+                            title="View attachment"
+                            aria-label="View attachment"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-lime-400 hover:bg-emerald-500/25 transition-colors cursor-pointer"
                           >
-                            <Eye className="h-3.5 w-3.5" />
-                            <span>View</span>
+                            <Paperclip className="h-4 w-4 -rotate-45" />
                           </button>
                         ) : isAdmin ? (
                           <button
                             type="button"
                             onClick={() => {
-                              setAttachRowIdx(idx);
+                              attachTargetRef.current = { idx, id: row.id };
                               quickAttachInputRef.current?.click();
                             }}
-                            className="inline-flex items-center gap-1 text-lime-700 dark:text-lime-300 hover:underline font-medium"
+                            title="Attach"
+                            aria-label="Add attachment"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-slate-300/80 dark:border-slate-700 text-slate-600 dark:text-slate-300 hover:text-emerald-700 dark:hover:text-lime-300 hover:border-emerald-500/40 hover:bg-emerald-500/10 transition-colors cursor-pointer"
                           >
-                            <ImagePlus className="h-3.5 w-3.5" />
-                            <span>Attach</span>
+                            <Paperclip className="h-4 w-4 -rotate-45" />
                           </button>
                         ) : (
                           <span className="text-slate-400">—</span>
                         )}
                       </td>
                       {isAdmin && (
-                        <td className="py-2.5 px-3 text-right whitespace-nowrap space-x-2">
+                        <td className="py-2.5 px-3 text-right whitespace-nowrap">
                           <button
                             type="button"
                             onClick={() => openEditForm(idx)}
-                            className="text-lime-700 dark:text-lime-300 hover:underline font-medium"
+                            className="text-lime-700 dark:text-lime-300 hover:underline font-medium cursor-pointer"
                           >
                             Edit
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() =>
-                              onConfirm('Delete this maintenance entry?', () => onDeleteEntry(idx))
-                            }
-                            className="text-red-600 dark:text-red-400 hover:underline font-medium"
-                          >
-                            Delete
                           </button>
                         </td>
                       )}
@@ -458,7 +522,7 @@ export function MaintenanceView({
           label="service logs"
         />
         <div className="px-4 py-2.5 border-t border-slate-100 dark:border-slate-800 text-xs text-slate-500 dark:text-slate-400">
-          Changes are saved directly and notify the Owner automatically.
+          Changes are saved directly and notify everyone automatically.
         </div>
       </div>
 
@@ -473,14 +537,17 @@ export function MaintenanceView({
           <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                Vehicle (last 4 digits)
+                Vehicle
               </label>
               <select
                 value={formState.v}
                 onChange={(e) => handleVehicleChange(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
               >
-                {vehicles.map((v) => (
+                {[
+                  ...vehicles,
+                  ...(formState.v && !vehicles.includes(formState.v) ? [formState.v] : []),
+                ].map((v) => (
                   <option key={v} value={v}>
                     {v}
                   </option>
@@ -494,38 +561,26 @@ export function MaintenanceView({
               <input
                 type="date"
                 value={formState.d}
-                onChange={(e) => setFormState({ ...formState, d: e.target.value })}
+                onChange={(e) => handleDateChange(e.target.value)}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
             </div>
           </div>
 
           <div className="grid grid-cols-2 gap-3">
-            <div>
-              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                Past KM
-              </label>
-              <input
-                type="number"
-                value={formState.p || ''}
-                onChange={(e) => setFormState({ ...formState, p: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-              />
-            </div>
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
                 Current KM
               </label>
               <input
                 type="number"
+                min={0}
+                inputMode="numeric"
                 value={formState.c || ''}
                 onChange={(e) => setFormState({ ...formState, c: Number(e.target.value) })}
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
               />
             </div>
-          </div>
-
-          <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
                 Oil Brand
@@ -537,20 +592,61 @@ export function MaintenanceView({
                 className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm text-slate-900 dark:text-slate-100"
               />
             </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                Next Limit (KM)
-              </label>
-              <input
-                type="number"
-                value={formState.l || ''}
-                onChange={(e) => setFormState({ ...formState, l: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-              />
-            </div>
           </div>
 
-          <div className="grid grid-cols-3 gap-3">
+          <div className="space-y-1.5">
+            <div className="grid grid-cols-2 gap-3">
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Next Limit (KM)
+                </label>
+                <input
+                  type="number"
+                  min={100}
+                  max={1000000}
+                  inputMode="numeric"
+                  value={formState.l || ''}
+                  onChange={(e) => setFormState({ ...formState, l: Number(e.target.value) })}
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+              <div>
+                <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
+                  Next Limit (Months)
+                </label>
+                <input
+                  type="number"
+                  min={1}
+                  max={60}
+                  inputMode="numeric"
+                  value={formState.lm ?? DEFAULT_MAINTENANCE_LIMIT_MONTHS}
+                  onChange={(e) =>
+                    setFormState({ ...formState, lm: Number(e.target.value) })
+                  }
+                  className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
+                />
+              </div>
+            </div>
+            {formPreviewEval.nextDueDate && (
+              <p
+                className={`text-[11px] font-medium px-2.5 py-1.5 rounded-lg border ${
+                  formPreviewEval.status === 'overdue'
+                    ? 'border-red-500/40 bg-red-500/12 text-red-700 dark:text-red-300'
+                    : formPreviewEval.status === 'soon'
+                      ? 'border-amber-400/55 bg-amber-400/15 text-amber-800 dark:text-amber-300'
+                      : 'border-emerald-500/25 bg-emerald-500/10 text-emerald-700 dark:text-lime-300'
+                }`}
+              >
+                Alert at{' '}
+                {formState.c > 0
+                  ? `${formatCurrency(formPreviewEval.nextDueKm)} km OR `
+                  : `${formatCurrency(formPreviewEval.limitKm)} km OR `}
+                {formPreviewEval.nextDueDateLabel} (yellow 7 days before)
+              </p>
+            )}
+          </div>
+
+          <div className="grid grid-cols-2 gap-3">
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
                 Garage
@@ -564,18 +660,7 @@ export function MaintenanceView({
             </div>
             <div>
               <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                Cost (Rs)
-              </label>
-              <input
-                type="number"
-                value={formState.k || ''}
-                onChange={(e) => setFormState({ ...formState, k: Number(e.target.value) })}
-                className="w-full rounded-lg border border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-3 py-2 text-sm font-mono text-slate-900 dark:text-slate-100"
-              />
-            </div>
-            <div>
-              <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1">
-                Oil Changed?
+                Filter
               </label>
               <select
                 value={formState.y}
@@ -590,10 +675,7 @@ export function MaintenanceView({
             </div>
           </div>
 
-          <div>
-            <label className="block text-xs font-medium text-slate-500 dark:text-slate-400 mb-1.5">
-              Odometer / Document Photo
-            </label>
+          <div className="flex items-center justify-between gap-3 pt-1">
             <input
               ref={galleryInputRef}
               type="file"
@@ -602,28 +684,37 @@ export function MaintenanceView({
               className="sr-only"
             />
             {isSafeImageDataUrl(formState.ph) ? (
-              <div className="rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2.5 space-y-2.5">
-                <img
-                  src={formState.ph}
-                  alt="Selected odometer or document"
-                  className="w-full max-h-44 object-contain rounded-md bg-slate-100 dark:bg-slate-900"
-                />
-                <div className="flex items-center justify-between gap-2 text-xs">
+              <div className="w-full rounded-lg border border-slate-200 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 p-2.5 flex items-center gap-3">
+                <button
+                  type="button"
+                  onClick={() => setPhotoPreview({ src: formState.ph, rowIdx: null })}
+                  aria-label="View attachment"
+                  className="shrink-0 rounded-md overflow-hidden border border-slate-200 dark:border-slate-800 cursor-pointer"
+                >
+                  <img
+                    src={formState.ph}
+                    alt="Attached file preview"
+                    className="h-14 w-14 object-cover bg-slate-100 dark:bg-slate-900"
+                  />
+                </button>
+                <div className="flex-1 flex items-center justify-end gap-1.5">
                   <button
                     type="button"
                     onClick={() => galleryInputRef.current?.click()}
-                    className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 dark:border-slate-700 bg-white dark:bg-slate-900 px-3 py-1.5 font-medium text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
+                    title="Change attachment"
+                    aria-label="Change attachment"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-lime-400 hover:bg-emerald-500/25 cursor-pointer"
                   >
-                    <RefreshCw className="h-3.5 w-3.5" />
-                    <span>Change from Gallery</span>
+                    <Paperclip className="h-4 w-4 -rotate-45" />
                   </button>
                   <button
                     type="button"
                     onClick={() => setFormState((prev) => ({ ...prev, ph: '' }))}
-                    className="inline-flex items-center gap-1 rounded-md px-2.5 py-1.5 font-medium text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40"
+                    title="Remove"
+                    aria-label="Remove attachment"
+                    className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-red-300/70 dark:border-red-900/60 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
                   >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>Remove</span>
+                    <Trash2 className="h-4 w-4" />
                   </button>
                 </div>
               </div>
@@ -631,46 +722,115 @@ export function MaintenanceView({
               <button
                 type="button"
                 onClick={() => galleryInputRef.current?.click()}
-                className="w-full flex items-center justify-center gap-2 rounded-lg border border-dashed border-slate-300 dark:border-slate-700 bg-slate-50 dark:bg-slate-950 px-4 py-3.5 text-sm font-medium text-lime-700 dark:text-lime-300 hover:bg-slate-100 dark:hover:bg-slate-900 transition-colors"
+                title="Attach"
+                aria-label="Add attachment"
+                className="inline-flex h-11 w-11 items-center justify-center rounded-xl border border-dashed border-slate-300 dark:border-slate-600 bg-slate-50 dark:bg-slate-950 text-slate-600 dark:text-slate-300 hover:bg-emerald-500/10 hover:border-emerald-500/50 hover:text-emerald-700 dark:hover:text-lime-300 transition-colors cursor-pointer"
               >
-                <ImagePlus className="h-4 w-4 shrink-0" />
-                <span>Open Gallery &amp; Attach Photo</span>
+                <Paperclip className="h-5 w-5 -rotate-45" />
               </button>
             )}
           </div>
 
-          <div className="flex justify-end gap-2 pt-2">
-            <button
-              type="button"
-              onClick={() => setFormOpen(false)}
-              className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800"
-            >
-              Cancel
-            </button>
-            <button
-              type="submit"
-              disabled={savingEntry}
-              className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] disabled:opacity-60 cursor-pointer"
-            >
-              {savingEntry ? 'Saving…' : 'Save'}
-            </button>
+          <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
+            <div>
+              {editIndex !== null && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    const resolvedIdx = resolveRowIndex(editIndex, editRowId);
+                    if (resolvedIdx < 0) {
+                      onNotice('This maintenance entry was already removed.');
+                      setFormOpen(false);
+                      return;
+                    }
+                    onConfirm('Delete this maintenance entry?', () => {
+                      onDeleteEntry(resolvedIdx);
+                      setFormOpen(false);
+                      setEditIndex(null);
+                      setEditRowId(null);
+                    });
+                  }}
+                  className="px-3.5 py-2 text-sm font-semibold rounded-lg border border-red-500/45 bg-red-500/12 text-red-600 dark:text-red-400 hover:bg-red-500/20 transition-colors cursor-pointer"
+                >
+                  Delete Status
+                </button>
+              )}
+            </div>
+            <div className="flex items-center gap-2">
+              <button
+                type="button"
+                onClick={() => setFormOpen(false)}
+                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={savingEntry}
+                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] disabled:opacity-60 cursor-pointer"
+              >
+                {savingEntry ? 'Saving…' : 'Save'}
+              </button>
+            </div>
           </div>
         </form>
       </Modal>
 
-      {/* Odometer Photo Lightbox */}
+      {/* Attachment Preview Lightbox */}
       <Modal
         open={Boolean(photoPreview)}
         onClose={() => setPhotoPreview(null)}
-        title="Odometer Photo"
+        title="Preview"
         maxWidthClass="max-w-lg"
       >
-        {photoPreview && isSafeImageDataUrl(photoPreview) && (
-          <img
-            src={photoPreview}
-            alt="Vehicle odometer"
-            className="w-full rounded-lg border border-slate-200 dark:border-slate-800"
-          />
+        {photoPreview && isSafeImageDataUrl(photoPreview.src) && (
+          <div className="space-y-3">
+            <img
+              src={photoPreview.src}
+              alt="Attachment preview"
+              className="w-full rounded-lg border border-slate-200 dark:border-slate-800"
+            />
+            {isAdmin &&
+              photoPreview.rowIdx !== null &&
+              resolveRowIndex(photoPreview.rowIdx, photoPreview.rowId) >= 0 && (
+              <div className="flex items-center justify-end gap-2">
+                <button
+                  type="button"
+                  onClick={() => {
+                    const resolvedIdx = resolveRowIndex(photoPreview.rowIdx, photoPreview.rowId);
+                    if (resolvedIdx >= 0) {
+                      attachTargetRef.current = {
+                        idx: resolvedIdx,
+                        id: state.mt[resolvedIdx]?.id,
+                      };
+                      quickAttachInputRef.current?.click();
+                    }
+                  }}
+                  title="Change attachment"
+                  aria-label="Change attachment"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-lime-400 hover:bg-emerald-500/25 cursor-pointer"
+                >
+                  <Paperclip className="h-4 w-4 -rotate-45" />
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    const resolvedIdx = resolveRowIndex(photoPreview.rowIdx, photoPreview.rowId);
+                    if (resolvedIdx < 0 || !state.mt[resolvedIdx]) return;
+                    onConfirm('Remove this attachment?', () => {
+                      onUpdateEntry(resolvedIdx, { ...state.mt[resolvedIdx], ph: '' });
+                      setPhotoPreview(null);
+                    });
+                  }}
+                  title="Remove"
+                  aria-label="Remove attachment"
+                  className="inline-flex h-9 w-9 items-center justify-center rounded-lg border border-red-300/80 dark:border-red-900/70 text-red-600 dark:text-red-400 hover:bg-red-50 dark:hover:bg-red-950/40 cursor-pointer"
+                >
+                  <Trash2 className="h-4 w-4" />
+                </button>
+              </div>
+            )}
+          </div>
         )}
       </Modal>
       {/* Hidden Gallery Input for 1-Tap Row Attach */}

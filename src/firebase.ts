@@ -4,6 +4,7 @@ import {
   getAuth,
   GoogleAuthProvider,
   OAuthProvider,
+  onAuthStateChanged,
   setPersistence,
   type User,
 } from 'firebase/auth';
@@ -20,8 +21,20 @@ import firebaseConfig from '../firebase-applet-config.json';
 
 const app = initializeApp(firebaseConfig);
 
-// Enable IndexedDB persistence so repeat app opens render cached data immediately
+function isEmbeddedFrame(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    return window.self !== window.top;
+  } catch {
+    return true;
+  }
+}
+
+// Enable IndexedDB persistence so repeat app opens render cached data immediately.
+// Inside cross-origin preview iframes, force HTTP long polling so WebChannel streaming
+// does not stall for 10 seconds before falling back offline.
 function createDb(): Firestore {
+  const embedded = isEmbeddedFrame();
   try {
     return initializeFirestore(
       app,
@@ -29,6 +42,9 @@ function createDb(): Firestore {
         localCache: persistentLocalCache({
           tabManager: persistentMultipleTabManager(),
         }),
+        ...(embedded
+          ? { experimentalForceLongPolling: true }
+          : { experimentalAutoDetectLongPolling: true }),
       },
       firebaseConfig.firestoreDatabaseId
     );
@@ -88,19 +104,29 @@ export function isVerifiedAdminUser(user: User | null | undefined): boolean {
 }
 
 export async function testConnection(): Promise<void> {
+  if (typeof navigator !== 'undefined' && navigator.onLine === false) return;
   try {
     await getDocFromServer(doc(db, 'test', 'connection'));
   } catch (error) {
-    if (error instanceof Error && error.message.includes('the client is offline')) {
-      console.error('Please check your Firebase configuration.');
+    if (
+      typeof navigator !== 'undefined' &&
+      navigator.onLine !== false &&
+      error instanceof Error &&
+      error.message.includes('the client is offline')
+    ) {
+      console.warn('Firestore connection check deferred: client is temporarily offline.');
     }
   }
 }
 
 if (typeof window !== 'undefined') {
-  window.setTimeout(() => {
+  let didProbeConnection = false;
+  const unsubProbe = onAuthStateChanged(auth, (u) => {
+    if (!u || didProbeConnection) return;
+    didProbeConnection = true;
+    unsubProbe();
     void testConnection();
-  }, 2500);
+  });
 }
 
 export enum OperationType {

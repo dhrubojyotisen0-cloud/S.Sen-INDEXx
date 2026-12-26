@@ -198,7 +198,7 @@ service cloud.firestore {
           'id', 'fleetId', 'v', 'd', 'p', 'c', 'b', 'l', 'g', 'k', 'y', 'ph', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.keys().hasOnly([
-          'id', 'fleetId', 'v', 'd', 'p', 'c', 'b', 'l', 'g', 'k', 'y', 'ph', 'createdBy', 'createdAt', 'updatedAt'
+          'id', 'fleetId', 'v', 'd', 'p', 'c', 'b', 'l', 'lm', 'g', 'k', 'y', 'ph', 'createdBy', 'createdAt', 'updatedAt'
         ]) &&
         data.id is string && data.id == entryId && data.id.size() <= 128 &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
@@ -208,6 +208,7 @@ service cloud.firestore {
         data.c is number && data.c >= 0 && data.c <= 10000000 &&
         data.b is string && data.b.size() <= 80 &&
         data.l is number && data.l >= 0 && data.l <= 1000000 &&
+        (!('lm' in data) || (data.lm is number && data.lm >= 1 && data.lm <= 60)) &&
         data.g is string && data.g.size() <= 80 &&
         data.k is number && data.k >= 0 && data.k <= 10000000 &&
         data.y in ['Yes', 'No'] &&
@@ -310,7 +311,7 @@ service cloud.firestore {
         ]) &&
         data.id is string && data.id == notifId && data.id.size() <= 128 &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
-        data.kind is string && data.kind in ['income', 'due', 'maintenance', 'docs', 'admin'] &&
+        data.kind is string && data.kind in ['income', 'due', 'maintenance', 'docs', 'vehicle', 'admin'] &&
         data.title is string && data.title.size() >= 1 && data.title.size() <= 120 &&
         data.body is string && data.body.size() >= 1 && data.body.size() <= 240 &&
         data.actorUid is string && data.actorUid == request.auth.uid && data.actorUid.size() >= 1 && data.actorUid.size() <= 128 &&
@@ -597,7 +598,7 @@ service cloud.firestore {
           incoming().createdAt == existing().createdAt &&
           incoming().updatedAt == request.time &&
           incoming().diff(existing()).affectedKeys().hasOnly([
-            'v', 'd', 'p', 'c', 'b', 'l', 'g', 'k', 'y', 'ph', 'updatedAt'
+            'v', 'd', 'p', 'c', 'b', 'l', 'lm', 'g', 'k', 'y', 'ph', 'updatedAt'
           ]);
         allow delete: if isVerifiedUser() && isValidId(fleetId) && isValidId(entryId) && isManagerOrAdmin(fleetId);
       }

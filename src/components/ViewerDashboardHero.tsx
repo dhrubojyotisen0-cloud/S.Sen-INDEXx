@@ -275,10 +275,19 @@ export function ViewerDashboardHero({
             ? 'Maintenance Alert'
             : n.kind === 'due'
             ? 'Due Update'
+            : n.kind === 'vehicle'
+            ? 'Vehicle Update'
             : 'Notification',
         title: n.title,
         subtitle: n.body || 'Tap to view latest details',
-        tone: n.kind === 'docs' ? 'amber' : n.kind === 'maintenance' ? 'amber' : 'neutral',
+        tone:
+          n.kind === 'docs'
+            ? 'amber'
+            : n.kind === 'maintenance'
+            ? 'amber'
+            : n.kind === 'vehicle'
+            ? 'green'
+            : 'neutral',
         icon: 'bell',
         onClickPage:
           n.kind === 'docs'

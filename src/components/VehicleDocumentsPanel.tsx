@@ -1,14 +1,13 @@
 import React, { useMemo, useRef, useState } from 'react';
 import {
   Car,
-  ImagePlus,
+  Paperclip,
   Loader2,
   AlertTriangle,
   CheckCircle2,
   XCircle,
   Search,
   X,
-  Maximize2,
   Pencil,
   Trash2,
   Plus,
@@ -18,7 +17,6 @@ import {
   Clock,
   ShieldCheck,
   ShieldAlert,
-  Eye,
   HardDrive,
 } from 'lucide-react';
 import { fetchWithTimeout } from '../utils/networkGuard';
@@ -610,18 +608,14 @@ export function VehicleDocumentsPanel({
             type="button"
             onClick={handleUploadClick}
             disabled={analyzing}
-            className="glass-btn-accent inline-flex items-center justify-center gap-2 rounded-xl px-4 py-2.5 text-sm font-semibold text-[#0c1206] disabled:opacity-60 cursor-pointer whitespace-nowrap shrink-0"
+            title="Attach"
+            aria-label="Add attachment"
+            className="glass-btn-accent inline-flex h-10 w-10 items-center justify-center rounded-xl text-[#0c1206] disabled:opacity-60 cursor-pointer shrink-0"
           >
             {analyzing ? (
-              <>
-                <Loader2 className="h-4 w-4 animate-spin" />
-                <span>Scanning…</span>
-              </>
+              <Loader2 className="h-4 w-4 animate-spin" />
             ) : (
-              <>
-                <ImagePlus className="h-4 w-4" />
-                <span>Upload Photo</span>
-              </>
+              <Paperclip className="h-5 w-5 -rotate-45" />
             )}
           </button>
         ) : (
@@ -748,9 +742,17 @@ export function VehicleDocumentsPanel({
                       }`}
                     >
                       <td className="py-3.5 px-4 align-middle">
-                        <span className="font-mono font-bold text-slate-950 dark:text-white">
-                          {row.displayVehicle}
-                        </span>
+                        <div className="inline-flex items-center gap-2">
+                          <span className="font-mono font-bold text-slate-950 dark:text-white">
+                            {row.displayVehicle}
+                          </span>
+                          {(row.record.hasImage || isSafeImageDataUrl(row.record.screenshot)) && (
+                            <Paperclip
+                              className="h-3.5 w-3.5 -rotate-45 text-emerald-600 dark:text-lime-400 shrink-0"
+                              aria-label="Has attachment"
+                            />
+                          )}
+                        </div>
                       </td>
                       <td className={`py-3.5 px-4 text-right align-middle ${statusTextColor}`}>
                         <div className="inline-flex flex-col items-end">
@@ -796,7 +798,9 @@ export function VehicleDocumentsPanel({
         )
       ) : (
         <div className="rounded-xl border border-dashed border-slate-300/80 dark:border-slate-700/80 px-4 py-8 text-center text-xs font-medium text-slate-600 dark:text-slate-300">
-          Tap Upload Photo to scan mParivahan vehicle details.
+          {canEdit
+            ? 'Tap the pin icon to scan mParivahan vehicle details.'
+            : 'No vehicle documents available yet.'}
         </div>
       )}
       </section>
@@ -1004,24 +1008,24 @@ export function VehicleDocumentsPanel({
                 if (activeImageSrc && isSafeImageDataUrl(activeImageSrc)) {
                   return (
                     <div className="space-y-2">
-                      <div className="flex items-center justify-between">
-                        <span className="text-xs font-semibold text-slate-600 dark:text-slate-300">
-                          Uploaded Photo
-                        </span>
-                        <button
-                          type="button"
-                          onClick={() =>
-                            setFullPhotoModal({
-                              vehicle: activeDetailRow.displayVehicle,
-                              src: activeImageSrc,
-                            })
-                          }
-                          className="inline-flex items-center gap-1.5 text-xs font-semibold text-lime-700 dark:text-lime-300 hover:underline cursor-pointer"
-                        >
-                          <Maximize2 className="h-3.5 w-3.5" />
-                          <span>Open Large Photo</span>
-                        </button>
-                      </div>
+                      {canEdit && (
+                        <div className="flex items-center justify-end">
+                          <button
+                            type="button"
+                            onClick={handleUploadClick}
+                            disabled={analyzing}
+                            title="Change attachment"
+                            aria-label="Change attachment"
+                            className="inline-flex h-8 w-8 items-center justify-center rounded-lg border border-emerald-500/45 bg-emerald-500/15 text-emerald-700 dark:text-lime-400 hover:bg-emerald-500/25 disabled:opacity-60 cursor-pointer"
+                          >
+                            {analyzing ? (
+                              <Loader2 className="h-3.5 w-3.5 animate-spin" />
+                            ) : (
+                              <Paperclip className="h-3.5 w-3.5 -rotate-45" />
+                            )}
+                          </button>
+                        </div>
+                      )}
                       <button
                         type="button"
                         onClick={() =>
@@ -1030,7 +1034,7 @@ export function VehicleDocumentsPanel({
                             src: activeImageSrc,
                           })
                         }
-                        className="block w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-950/70 p-2 hover:border-lime-500/50 transition-colors cursor-zoom-in"
+                        className="block w-full rounded-xl border border-slate-200 dark:border-slate-800 bg-slate-100/70 dark:bg-slate-950/70 p-2 hover:border-emerald-500/50 transition-colors cursor-zoom-in"
                       >
                         <img
                           src={activeImageSrc}
@@ -1048,30 +1052,24 @@ export function VehicleDocumentsPanel({
                     ? formatBytes(activeDetailRow.record.imageByteSize)
                     : null;
                   return (
-                    <div className="rounded-xl border border-dashed border-slate-300/90 dark:border-slate-700/90 bg-slate-50/70 dark:bg-slate-950/50 p-4 text-center space-y-2.5">
+                    <div className="rounded-xl border border-dashed border-emerald-500/40 bg-emerald-500/[0.06] p-4 flex flex-col items-center gap-2">
                       <button
                         type="button"
                         disabled={isLoadingThis}
                         onClick={() => handleLoadSavedPhoto(activeDetailRow)}
-                        className="inline-flex items-center justify-center gap-2 rounded-xl border border-emerald-500/40 bg-emerald-500/12 px-4 py-2 text-xs font-semibold text-emerald-800 dark:text-emerald-200 hover:bg-emerald-500/20 transition-colors disabled:opacity-60 cursor-pointer"
+                        title="View attachment"
+                        aria-label="View attachment"
+                        className="inline-flex h-10 items-center justify-center gap-1.5 rounded-xl border border-emerald-500/45 bg-emerald-500/15 px-3.5 text-xs font-semibold text-emerald-700 dark:text-lime-400 hover:bg-emerald-500/25 transition-colors disabled:opacity-60 cursor-pointer"
                       >
                         {isLoadingThis ? (
-                          <>
-                            <Loader2 className="h-4 w-4 animate-spin" />
-                            <span>Loading Photo…</span>
-                          </>
+                          <Loader2 className="h-4 w-4 animate-spin" />
                         ) : (
                           <>
-                            <Eye className="h-4 w-4" />
-                            <span>
-                              View Saved Photo{sizeLabel ? ` (${sizeLabel})` : ''}
-                            </span>
+                            <Paperclip className="h-4 w-4 -rotate-45" />
+                            {sizeLabel && <span className="font-mono text-[11px]">{sizeLabel}</span>}
                           </>
                         )}
                       </button>
-                      <p className="text-[11px] text-slate-500 dark:text-slate-400">
-                        Stored separately · Loads only on tap to save data
-                      </p>
                       {imageLoadError && (
                         <p className="text-[11px] font-medium text-rose-600 dark:text-rose-400">
                           {imageLoadError}
@@ -1081,9 +1079,30 @@ export function VehicleDocumentsPanel({
                   );
                 }
 
+                if (canEdit) {
+                  return (
+                    <div className="flex justify-center py-2">
+                      <button
+                        type="button"
+                        onClick={handleUploadClick}
+                        disabled={analyzing}
+                        title="Attach"
+                        aria-label="Add attachment"
+                        className="inline-flex h-10 w-10 items-center justify-center rounded-xl border border-dashed border-slate-300 dark:border-slate-600 text-slate-600 dark:text-slate-300 hover:bg-emerald-500/10 hover:border-emerald-500/50 hover:text-emerald-700 dark:hover:text-lime-300 disabled:opacity-60 cursor-pointer"
+                      >
+                        {analyzing ? (
+                          <Loader2 className="h-4 w-4 animate-spin" />
+                        ) : (
+                          <Paperclip className="h-4 w-4 -rotate-45" />
+                        )}
+                      </button>
+                    </div>
+                  );
+                }
+
                 return (
-                  <p className="text-xs text-slate-500 dark:text-slate-400 text-center py-2">
-                    No photo saved for this vehicle yet.
+                  <p className="text-xs text-slate-400 text-center py-2">
+                    —
                   </p>
                 );
               })()}

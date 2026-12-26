@@ -38,10 +38,27 @@ const ALLOWED_PUSH_HOST_SUFFIXES = [
 
 let configuredPairKey = '';
 
+function isPlaceholderEnvValue(val: string): boolean {
+  if (!val) return true;
+  const upper = val.toUpperCase();
+  return upper.startsWith('MY_') || upper.startsWith('YOUR_') || upper === 'REPLACE_ME';
+}
+
 function getVapidEnv() {
-  const publicKey = (process.env.VAPID_PUBLIC_KEY || '').trim();
-  const privateKey = (process.env.VAPID_PRIVATE_KEY || '').trim();
-  const subject = (process.env.VAPID_SUBJECT || 'mailto:dhrubojyoti.sen2003@gmail.com').trim();
+  if (
+    process.env.DISABLE_WEB_PUSH === 'true' ||
+    process.env.AI_STUDIO_PREVIEW === 'true'
+  ) {
+    return { publicKey: '', privateKey: '', subject: '' };
+  }
+  const rawPublic = (process.env.VAPID_PUBLIC_KEY || '').trim();
+  const rawPrivate = (process.env.VAPID_PRIVATE_KEY || '').trim();
+  const rawSubject = (process.env.VAPID_SUBJECT || '').trim();
+  const publicKey = isPlaceholderEnvValue(rawPublic) ? '' : rawPublic;
+  const privateKey = isPlaceholderEnvValue(rawPrivate) ? '' : rawPrivate;
+  const subject = isPlaceholderEnvValue(rawSubject)
+    ? 'mailto:dhrubojyoti.sen2003@gmail.com'
+    : rawSubject;
   return { publicKey, privateKey, subject };
 }
 
@@ -58,8 +75,12 @@ function ensureWebPushConfigured(): boolean {
   if (!publicKey || !privateKey) return false;
   const sig = `${publicKey}|${privateKey}|${subject}`;
   if (configuredPairKey !== sig) {
-    webpush.setVapidDetails(subject, publicKey, privateKey);
-    configuredPairKey = sig;
+    try {
+      webpush.setVapidDetails(subject, publicKey, privateKey);
+      configuredPairKey = sig;
+    } catch {
+      return false;
+    }
   }
   return true;
 }

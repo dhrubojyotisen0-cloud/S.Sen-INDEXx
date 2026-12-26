@@ -184,6 +184,7 @@ import { AppBootLoader } from './components/AppBootLoader';
 import { FIRST_SPLASH_STORAGE_KEY, FirstOpenSplash } from './components/FirstOpenSplash';
 import { OnboardingAuthFlow } from './components/OnboardingAuthFlow';
 import { AccessGateScreen } from './components/AccessGateScreen';
+import { NotificationCenter } from './components/NotificationCenter';
 import { SectionErrorBoundary } from './components/SectionErrorBoundary';
 import { createIdempotencyKey } from './utils/idempotency';
 import {
@@ -224,8 +225,11 @@ import {
   getActiveBrowserPushEndpoint,
   getNotificationPermission,
   hasDispatchedNotifId,
+  isEmbeddedOrPreviewEnvironment,
   isIOSDevice,
+  isPushSupported,
   isStandalonePWA,
+  isWebPushAvailable,
   loadDeviceNotificationPrefs,
   markDailyReminderSent,
   markDispatchedNotifId,
@@ -1327,9 +1331,13 @@ export default function App() {
     applyPaceThemeVarsToDom(paceMetrics.mix, uiSettings.theme);
   }, [paceMetrics.mix, uiSettings.theme]);
 
-  // Automatically request OS notification permission after sign-in (no extra confirmation popup)
+  // Automatically request OS notification permission after sign-in (skipped silently in preview/iframe)
   useEffect(() => {
     if (!cloudReady || !notifPrefs.enabled) return;
+    if (isEmbeddedOrPreviewEnvironment()) {
+      setNotifPermission('unsupported');
+      return;
+    }
     const perm = getNotificationPermission();
     setNotifPermission(perm);
     if (perm !== 'default') return;
@@ -1363,6 +1371,8 @@ export default function App() {
         return 'mt';
       case 'docs':
         return 'docs';
+      case 'vehicle':
+        return 'vehicle';
       case 'admin':
         return 'admin';
       case 'income':
@@ -1416,6 +1426,12 @@ export default function App() {
         continue;
       }
 
+      // Daily / Quick Entry income notifications are strictly for Admin / Owner / Manager only
+      if (n.kind === 'income' && isViewer) {
+        markDispatchedNotifId(n.id);
+        continue;
+      }
+
       markDispatchedNotifId(n.id);
       if (!notifPrefs.enabled) continue;
 
@@ -1424,11 +1440,8 @@ export default function App() {
         isViewer && (rawTargetPage === 'inc' || rawTargetPage === 'rev' || rawTargetPage === 'admin' || rawTargetPage === 'users' || rawTargetPage === 'quick')
           ? 'home'
           : rawTargetPage;
-      const hideIncomeAmount = isViewer && n.kind === 'income';
-      const resolvedTitle = hideIncomeAmount ? `${n.vehicle || 'Vehicle'} · Entry Updated` : n.title;
-      const resolvedBody = hideIncomeAmount
-        ? `${n.dateStr ? `${formatEntryDateShort(n.dateStr)} · ` : ''}By ${n.actorName}`
-        : n.body;
+      const resolvedTitle = n.title;
+      const resolvedBody = n.body;
       const displayTitle = privacyMode ? 'Apna360' : resolvedTitle;
       const displayBody = privacyMode ? '' : resolvedBody;
 
@@ -1572,9 +1585,19 @@ export default function App() {
     todayStatus.todayStr,
   ]);
 
-  // Automatically register & sync W3C Web Push subscription so closed apps still receive notifications
+  // Automatically register & sync W3C Web Push subscription when explicitly supported & configured (silent no-op otherwise)
   useEffect(() => {
-    if (!cloudReady || !uid || !emailVerified || !isOnline || effectiveApprovalStatus !== 'approved') return;
+    if (
+      !cloudReady ||
+      !uid ||
+      !emailVerified ||
+      !isOnline ||
+      effectiveApprovalStatus !== 'approved' ||
+      isEmbeddedOrPreviewEnvironment() ||
+      !isPushSupported()
+    ) {
+      return;
+    }
     let cancelled = false;
 
     const syncPushSub = async () => {
@@ -1622,11 +1645,13 @@ export default function App() {
       const next = { ...prev, enabled: !prev.enabled };
       saveDeviceNotificationPrefs(next);
       if (next.enabled) {
-        if (livePerm === 'denied') {
-          setNoticeMsg('Notifications are blocked in your browser/phone settings. Please allow them to receive alerts.');
+        if (isEmbeddedOrPreviewEnvironment() || livePerm === 'unsupported') {
+          setNoticeMsg('In-app alerts enabled.');
+        } else if (livePerm === 'denied') {
+          setNoticeMsg('In-app alerts enabled (browser push is off).');
         } else if (livePerm === 'default') {
           if (isIOSDevice() && !isStandalonePWA()) {
-            setNoticeMsg('On iPhone, add Apna360 to your Home Screen first to enable background notifications.');
+            setNoticeMsg('In-app alerts enabled.');
           } else {
             void requestPhoneNotificationPermission().then(setNotifPermission);
           }
@@ -1786,13 +1811,20 @@ export default function App() {
     body: string
   ) => {
     const activeUser = userRef.current;
-    if (!activeUser || !isOnline) return;
+    if (!activeUser || !isOnline || !isWebPushAvailable()) return;
     try {
       const [idToken, subs] = await Promise.all([
         activeUser.getIdToken(),
         listPushSubscriptionsCloud(),
       ]);
-      const targets = subs.filter((s) => s.uid && s.uid !== activeUser.uid);
+      const targets = subs.filter((s) => {
+        if (!s.uid || s.uid === activeUser.uid) return false;
+        if (kind === 'income' || kind === 'admin') {
+          const member = members.find((m) => m.uid === s.uid);
+          if (member && member.role === 'viewer') return false;
+        }
+        return true;
+      });
       if (!idToken || targets.length === 0) return;
 
       const targetPage = routeForNotificationKind(kind);
@@ -1891,6 +1923,12 @@ export default function App() {
                   null,
                   workspaceCore.inc[item.ym]
                 );
+                pushFleetNotification(
+                  'income',
+                  `${item.vehicle} · Income Cleared`,
+                  `${formatEntryDateShort(dateStr)} · By ${getActorName()}`,
+                  { vehicle: item.vehicle, dateStr }
+                );
                 syncedCount += 1;
               }
             } else {
@@ -1949,12 +1987,35 @@ export default function App() {
               item.isAdminAtCreation && realIsAdmin,
               `outbox_idem_${item.id}`.slice(0, 128)
             );
+            const parts = [
+              item.entry.du > 0 ? `Due ₹${formatCurrency(item.entry.du)}` : '',
+              item.entry.re > 0 ? `Rec ₹${formatCurrency(item.entry.re)}` : '',
+            ].filter(Boolean);
+            pushFleetNotification(
+              'due',
+              `${item.driver} · ${parts.join(', ') || 'Due Updated'}`,
+              `${item.entry.r ? `${item.entry.r} · ` : ''}${formatEntryDateShort(item.entry.d)} · By ${getActorName()}`,
+              { amount: item.entry.du > 0 ? item.entry.du : item.entry.re || 0, dateStr: item.entry.d }
+            );
             syncedCount += 1;
           } else if (item.kind === 'maintenance') {
             await addMaintenanceCloud(item.entry, `outbox_idem_${item.id}`.slice(0, 128));
+            pushFleetNotification(
+              'maintenance',
+              `${item.entry.v} · Engine Oil / Service`,
+              `${item.entry.b ? `${item.entry.b} · ` : ''}${item.entry.c ? `${formatCurrency(item.entry.c)} km · ` : ''}${formatEntryDateShort(item.entry.d)} · By ${getActorName()}`,
+              { vehicle: item.entry.v, dateStr: item.entry.d }
+            );
             syncedCount += 1;
           } else if (item.kind === 'doc') {
             await saveVehicleDocCloud(item.vehicleKey, item.record);
+            const label = item.record.vehicle || item.vehicleKey;
+            pushFleetNotification(
+              'docs',
+              `${label} · Papers Updated`,
+              `${item.record.items?.length || 0} papers saved · By ${getActorName()}`,
+              { vehicle: label, dateStr: item.record.updatedAt }
+            );
             syncedCount += 1;
           }
 
@@ -2713,9 +2774,15 @@ export default function App() {
   };
 
   const handleRejectPendingIncome = (id: string) => {
+    const target = pendingIncome.find((p) => p.id === id);
     runCloudWrite(async () => {
       await rejectPendingIncomeCloud(id);
       logActivity('Dismissed pending Income entry', 'admin');
+      pushFleetNotification(
+        'admin',
+        target ? `${target.vehicle} · Pending Entry Dismissed` : 'Pending Entry Dismissed',
+        `By ${getActorName()}`
+      );
       setNoticeMsg('Pending Income entry removed.');
     });
   };
@@ -2828,12 +2895,12 @@ export default function App() {
         touchLocalUpdatedAt();
         pushFleetNotification(
           'maintenance',
-          `${entry.v} · Service ₹${formatCurrency(entry.k || 0)}`,
-          `${entry.b ? `${entry.b} · ` : ''}${formatEntryDateShort(entry.d)} · By ${getActorName()}`,
-          { vehicle: entry.v, amount: entry.k || 0, dateStr: entry.d }
+          `${entry.v} · Engine Oil / Service`,
+          `${entry.b ? `${entry.b} · ` : ''}${entry.c ? `${formatCurrency(entry.c)} km · ` : ''}${formatEntryDateShort(entry.d)} · By ${getActorName()}`,
+          { vehicle: entry.v, dateStr: entry.d }
         );
         logActivity(
-          `Added Maintenance: ${entry.v} · Rs ${entry.k || 0}`,
+          `Added Maintenance: ${entry.v}`,
           'entry',
           `Date: ${entry.d}${entry.b ? ` · ${entry.b}` : ''}`
         );
@@ -2854,8 +2921,8 @@ export default function App() {
       pushFleetNotification(
         'maintenance',
         `${entry.v} · Service Updated`,
-        `₹${formatCurrency(entry.k || 0)} · ${formatEntryDateShort(entry.d)} · By ${getActorName()}`,
-        { vehicle: entry.v, amount: entry.k || 0, dateStr: entry.d }
+        `${entry.b ? `${entry.b} · ` : ''}${entry.c ? `${formatCurrency(entry.c)} km · ` : ''}${formatEntryDateShort(entry.d)} · By ${getActorName()}`,
+        { vehicle: entry.v, dateStr: entry.d }
       );
       logActivity(`Updated Maintenance: ${entry.v}`, 'entry', `Date: ${entry.d}`);
     });
@@ -3395,6 +3462,16 @@ export default function App() {
 
           <div className="flex items-center gap-2.5 shrink-0">
             <PWAInstallButton variant="compact" />
+            {effectiveUid && (
+              <NotificationCenter
+                uid={effectiveUid}
+                notifications={notifications}
+                isViewer={isViewer}
+                canSeeAdminAlerts={isSuperAdmin || realIsAdmin || isManager}
+                privacyMode={privacyMode}
+                onNavigate={navigate}
+              />
+            )}
             <button
               type="button"
               onClick={() => setSettingsOpen(true)}
@@ -3468,6 +3545,12 @@ export default function App() {
                   ? async (vehicleKey) => {
                       await registerViewerVehicleOnceCloud(vehicleKey);
                       setMemberAssignedVehicle(vehicleKey);
+                      pushFleetNotification(
+                        'admin',
+                        `${vehicleKey} · Viewer Linked`,
+                        `${accountDisplayName} linked vehicle`,
+                        { vehicle: vehicleKey }
+                      );
                       setNoticeMsg(`Vehicle ${vehicleKey} registered to your account.`);
                     }
                   : undefined
@@ -3691,7 +3774,7 @@ export default function App() {
                       ? 'Extra'
                       : 'Cleared';
                   pushFleetNotification(
-                    'admin',
+                    'vehicle',
                     `${vehicleName} · Marked ${statusLabel}`,
                     `${formatEntryDateShort(dateStr)} · By ${actor}`,
                     { vehicle: vehicleName, dateStr }
@@ -3705,14 +3788,14 @@ export default function App() {
                     patch.plateNumber !== undefined ? patch.plateNumber.trim() : prevPlate;
                   if (patch.currentDriver !== undefined && nextDriver !== prevDriver) {
                     pushFleetNotification(
-                      'admin',
+                      'vehicle',
                       `${vehicleName} · Driver Changed`,
                       `${nextDriver ? `Driver: ${nextDriver}` : 'Driver cleared'} · By ${actor}`,
                       { vehicle: vehicleName }
                     );
                   } else if (patch.plateNumber !== undefined && nextPlate !== prevPlate) {
                     pushFleetNotification(
-                      'admin',
+                      'vehicle',
                       `${vehicleName} · Number Updated`,
                       `${nextPlate || vehicleName} · By ${actor}`,
                       { vehicle: vehicleName }
@@ -4050,6 +4133,11 @@ export default function App() {
                 onReject={async (item) => {
                   try {
                     await resolvePendingAdminChangeCloud(item.id, 'rejected');
+                    pushFleetNotification(
+                      'admin',
+                      'Change Rejected',
+                      `${item.summary} · By ${getActorName()}`
+                    );
                     logActivity(`Rejected Manager change: ${item.summary}`, 'admin');
                     setNoticeMsg(`Rejected request: ${item.summary}`);
                   } catch (err) {
@@ -4120,6 +4208,12 @@ export default function App() {
                       ? `Locked vehicle: ${params.assignedVehicle}`
                       : 'Vehicle unlocked'
                   );
+                  pushFleetNotification(
+                    'admin',
+                    `Banner Updated · ${displayName}`,
+                    `${params.assignedVehicle ? `Locked to ${params.assignedVehicle}` : 'Vehicle unlocked'} · By ${getActorName()}`,
+                    { vehicle: params.assignedVehicle || undefined }
+                  );
                   setNoticeMsg(
                     `Banner updated for ${displayName}${
                       params.assignedVehicle ? ` (locked to ${params.assignedVehicle})` : ' (vehicle unlocked)'
@@ -4143,6 +4237,11 @@ export default function App() {
                   return;
                 }
                 void createBackupSnapshot('manual').then((res) => {
+                  pushFleetNotification(
+                    'admin',
+                    'Backup Saved',
+                    `${res.source === 'cloud' ? 'Cloud-synced' : 'Local'} · By ${getActorName()}`
+                  );
                   setNoticeMsg(
                     `Backup snapshot saved (${res.source === 'cloud' ? 'Cloud-synced' : 'Local-only'}).`
                   );
@@ -4154,6 +4253,11 @@ export default function App() {
                   return;
                 }
                 handleRestoreBackupState(nextState, label);
+                pushFleetNotification(
+                  'admin',
+                  'Backup Restored',
+                  `${label} · By ${getActorName()}`
+                );
               }}
               onDeleteBackupSnapshot={(snap) => {
                 if (!realIsAdmin) {
@@ -4179,6 +4283,12 @@ export default function App() {
                       submittedByName: accountDisplayName || 'Manager',
                       submittedRole: 'manager',
                     });
+                    pushFleetNotification(
+                      'admin',
+                      'Manager Change Request',
+                      `Target ₹${formatCurrency(nextTarget)} (${cleanYm}) · By ${getActorName()}`,
+                      { amount: nextTarget }
+                    );
                     setNoticeMsg(
                       'Monthly Target request sent to Owner for approval. Live target will not change until approved.'
                     );
@@ -4227,6 +4337,11 @@ export default function App() {
                       submittedByName: accountDisplayName || 'Manager',
                       submittedRole: 'manager',
                     });
+                    pushFleetNotification(
+                      'admin',
+                      'Manager Change Request',
+                      `Remove Target (${ymKey}) · By ${getActorName()}`
+                    );
                     setNoticeMsg('Request sent to Owner for approval.');
                   });
                   return;
@@ -4265,6 +4380,12 @@ export default function App() {
                       submittedByName: accountDisplayName || 'Manager',
                       submittedRole: 'manager',
                     });
+                    pushFleetNotification(
+                      'admin',
+                      'Manager Change Request',
+                      `Tracking link for ${vehicleName} · By ${getActorName()}`,
+                      { vehicle: vehicleName }
+                    );
                     setNoticeMsg('Tracking link update sent to Owner for approval.');
                   });
                   return;
@@ -4302,6 +4423,12 @@ export default function App() {
                       submittedByName: accountDisplayName || 'Manager',
                       submittedRole: 'manager',
                     });
+                    pushFleetNotification(
+                      'admin',
+                      'Manager Change Request',
+                      `${vehicle} income edit (${targetYm}-${String(day).padStart(2, '0')}) · By ${getActorName()}`,
+                      { vehicle }
+                    );
                     setNoticeMsg('Income change sent to Owner for approval.');
                   });
                   return;
@@ -4318,6 +4445,11 @@ export default function App() {
                       submittedByName: accountDisplayName || 'Manager',
                       submittedRole: 'manager',
                     });
+                    pushFleetNotification(
+                      'admin',
+                      'Manager Change Request',
+                      `Clear ${targetYm} income · By ${getActorName()}`
+                    );
                     setNoticeMsg('Clear month request sent to Owner for approval.');
                   });
                   return;
@@ -4341,6 +4473,11 @@ export default function App() {
                       submittedByName: accountDisplayName || 'Manager',
                       submittedRole: 'manager',
                     });
+                    pushFleetNotification(
+                      'admin',
+                      'Manager Change Request',
+                      `Quick buttons update · By ${getActorName()}`
+                    );
                     setNoticeMsg('Quick Entry preset change sent to Owner for approval.');
                   });
                   return;

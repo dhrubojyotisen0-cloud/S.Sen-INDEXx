@@ -252,6 +252,7 @@ function sanitizeMaintenancePayload(
     c: Math.max(0, Math.min(10000000, Number(entry.c) || 0)),
     b: String(entry.b || '').trim().slice(0, 80),
     l: Math.max(0, Math.min(1000000, Number(entry.l) || 5000)),
+    lm: Math.max(1, Math.min(60, Math.round(Number(entry.lm) || 2))),
     g: String(entry.g || '').trim().slice(0, 80),
     k: Math.max(0, Math.min(10000000, Number(entry.k) || 0)),
     y: entry.y === 'Yes' ? 'Yes' : 'No',
@@ -1122,6 +1123,7 @@ export function subscribeFleetWorkspace(callbacks: FleetSyncCallbacks): Unsubscr
           c: Number(d.c) || 0,
           b: String(d.b || ''),
           l: Number(d.l) || 5000,
+          lm: Math.max(1, Math.min(60, Math.round(Number(d.lm) || 2))),
           g: String(d.g || ''),
           k: Number(d.k) || 0,
           y: d.y === 'Yes' ? 'Yes' : 'No',
@@ -1387,6 +1389,7 @@ export async function updateMaintenanceCloud(id: string, entry: MaintenanceEntry
       c: payload.c,
       b: payload.b,
       l: payload.l,
+      lm: payload.lm,
       g: payload.g,
       k: payload.k,
       y: payload.y,
@@ -1790,6 +1793,7 @@ export async function onboardVehicleCloud(params: OnboardVehicleParams): Promise
         c: startKm,
         b: 'Initial Setup',
         l: 5000,
+        lm: 2,
         g: 'Fleet Setup',
         k: 0,
         y: 'No',
@@ -2255,6 +2259,7 @@ const VALID_NOTIFICATION_KINDS: FleetNotificationKind[] = [
   'due',
   'maintenance',
   'docs',
+  'vehicle',
   'admin',
 ];
 
@@ -2320,7 +2325,7 @@ export function subscribeFleetNotificationsCloud(
       collection(db, path),
       where('fleetId', '==', FLEET_ID),
       orderBy(documentId(), 'asc'),
-      limit(40)
+      limit(60)
     ),
     (snap) => {
       const items: FleetNotificationRecord[] = [];

@@ -4,7 +4,7 @@ export type UserRole = 'viewer' | 'manager' | 'owner';
 
 export type ActivityCategory = 'entry' | 'doc' | 'visit' | 'auth' | 'admin';
 
-export type FleetNotificationKind = 'income' | 'due' | 'maintenance' | 'docs' | 'admin';
+export type FleetNotificationKind = 'income' | 'due' | 'maintenance' | 'docs' | 'vehicle' | 'admin';
 
 export interface FleetNotificationRecord {
   id: string;
@@ -84,6 +84,7 @@ export interface MaintenanceEntry {
   c: number; // Current KM
   b: string; // Oil Brand
   l: number; // Next change limit (KM)
+  lm?: number; // Next change limit (Months, default 2)
   g: string; // Garage
   k: number; // Cost (Rs)
   y: 'Yes' | 'No'; // Oil changed?

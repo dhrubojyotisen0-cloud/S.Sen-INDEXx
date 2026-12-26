@@ -111,6 +111,7 @@ export interface ValidatedMaintenanceInput {
   c: number;
   b: string;
   l: number;
+  lm: number;
   g: string;
   k: number;
   y: 'Yes' | 'No';
@@ -123,6 +124,7 @@ export function validateMaintenanceInput(input: {
   c: unknown;
   b: unknown;
   l: unknown;
+  lm?: unknown;
   g: unknown;
   k: unknown;
   y: unknown;
@@ -134,13 +136,14 @@ export function validateMaintenanceInput(input: {
   const p = sanitizeBoundedNumber(input.p, 0, 10_000_000, NaN);
   const c = sanitizeBoundedNumber(input.c, 0, 10_000_000, NaN);
   const l = sanitizeBoundedNumber(input.l, 100, 1_000_000, 5000);
+  const lm = sanitizeBoundedNumber(input.lm, 1, 60, 2);
   const k = sanitizeBoundedNumber(input.k, 0, 10_000_000, 0);
 
   if (!Number.isFinite(p) || !Number.isFinite(c) || c <= 0) {
     return { ok: false, error: 'Enter a valid Current KM greater than 0.' };
   }
   if (c < p) {
-    return { ok: false, error: 'Current KM cannot be less than Past KM.' };
+    return { ok: false, error: 'Current KM cannot be less than previous reading.' };
   }
 
   return {
@@ -152,6 +155,7 @@ export function validateMaintenanceInput(input: {
       c: Math.round(c),
       b: sanitizePlainText(input.b, 80),
       l: Math.round(l),
+      lm: Math.round(lm),
       g: sanitizePlainText(input.g, 80),
       k: Math.round(k * 100) / 100,
       y: input.y === 'Yes' ? 'Yes' : 'No',

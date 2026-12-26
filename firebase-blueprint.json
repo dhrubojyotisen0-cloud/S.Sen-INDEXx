@@ -92,6 +92,7 @@
         "c": { "type": "number" },
         "b": { "type": "string", "maxLength": 80 },
         "l": { "type": "number" },
+        "lm": { "type": "number", "description": "Optional next oil change time limit in months (default 2, range 1-60)." },
         "g": { "type": "string", "maxLength": 80 },
         "k": { "type": "number" },
         "y": { "type": "string", "enum": ["Yes", "No"] },
@@ -186,7 +187,7 @@
       "properties": {
         "id": { "type": "string", "maxLength": 128 },
         "fleetId": { "type": "string", "maxLength": 64 },
-        "kind": { "type": "string", "enum": ["income", "due", "maintenance", "docs", "admin"] },
+        "kind": { "type": "string", "enum": ["income", "due", "maintenance", "docs", "vehicle", "admin"] },
         "title": { "type": "string", "maxLength": 120 },
         "body": { "type": "string", "maxLength": 240 },
         "actorUid": { "type": "string", "maxLength": 128 },

@@ -11,12 +11,28 @@ export interface DeviceNotificationPrefs {
   sound: boolean;
 }
 
+export function isEmbeddedOrPreviewEnvironment(): boolean {
+  if (typeof window === 'undefined') return false;
+  try {
+    if (window.self !== window.top) return true;
+  } catch {
+    return true;
+  }
+  const host = (window.location?.hostname || '').toLowerCase();
+  return (
+    host.startsWith('ais-dev-') ||
+    host.startsWith('ais-pre-') ||
+    host.includes('ai.studio') ||
+    host.includes('aistudio.google')
+  );
+}
+
 export function isNotificationSupported(): boolean {
   return typeof window !== 'undefined' && 'Notification' in window;
 }
 
 export function getNotificationPermission(): NotificationPermission | 'unsupported' {
-  if (!isNotificationSupported()) return 'unsupported';
+  if (!isNotificationSupported() || isEmbeddedOrPreviewEnvironment()) return 'unsupported';
   return window.Notification.permission;
 }
 
@@ -124,11 +140,11 @@ export function markDailyReminderSent(key: string, todayStr: string): void {
 export async function requestPhoneNotificationPermission(): Promise<
   NotificationPermission | 'unsupported'
 > {
-  if (!isNotificationSupported()) return 'unsupported';
+  if (!isNotificationSupported() || isEmbeddedOrPreviewEnvironment()) return 'unsupported';
   try {
     return await window.Notification.requestPermission();
   } catch {
-    return window.Notification.permission;
+    return 'unsupported';
   }
 }
 
@@ -150,7 +166,11 @@ export async function showDeviceNotification(params: {
   url?: string;
   privacyMode?: boolean;
 }): Promise<boolean> {
-  if (!isNotificationSupported() || window.Notification.permission !== 'granted') {
+  if (
+    !isNotificationSupported() ||
+    isEmbeddedOrPreviewEnvironment() ||
+    window.Notification.permission !== 'granted'
+  ) {
     return false;
   }
 
@@ -237,14 +257,21 @@ export interface PushPublicConfig {
 }
 
 let cachedPushConfig: PushPublicConfig | null = null;
+let pushConfigInFlight: Promise<PushPublicConfig> | null = null;
 
 export function isPushSupported(): boolean {
+  if (isEmbeddedOrPreviewEnvironment()) return false;
   return (
     typeof window !== 'undefined' &&
     'serviceWorker' in navigator &&
     'PushManager' in window &&
     'Notification' in window
   );
+}
+
+export function isWebPushAvailable(): boolean {
+  if (isEmbeddedOrPreviewEnvironment() || !isPushSupported()) return false;
+  return cachedPushConfig?.configured === true;
 }
 
 export function detectDevicePlatformLabel(): string {
@@ -277,27 +304,44 @@ function arrayBufferToBase64(buf: ArrayBuffer | null): string {
 }
 
 export async function fetchPushConfig(): Promise<PushPublicConfig> {
-  if (cachedPushConfig?.configured) return cachedPushConfig;
-  try {
-    const res = await fetchWithTimeout('/api/push-config', {
-      method: 'GET',
-      cache: 'no-store',
-      timeoutMs: 8000,
-      retries: 1,
-    });
-    if (!res.ok) return { configured: false, publicKey: null };
-    const data = (await res.json()) as { configured?: unknown; publicKey?: unknown };
-    const parsed: PushPublicConfig = {
-      configured: Boolean(data.configured && typeof data.publicKey === 'string' && data.publicKey),
-      publicKey: typeof data.publicKey === 'string' && data.publicKey ? data.publicKey : null,
-    };
-    if (parsed.configured) {
-      cachedPushConfig = parsed;
-    }
-    return parsed;
-  } catch {
-    return { configured: false, publicKey: null };
+  if (isEmbeddedOrPreviewEnvironment() || !isPushSupported()) {
+    cachedPushConfig = { configured: false, publicKey: null };
+    return cachedPushConfig;
   }
+  if (cachedPushConfig !== null) return cachedPushConfig;
+  if (pushConfigInFlight) return pushConfigInFlight;
+
+  pushConfigInFlight = (async () => {
+    try {
+      const res = await fetchWithTimeout('/api/push-config', {
+        method: 'GET',
+        cache: 'no-store',
+        timeoutMs: 4000,
+        retries: 0,
+      });
+      if (!res.ok) {
+        cachedPushConfig = { configured: false, publicKey: null };
+        return cachedPushConfig;
+      }
+      const data = (await res.json()) as { configured?: unknown; publicKey?: unknown };
+      const parsed: PushPublicConfig = {
+        configured: Boolean(
+          data.configured && typeof data.publicKey === 'string' && data.publicKey
+        ),
+        publicKey: typeof data.publicKey === 'string' && data.publicKey ? data.publicKey : null,
+      };
+      // Cache both positive and negative results to prevent retry loops when VAPID is unset.
+      cachedPushConfig = parsed;
+      return parsed;
+    } catch {
+      cachedPushConfig = { configured: false, publicKey: null };
+      return cachedPushConfig;
+    } finally {
+      pushConfigInFlight = null;
+    }
+  })();
+
+  return pushConfigInFlight;
 }
 
 export async function computePushSubId(uid: string, endpoint: string): Promise<string> {
@@ -381,15 +425,20 @@ export async function sendBackgroundWebPush(params: {
   url: string;
   tag?: string;
 }): Promise<{ configured: boolean; expiredIds: string[] }> {
-  if (!params.idToken || params.subscriptions.length === 0) {
-    return { configured: true, expiredIds: [] };
+  if (
+    isEmbeddedOrPreviewEnvironment() ||
+    cachedPushConfig?.configured === false ||
+    !params.idToken ||
+    params.subscriptions.length === 0
+  ) {
+    return { configured: false, expiredIds: [] };
   }
   try {
     const idempotencyKey = createIdempotencyKey('push');
     const res = await fetchWithTimeout('/api/send-push', {
       method: 'POST',
-      timeoutMs: 12000,
-      retries: 1,
+      timeoutMs: 8000,
+      retries: 0,
       idempotencyKey,
       headers: {
         'Content-Type': 'application/json',

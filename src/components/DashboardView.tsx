@@ -33,6 +33,7 @@ import {
   maskCurrency,
 } from '../data/seed';
 import { getSortedVehicleDocAlerts } from '../utils/docStatus';
+import { getMaintenanceAlerts } from '../utils/maintenanceStatus';
 import { resolveVehicleTrackingLink } from '../utils/trackingUrl';
 import { computeTargetPaceMetrics, type TargetPaceMetrics } from '../utils/targetPaceColor';
 import { ModuleLogo, type ModuleLogoVariant } from './ModuleLogo';
@@ -214,7 +215,7 @@ export function DashboardView({
     };
   }, []);
 
-  const overdueMaint = state.mt.filter((r) => r.l - (r.c - r.p) < 0);
+  const maintAlerts = getMaintenanceAlerts(state.mt);
   const pendingDues = Object.values(state.dr).reduce(
     (sum, entries) => sum + entries.filter((e) => !e.ok).length,
     0
@@ -302,10 +303,17 @@ export function DashboardView({
       id: 'mt',
       title: 'Maintenance',
       stat:
-        overdueMaint.length > 0
-          ? `${overdueMaint.length} overdue service alert${overdueMaint.length > 1 ? 's' : ''}`
-          : `${state.mt.length} service records logged`,
-      statAlert: overdueMaint.length > 0 ? 'warn' : undefined,
+        maintAlerts.overdue.length > 0
+          ? `${maintAlerts.overdue.length} overdue service alert${maintAlerts.overdue.length > 1 ? 's' : ''}`
+          : maintAlerts.dueSoon.length > 0
+            ? `${maintAlerts.dueSoon.length} service due within 7 days`
+            : `${state.mt.length} service records logged`,
+      statAlert:
+        maintAlerts.overdue.length > 0
+          ? 'danger'
+          : maintAlerts.dueSoon.length > 0
+            ? 'warn'
+            : undefined,
     },
     {
       id: 'docs',
