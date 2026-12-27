@@ -34,6 +34,7 @@ import {
 } from '../data/seed';
 import { getSortedVehicleDocAlerts } from '../utils/docStatus';
 import { getMaintenanceAlerts } from '../utils/maintenanceStatus';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { resolveVehicleTrackingLink } from '../utils/trackingUrl';
 import { computeTargetPaceMetrics, type TargetPaceMetrics } from '../utils/targetPaceColor';
 import { ModuleLogo, type ModuleLogoVariant } from './ModuleLogo';
@@ -57,6 +58,7 @@ interface DashboardViewProps {
   pendingIncome?: PendingIncomeSubmission[];
   pendingMembers?: FleetMemberRecord[];
   offlinePendingCount?: number;
+  syncingOutbox?: boolean;
   onApprovePendingIncome?: (sub: PendingIncomeSubmission) => void;
   onRejectPendingIncome?: (id: string) => void;
   onApproveMember?: (memberUid: string, displayName: string, role: UserRole) => void;
@@ -99,6 +101,7 @@ export function DashboardView({
   pendingIncome = [],
   pendingMembers = [],
   offlinePendingCount = 0,
+  syncingOutbox = false,
   onApprovePendingIncome,
   onRejectPendingIncome,
   onApproveMember,
@@ -198,6 +201,8 @@ export function DashboardView({
   const combinedBadgeTitle = privacyMode
     ? `Target pace Day ${pace.dayOfMonth}: ${pace.pctVsExpected >= 0 ? '+' : ''}${pace.pctVsExpected.toFixed(1)}%`
     : [growthTitle, targetPaceNote].filter(Boolean).join(' · ');
+
+  const isOnline = useOnlineStatus();
 
   // Animate progress bar smoothly from 0 -> targetProgressWidth on Dashboard open
   const [barMounted, setBarMounted] = useState(false);
@@ -385,6 +390,7 @@ export function DashboardView({
           bannerConfig={bannerConfig}
           onRegisterVehicleOnce={onRegisterVehicleOnce}
           offlinePendingCount={offlinePendingCount}
+          syncingOutbox={syncingOutbox}
           onNavigate={(p) => onNavigate(p)}
         />
       ) : (
@@ -413,18 +419,52 @@ export function DashboardView({
                 )}
               </div>
               <div className="flex flex-wrap items-center gap-2">
-                <div className="glass-subtile inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-white/90">
-                  <span
-                    aria-hidden="true"
-                    className="h-2 w-2 rounded-full bg-emerald-400 live-dot-blink shrink-0"
-                  />
-                  <span className="tabular-nums">{monthlyActiveCount} Active</span>
-                </div>
-                {offlinePendingCount > 0 && (
-                  <div className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
-                    <WifiOff className="h-3 w-3 shrink-0" />
-                    <span className="tabular-nums">{offlinePendingCount} Held</span>
+                {!isOnline ? (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-amber-100"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-full bg-amber-300 live-dot-blink shrink-0"
+                    />
+                    <span className="tabular-nums">
+                      {offlinePendingCount > 0
+                        ? `Offline Mode · ${offlinePendingCount} ${offlinePendingCount === 1 ? 'entry' : 'entries'} held`
+                        : 'Offline Mode · All data cached & ready'}
+                    </span>
                   </div>
+                ) : syncingOutbox && offlinePendingCount > 0 ? (
+                  <div
+                    role="status"
+                    aria-live="polite"
+                    className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/45 bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-100"
+                  >
+                    <span
+                      aria-hidden="true"
+                      className="h-2 w-2 rounded-full bg-emerald-300 live-dot-blink shrink-0"
+                    />
+                    <span className="tabular-nums">
+                      Syncing {offlinePendingCount} offline {offlinePendingCount === 1 ? 'entry' : 'entries'}…
+                    </span>
+                  </div>
+                ) : (
+                  <>
+                    <div className="glass-subtile inline-flex items-center gap-1.5 rounded-full px-2.5 py-0.5 text-[11px] font-semibold text-white/90">
+                      <span
+                        aria-hidden="true"
+                        className="h-2 w-2 rounded-full bg-emerald-400 live-dot-blink shrink-0"
+                      />
+                      <span className="tabular-nums">{monthlyActiveCount} Active</span>
+                    </div>
+                    {offlinePendingCount > 0 && (
+                      <div className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                        <WifiOff className="h-3 w-3 shrink-0" />
+                        <span className="tabular-nums">{offlinePendingCount} Held</span>
+                      </div>
+                    )}
+                  </>
                 )}
               </div>
             </div>

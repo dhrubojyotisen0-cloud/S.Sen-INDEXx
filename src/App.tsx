@@ -3529,6 +3529,7 @@ export default function App() {
               pendingIncome={realIsAdmin ? pendingIncome : []}
               pendingMembers={isSuperAdmin ? pendingMembers : []}
               offlinePendingCount={offlineOutbox.length}
+              syncingOutbox={syncingOutbox}
               onApprovePendingIncome={handleApprovePendingIncome}
               onRejectPendingIncome={handleRejectPendingIncome}
               onApproveMember={isSuperAdmin ? handleApproveMember : undefined}
@@ -4653,7 +4654,9 @@ export default function App() {
         onCancel={() => setConfirmState(null)}
       />
 
-      <OfflineIndicator pendingSyncCount={offlineOutbox.length} syncing={syncingOutbox} />
+      {page !== 'home' && (
+        <OfflineIndicator pendingSyncCount={offlineOutbox.length} syncing={syncingOutbox} />
+      )}
     </div>
   );
 }

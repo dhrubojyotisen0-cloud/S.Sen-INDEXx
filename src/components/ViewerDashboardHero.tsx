@@ -25,6 +25,7 @@ import type {
 } from '../types/fleet';
 import { MONTHS, formatCurrency, getLocalYm, ikey } from '../data/seed';
 import { makeVehicleLogKey } from '../services/fleetFirestore';
+import { useOnlineStatus } from '../hooks/useOnlineStatus';
 import { ApnaAutoWordmark } from './ApnaAutoBrand';
 
 interface ViewerDashboardHeroProps {
@@ -38,6 +39,7 @@ interface ViewerDashboardHeroProps {
   bannerConfig?: ViewerBannerConfig;
   onRegisterVehicleOnce?: (vehicleKey: string) => Promise<void> | void;
   offlinePendingCount?: number;
+  syncingOutbox?: boolean;
   onNavigate: (page: PageView) => void;
 }
 
@@ -94,8 +96,10 @@ export function ViewerDashboardHero({
   bannerConfig,
   onRegisterVehicleOnce,
   offlinePendingCount = 0,
+  syncingOutbox = false,
   onNavigate,
 }: ViewerDashboardHeroProps) {
+  const isOnline = useOnlineStatus();
   const now = new Date();
   const activeYm = getLocalYm(now);
   const [yr, mo] = activeYm.split('-').map(Number);
@@ -492,15 +496,49 @@ export function ViewerDashboardHero({
           </h2>
 
           <div className="flex flex-wrap items-center gap-2 pt-0.5">
-            <div className="inline-flex items-center gap-1.5 text-sm sm:text-base font-semibold text-white/95 truncate max-w-[260px] sm:max-w-md">
-              <User className="h-4 w-4 text-lime-300 shrink-0" />
-              <span className="truncate">{resolvedViewerName}</span>
-            </div>
-            {offlinePendingCount > 0 && (
-              <div className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
-                <WifiOff className="h-3 w-3 shrink-0" />
-                <span className="tabular-nums">{offlinePendingCount} Held</span>
+            {!isOnline ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 rounded-full border border-amber-300/45 bg-amber-500/25 px-2.5 py-0.5 text-[11px] font-semibold text-amber-100"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-amber-300 live-dot-blink shrink-0"
+                />
+                <span className="tabular-nums">
+                  {offlinePendingCount > 0
+                    ? `Offline Mode · ${offlinePendingCount} ${offlinePendingCount === 1 ? 'entry' : 'entries'} held`
+                    : 'Offline Mode · All data cached & ready'}
+                </span>
               </div>
+            ) : syncingOutbox && offlinePendingCount > 0 ? (
+              <div
+                role="status"
+                aria-live="polite"
+                className="inline-flex items-center gap-1.5 rounded-full border border-emerald-300/45 bg-emerald-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-emerald-100"
+              >
+                <span
+                  aria-hidden="true"
+                  className="h-2 w-2 rounded-full bg-emerald-300 live-dot-blink shrink-0"
+                />
+                <span className="tabular-nums">
+                  Syncing {offlinePendingCount} offline {offlinePendingCount === 1 ? 'entry' : 'entries'}…
+                </span>
+              </div>
+            ) : (
+              <>
+                <div className="inline-flex items-center gap-1.5 text-sm sm:text-base font-semibold text-white/95 truncate max-w-[260px] sm:max-w-md">
+                  <User className="h-4 w-4 text-lime-300 shrink-0" />
+                  <span className="truncate">{resolvedViewerName}</span>
+                </div>
+                {offlinePendingCount > 0 && (
+                  <div className="inline-flex items-center gap-1 rounded-full border border-amber-300/40 bg-amber-500/20 px-2.5 py-0.5 text-[11px] font-semibold text-amber-200">
+                    <WifiOff className="h-3 w-3 shrink-0" />
+                    <span className="tabular-nums">{offlinePendingCount} Held</span>
+                  </div>
+                )}
+              </>
             )}
           </div>
         </div>
