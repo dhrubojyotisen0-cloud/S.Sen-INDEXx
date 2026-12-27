@@ -119,6 +119,7 @@ export function DueListView({
   // Edit Entry Modal state (Admin)
   const [editModal, setEditModal] = useState<{
     id: string;
+    originalDriver: string;
     driver: string;
     d: string;
     type: 'du' | 're';
@@ -268,6 +269,7 @@ export function DueListView({
     const isRecovery = row.re > 0 && row.du === 0;
     setEditModal({
       id: row.id,
+      originalDriver: currentDriver,
       driver: currentDriver,
       d: row.d || todayStr,
       type: isRecovery ? 're' : 'du',
@@ -330,17 +332,24 @@ export function DueListView({
       onNotice('Enter a valid price / amount.');
       return;
     }
-    onUpdateEntry(editModal.id, editModal.driver, {
-      d: editModal.d,
-      du: editModal.type === 'du' ? amt : 0,
-      re: editModal.type === 're' ? amt : 0,
-      r: editModal.r.trim(),
-      ok: editModal.ok,
-    });
-    onSelectDriver(editModal.driver);
-    setEditModal(null);
-    onNotice(
-      `Updated ${editModal.type === 'du' ? 'Due' : 'Recovery'} for ${editModal.driver} to Rs ${formatCurrency(amt)}.`
+    const snapshot = { ...editModal, amt };
+    const typeLabel = snapshot.type === 'du' ? 'Due' : 'Recovery';
+    onConfirm(
+      `Save changes to this ${typeLabel} entry for ${snapshot.driver} (Rs ${formatCurrency(snapshot.amt)})?`,
+      () => {
+        onUpdateEntry(snapshot.id, snapshot.driver, {
+          d: snapshot.d,
+          du: snapshot.type === 'du' ? snapshot.amt : 0,
+          re: snapshot.type === 're' ? snapshot.amt : 0,
+          r: snapshot.r.trim(),
+          ok: snapshot.ok,
+        });
+        onSelectDriver(snapshot.driver);
+        setEditModal(null);
+        onNotice(
+          `Updated ${typeLabel} for ${snapshot.driver} to Rs ${formatCurrency(snapshot.amt)}.`
+        );
+      }
     );
   };
 
@@ -891,7 +900,7 @@ export function DueListView({
                               onApproveEntry(currentDriver, sourceIdx);
                               onNotice(`Approved entry for ${currentDriver}.`);
                             }}
-                            className="text-emerald-600 dark:text-emerald-400 hover:underline font-medium"
+                            className="text-emerald-600 dark:text-emerald-400 hover:underline font-medium cursor-pointer"
                           >
                             Approve
                           </button>
@@ -900,24 +909,12 @@ export function DueListView({
                           <button
                             type="button"
                             onClick={() => openEditRowModal(row)}
-                            className="inline-flex items-center gap-1 text-lime-700 dark:text-lime-300 hover:underline font-medium"
+                            className="inline-flex items-center gap-1 text-lime-700 dark:text-lime-300 hover:underline font-medium cursor-pointer"
                           >
                             <Pencil className="h-3 w-3" />
                             <span>Edit</span>
                           </button>
                         )}
-                        <button
-                          type="button"
-                          onClick={() =>
-                            onConfirm('Delete this due / recovery entry?', () => {
-                              onDeleteEntry(currentDriver, sourceIdx);
-                              onNotice(`Deleted entry from ${currentDriver}.`);
-                            })
-                          }
-                          className="text-red-600 dark:text-red-400 hover:underline font-medium"
-                        >
-                          Delete
-                        </button>
                       </td>
                     )}
                   </tr>
@@ -1159,20 +1156,43 @@ export function DueListView({
               <span>Approved (included in total balance)</span>
             </label>
 
-            <div className="flex justify-end gap-2 pt-2">
+            <div className="flex flex-wrap items-center justify-between gap-2 pt-2">
               <button
                 type="button"
-                onClick={() => setEditModal(null)}
-                className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200"
+                onClick={() => {
+                  const list = state.dr[editModal.originalDriver] || [];
+                  const resolvedIdx = list.findIndex((r) => r.id === editModal.id);
+                  if (resolvedIdx < 0) {
+                    onNotice('This entry was already removed.');
+                    setEditModal(null);
+                    return;
+                  }
+                  const targetDriver = editModal.originalDriver;
+                  onConfirm('Delete this due / recovery entry?', () => {
+                    onDeleteEntry(targetDriver, resolvedIdx);
+                    setEditModal(null);
+                    onNotice(`Deleted entry from ${targetDriver}.`);
+                  });
+                }}
+                className="px-3.5 py-2 text-sm font-semibold rounded-lg border border-red-500/45 bg-red-500/12 text-red-600 dark:text-red-400 hover:bg-red-500/20 transition-colors cursor-pointer"
               >
-                Cancel
+                Delete
               </button>
-              <button
-                type="submit"
-                className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206]"
-              >
-                Save Changes
-              </button>
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setEditModal(null)}
+                  className="px-4 py-2 text-sm font-medium rounded-lg border border-slate-300 dark:border-slate-700 text-slate-700 dark:text-slate-200 hover:bg-slate-100 dark:hover:bg-slate-800 cursor-pointer"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="submit"
+                  className="px-4 py-2 text-sm font-semibold rounded-lg glass-btn-accent text-[#0c1206] cursor-pointer"
+                >
+                  Save Changes
+                </button>
+              </div>
             </div>
           </form>
         )}
