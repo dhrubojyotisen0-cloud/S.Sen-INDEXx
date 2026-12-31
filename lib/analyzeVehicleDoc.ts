@@ -25,7 +25,9 @@ export class AnalyzeDocError extends Error {
   }
 }
 
-const FIREBASE_PROJECT_ID = 'precise-conduit-68spf';
+const FIREBASE_PROJECT_ID =
+  (process.env.FIREBASE_PROJECT_ID || process.env.VITE_FIREBASE_PROJECT_ID || '').trim() ||
+  'precise-conduit-68spf';
 const GOOGLE_CERTS_URL =
   'https://www.googleapis.com/robot/v1/metadata/x509/securetoken@system.gserviceaccount.com';
 const MAX_BASE64_LENGTH = 12_000_000;
@@ -101,6 +103,7 @@ export async function verifyFirebaseBearerToken(
     auth_time?: unknown;
     email?: unknown;
     email_verified?: unknown;
+    phone_number?: unknown;
   };
 
   try {
@@ -127,7 +130,10 @@ export async function verifyFirebaseBearerToken(
     payload.iat > nowSec + 300 ||
     typeof payload.auth_time !== 'number' ||
     payload.auth_time > nowSec + 300 ||
-    payload.email_verified !== true
+    !(
+      payload.email_verified === true ||
+      (typeof payload.phone_number === 'string' && payload.phone_number.trim().length >= 8)
+    )
   ) {
     throw new AnalyzeDocError(401, 'Session expired or unverified. Please sign in again.');
   }

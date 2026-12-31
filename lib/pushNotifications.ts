@@ -122,6 +122,28 @@ function normalizeSubscriptions(rawList: unknown): PushSubscriptionInput[] {
   return cleaned;
 }
 
+function sanitizeRelativePushUrl(raw: unknown): string {
+  if (typeof raw !== 'string') return './#home';
+  const trimmed = raw.trim().slice(0, 120);
+  if (!trimmed) return './#home';
+  if (trimmed.startsWith('//') || /^[a-zA-Z][a-zA-Z0-9+.-]*:/.test(trimmed)) {
+    return './#home';
+  }
+  if (trimmed.startsWith('#')) return `./${trimmed}`;
+  if (trimmed.startsWith('/#')) return `.${trimmed}`;
+  if (trimmed.startsWith('./') || trimmed.startsWith('/')) {
+    return trimmed;
+  }
+  return './#home';
+}
+
+function cleanPushText(raw: unknown, maxLen: number, fallback = ''): string {
+  if (typeof raw !== 'string') return fallback;
+  // eslint-disable-next-line no-control-regex
+  const cleaned = raw.replace(/[\u0000-\u001F\u007F]/g, '').trim().slice(0, maxLen);
+  return cleaned || fallback;
+}
+
 export async function sendWebPushBatch(input: {
   senderUid: string;
   subscriptions: unknown;
@@ -134,20 +156,10 @@ export async function sendWebPushBatch(input: {
     return { configured: false, sent: 0, failed: 0, expiredIds: [], expiredEndpoints: [] };
   }
 
-  const title =
-    typeof input.title === 'string' && input.title.trim()
-      ? input.title.trim().slice(0, 120)
-      : 'Apna360';
-  const body =
-    typeof input.body === 'string' ? input.body.trim().slice(0, 240) : '';
-  const url =
-    typeof input.url === 'string' && input.url.trim()
-      ? input.url.trim().slice(0, 120)
-      : './#home';
-  const tag =
-    typeof input.tag === 'string' && input.tag.trim()
-      ? input.tag.trim().slice(0, 80)
-      : `apna360-${Date.now()}`;
+  const title = cleanPushText(input.title, 120, 'Apna360');
+  const body = cleanPushText(input.body, 240, '');
+  const url = sanitizeRelativePushUrl(input.url);
+  const tag = cleanPushText(input.tag, 80, `apna360-${Date.now()}`);
 
   const targets = normalizeSubscriptions(input.subscriptions).filter(
     (sub) => !sub.uid || sub.uid !== input.senderUid

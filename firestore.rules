@@ -213,6 +213,7 @@ service cloud.firestore {
         data.k is number && data.k >= 0 && data.k <= 10000000 &&
         data.y in ['Yes', 'No'] &&
         data.ph is string && data.ph.size() <= 200000 &&
+        (data.ph == '' || data.ph.matches('^data:image/(png|jpe?g|webp|gif|heic|heif);base64,[A-Za-z0-9+/=]+$')) &&
         data.createdBy is string && data.createdBy.size() >= 1 && data.createdBy.size() <= 128 &&
         data.createdAt is timestamp &&
         data.updatedAt is timestamp;
@@ -257,7 +258,11 @@ service cloud.firestore {
         (!('vehicleAge' in data) || (data.vehicleAge is string && data.vehicleAge.size() <= 60)) &&
         (!('registrationDate' in data) || (data.registrationDate is string && data.registrationDate.size() <= 30)) &&
         data.updatedDate is string && data.updatedDate.size() <= 20 &&
-        (!('screenshot' in data) || (data.screenshot is string && data.screenshot.size() <= 200000)) &&
+        (!('screenshot' in data) || (
+          data.screenshot is string &&
+          data.screenshot.size() <= 200000 &&
+          (data.screenshot == '' || data.screenshot.matches('^data:image/(png|jpe?g|webp|gif|heic|heif);base64,[A-Za-z0-9+/=]+$'))
+        )) &&
         (!('hasImage' in data) || data.hasImage is bool) &&
         (!('imageByteSize' in data) || (data.imageByteSize is number && data.imageByteSize >= 0 && data.imageByteSize <= 200000)) &&
         data.items is list && data.items.size() >= 1 && data.items.size() <= 20 && data.items[0] is map &&
@@ -295,6 +300,7 @@ service cloud.firestore {
         data.plateKey is string && data.plateKey == plateKey && data.plateKey.size() <= 40 &&
         data.fleetId is string && data.fleetId == fleetId && data.fleetId.size() <= 64 &&
         data.data is string && data.data.size() >= 1 && data.data.size() <= 200000 &&
+        data.data.matches('^data:image/(png|jpe?g|webp|gif|heic|heif);base64,[A-Za-z0-9+/=]+$') &&
         data.mimeType is string && data.mimeType.size() >= 1 && data.mimeType.size() <= 40 &&
         data.byteSize is number && data.byteSize >= 0 && data.byteSize <= 200000 &&
         data.updatedBy is string && data.updatedBy.size() >= 1 && data.updatedBy.size() <= 128 && data.updatedBy == request.auth.uid &&
@@ -504,7 +510,7 @@ service cloud.firestore {
           ) && (
             (
               isOwner(memberId) && (
-                (incoming().role == 'viewer' && (!('approvalStatus' in incoming()) || incoming().approvalStatus == 'pending')) ||
+                (incoming().role == 'viewer' && ('approvalStatus' in incoming()) && incoming().approvalStatus == 'pending') ||
                 (isPrimaryOwner() && incoming().role == 'owner' && (!('approvalStatus' in incoming()) || incoming().approvalStatus == 'approved'))
               )
             ) ||

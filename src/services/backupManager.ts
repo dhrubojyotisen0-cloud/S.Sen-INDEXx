@@ -136,6 +136,7 @@ export function compactStateForSnapshot(state: AppState): AppState {
     c: Number(row.c) || 0,
     b: String(row.b || ''),
     l: Number(row.l) || 5000,
+    lm: Math.max(1, Math.min(60, Math.round(Number(row.lm) || 2))),
     g: String(row.g || ''),
     k: Number(row.k) || 0,
     y: row.y === 'Yes' ? ('Yes' as const) : ('No' as const),
@@ -532,13 +533,16 @@ export function exportBackupAsCsv(state: AppState): void {
       'Current KM',
       'Oil Brand / Part',
       'Next Limit KM',
+      'Next Limit (Months)',
       'Garage',
       'Cost (Rs)',
       'Oil Changed',
     ])
   );
   for (const m of state.mt || []) {
-    lines.push(csvRow([m.v, m.d, m.p, m.c, m.b, m.l, m.g, m.k, m.y]));
+    lines.push(
+      csvRow([m.v, m.d, m.p, m.c, m.b, m.l, m.lm || 2, m.g, m.k, m.y])
+    );
   }
   lines.push('');
 

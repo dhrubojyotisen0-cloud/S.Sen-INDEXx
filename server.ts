@@ -1,4 +1,5 @@
 import 'dotenv/config';
+import { createHash } from 'node:crypto';
 import express from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
@@ -17,16 +18,70 @@ const PORT = Number(process.env.PORT) || 3000;
 async function startServer() {
   const app = express();
 
-  // Baseline security headers
+  // Baseline security headers (keep iframe embedding compatible for preview & PWA shells)
   app.use((_req, res, next) => {
     res.setHeader('X-Content-Type-Options', 'nosniff');
-    res.setHeader('X-Frame-Options', 'SAMEORIGIN');
     res.setHeader('Referrer-Policy', 'strict-origin-when-cross-origin');
     res.setHeader('Permissions-Policy', 'camera=(self), geolocation=(self)');
     next();
   });
 
   app.use(express.json({ limit: '12mb' }));
+
+  // Return clean JSON errors on malformed or oversized payloads instead of HTML stack pages
+  app.use(
+    (
+      err: unknown,
+      _req: express.Request,
+      res: express.Response,
+      next: express.NextFunction
+    ) => {
+      if (err && typeof err === 'object' && 'type' in err) {
+        const type = String((err as { type?: unknown }).type || '');
+        if (type === 'entity.too.large') {
+          res.status(413).json({ error: 'Request payload is too large.' });
+          return;
+        }
+        if (type === 'entity.parse.failed') {
+          res.status(400).json({ error: 'Invalid JSON request payload.' });
+          return;
+        }
+      }
+      next(err);
+    }
+  );
+
+  // Lightweight in-memory rate limiter for expensive/abusable POST routes
+  const rateBuckets = new Map<string, { count: number; resetAt: number }>();
+  function createRateLimiter(maxPerMin: number) {
+    return (req: express.Request, res: express.Response, next: express.NextFunction) => {
+      const now = Date.now();
+      if (rateBuckets.size > 2000) {
+        for (const [k, b] of rateBuckets) {
+          if (b.resetAt <= now) rateBuckets.delete(k);
+        }
+      }
+      const authHash = req.headers.authorization
+        ? createHash('sha256').update(String(req.headers.authorization)).digest('hex').slice(0, 16)
+        : 'anon';
+      const clientIp = (req.ip || req.socket.remoteAddress || 'unknown').slice(0, 64);
+      const bucketKey = `${req.path}:${clientIp}:${authHash}`;
+      const bucket = rateBuckets.get(bucketKey);
+      if (!bucket || bucket.resetAt <= now) {
+        rateBuckets.set(bucketKey, { count: 1, resetAt: now + 60_000 });
+        next();
+        return;
+      }
+      if (bucket.count >= maxPerMin) {
+        res.status(429).json({ error: 'Too many requests. Please wait a minute and try again.' });
+        return;
+      }
+      bucket.count += 1;
+      next();
+    };
+  }
+  const analyzeRateLimit = createRateLimiter(20);
+  const pushRateLimit = createRateLimiter(30);
 
   // Lightweight in-memory Idempotency-Key deduplication for critical POST routes (5 min TTL)
   const IDEMPOTENCY_TTL_MS = 5 * 60 * 1000;
@@ -65,7 +120,10 @@ async function startServer() {
     }
     const now = Date.now();
     pruneIdempotencyCache(now);
-    const cacheKey = `${req.path}:${key}`;
+    const callerScope = req.headers.authorization
+      ? createHash('sha256').update(String(req.headers.authorization)).digest('hex').slice(0, 16)
+      : 'anon';
+    const cacheKey = `${req.path}:${callerScope}:${key}`;
     const existing = recentIdempotency.get(cacheKey);
     if (existing) {
       if (existing.inFlight) {
@@ -116,7 +174,7 @@ async function startServer() {
     res.json(getPushPublicConfig());
   });
 
-  app.post('/api/send-push', withIdempotencyGuard, async (req, res) => {
+  app.post('/api/send-push', pushRateLimit, withIdempotencyGuard, async (req, res) => {
     try {
       const caller = await verifyFirebaseBearerToken(req.headers.authorization);
       const body = (req.body || {}) as Record<string, unknown>;
@@ -139,7 +197,7 @@ async function startServer() {
     }
   });
 
-  app.post('/api/analyze-vehicle-doc', withIdempotencyGuard, async (req, res) => {
+  app.post('/api/analyze-vehicle-doc', analyzeRateLimit, withIdempotencyGuard, async (req, res) => {
     try {
       await verifyFirebaseBearerToken(req.headers.authorization);
       const body = (req.body || {}) as {

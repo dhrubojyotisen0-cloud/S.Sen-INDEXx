@@ -4654,7 +4654,12 @@ export default function App() {
         onCancel={() => setConfirmState(null)}
       />
 
-      {page !== 'home' && (
+      {!(
+        page === 'home' ||
+        (page === 'users' && !canManageUsers) ||
+        (page === 'admin' && !canAccessAdminPanel) ||
+        (isViewer && (page === 'inc' || page === 'rev' || page === 'quick' || page === 'tracking'))
+      ) && (
         <OfflineIndicator pendingSyncCount={offlineOutbox.length} syncing={syncingOutbox} />
       )}
     </div>

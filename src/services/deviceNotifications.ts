@@ -149,13 +149,21 @@ export async function requestPhoneNotificationPermission(): Promise<
 }
 
 function resolveAppUrl(relativeOrHashPath: string): string {
+  const base = new URL('./', window.location.href);
+  base.hash = '';
+  base.search = '';
   try {
-    const base = new URL('./', window.location.href);
-    base.hash = '';
-    base.search = '';
-    return new URL(relativeOrHashPath, base).href;
+    const raw = (relativeOrHashPath || './').trim();
+    if (!raw || raw.startsWith('//') || /^(javascript|data|vbscript|file|blob):/i.test(raw)) {
+      return base.href;
+    }
+    const resolved = new URL(raw, base);
+    if (resolved.origin !== base.origin) {
+      return base.href;
+    }
+    return resolved.href;
   } catch {
-    return relativeOrHashPath;
+    return base.href;
   }
 }
 

@@ -1379,9 +1379,13 @@ export async function addMaintenanceCloud(
 
 export async function updateMaintenanceCloud(id: string, entry: MaintenanceEntry): Promise<void> {
   requireUid();
+  const checked = validateMaintenanceInput(entry);
+  if (!checked.ok || !checked.value) {
+    throw new Error(checked.error || 'Invalid maintenance entry.');
+  }
   const path = `fleets/${FLEET_ID}/maintenance/${id}`;
   try {
-    const payload = sanitizeMaintenancePayload(id, entry);
+    const payload = sanitizeMaintenancePayload(id, { ...entry, ...checked.value });
     await updateDoc(doc(db, 'fleets', FLEET_ID, 'maintenance', id), {
       v: payload.v,
       d: payload.d,
@@ -2447,6 +2451,7 @@ export async function createCloudBackupSnapshot(
       c: Math.max(0, Number(m.c) || 0),
       b: String(m.b || '').slice(0, 80),
       l: Math.max(0, Number(m.l) || 5000),
+      lm: Math.max(1, Math.min(60, Math.round(Number(m.lm) || 2))),
       g: String(m.g || '').slice(0, 80),
       k: Math.max(0, Number(m.k) || 0),
       y: m.y === 'Yes' ? 'Yes' : 'No',
@@ -2541,6 +2546,7 @@ export function subscribeCloudBackups(
           mt: Array.isArray(d.mt)
             ? (d.mt as MaintenanceEntry[]).map((row) => ({
                 ...row,
+                lm: Math.max(1, Math.min(60, Math.round(Number(row.lm) || 2))),
                 ph: row.ph || '',
               }))
             : [],
