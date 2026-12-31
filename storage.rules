@@ -24,12 +24,12 @@ service firebase.storage {
     }
 
     function memberDoc(fleetId) {
-      return firestore.get(/databases/(default)/documents/fleets/$(fleetId)/members/$(request.auth.uid));
+      return firestore.get(/databases/ai-studio-vehicleaccounts-583ae06c-fb82-46cb-bcc8-724404ff68e2/documents/fleets/$(fleetId)/members/$(request.auth.uid));
     }
 
     function isApprovedMember(fleetId) {
       return isVerifiedUser() &&
-        firestore.exists(/databases/(default)/documents/fleets/$(fleetId)/members/$(request.auth.uid)) &&
+        firestore.exists(/databases/ai-studio-vehicleaccounts-583ae06c-fb82-46cb-bcc8-724404ff68e2/documents/fleets/$(fleetId)/members/$(request.auth.uid)) &&
         (!('approvalStatus' in memberDoc(fleetId).data) || memberDoc(fleetId).data.approvalStatus == 'approved');
     }
 
